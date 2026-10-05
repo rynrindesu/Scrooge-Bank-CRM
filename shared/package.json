@@ -1,0 +1,33 @@
+{
+  "name": "@crm/shared",
+  "version": "1.0.0",
+  "description": "Shared code for all Scrooge Global Bank CRM services and Lambdas (implements engineering standards)",
+  "private": true,
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./context": "./context/index.js",
+    "./config": "./config/index.js",
+    "./logging": "./logging/index.js",
+    "./tracing": "./tracing/index.js",
+    "./errors": "./errors/index.js",
+    "./db": "./db/index.js",
+    "./audit": "./audit/index.js",
+    "./cors": "./cors/index.js",
+    "./auth": "./auth/index.js",
+    "./health": "./health/index.js",
+    "./idempotency": "./idempotency/index.js",
+    "./http-client": "./http-client/index.js"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@aws-sdk/client-secrets-manager": "^3.600.0",
+    "aws-jwt-verify": "^4.0.1",
+    "pg": "^8.12.0"
+  }
+}
