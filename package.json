@@ -1,0 +1,17 @@
+{
+  "name": "crm",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "*-service",
+    "*-service/lambdas/*",
+    "frontend",
+    "mock-core-banking"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
