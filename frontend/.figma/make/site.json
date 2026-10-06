@@ -1,0 +1,10 @@
+{
+  "description": "Streamline client interactions and account management for banks with a secure, user-friendly CRM that enhances profitability and compliance.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
