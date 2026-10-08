@@ -4,7 +4,10 @@
   "private": true,
   "main": "index.js",
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "sftp:up": "docker compose -f local/docker-compose.sftp.yml up -d",
+    "sftp:down": "docker compose -f local/docker-compose.sftp.yml down",
+    "test:integration": "node --test tests/integration/*.test.js"
   },
   "dependencies": {
     "@crm/shared": "*",

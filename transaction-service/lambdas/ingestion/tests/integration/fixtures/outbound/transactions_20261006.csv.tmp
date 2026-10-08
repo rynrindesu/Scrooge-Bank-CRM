@@ -1,0 +1,4 @@
+transactionId,clientId,accountId,transactionType,amount,date,status
+11111111-0000-4000-8000-000000000001,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,250.00,2026-09-30T08:30:00Z,Completed
+11111111-0000-4000-8000-000000000002,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Withdrawal,75.50,2026-09-30T12:15:00Z,Completed
+11111111-0000-4000-8000-000000000003,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,1200.00,2026-09-30T23:59:59Z,Pending
