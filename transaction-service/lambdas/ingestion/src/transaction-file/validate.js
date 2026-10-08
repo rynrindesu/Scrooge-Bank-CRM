@@ -1,0 +1,154 @@
+"use strict";
+
+/**
+ * Validates individual transaction records after csv.js parses the CSV
+ * into structured rows.
+ *
+ * Each row is checked for required fields, valid UUIDs, transaction types,
+ * amounts, dates, statuses, and duplicate transaction IDs within the file.
+ * 
+ * Valid records are collected for ingestion, while invalid records are
+ * rejected with reasons explaining why they failed validation.
+ *
+ * Database-dependent checks, such as existing transaction IDs and account
+ * ownership, are handled separately during database ingestion.
+ */
+
+const { COLUMNS } = require("./csv");
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Exactly 2 decimals. At most 13 digits before the point because the column is numeric(15,2):
+// a larger value would make the database insert fail and take the whole file down with it.
+const AMOUNT = /^\d{1,13}\.\d{2}$/;
+const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/;
+
+const TRANSACTION_TYPES = ["Deposit", "Withdrawal"];
+const STATUSES = ["Completed", "Pending", "Failed"];
+const ID_COLUMNS = ["transactionId", "clientId", "accountId"];
+
+/** Parse "2026-10-04T08:30:00Z" (optional fraction). Returns a Date, or null if it isn't a real UTC timestamp. */
+function parseUtcTimestamp(value) {
+    const match = TIMESTAMP.exec(value);
+    if (!match) return null;
+    const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+    const millis = match[7] ? Number(match[7].slice(0, 3).padEnd(3, "0")) : 0;
+    const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second, millis));
+    // Date.UTC rolls impossible values over (Feb 30 -> Mar 2, hour 24 -> next day), so check it round-trips.
+    const isReal =
+        date.getUTCFullYear() === year &&
+        date.getUTCMonth() === month - 1 &&
+        date.getUTCDate() === day &&
+        date.getUTCHours() === hour &&
+        date.getUTCMinutes() === minute &&
+        date.getUTCSeconds() === second;
+    return isReal ? date : null;
+}
+
+function checkDate(value, { fileDate, now }, reasons) {
+    const date = parseUtcTimestamp(value);
+    if (!date) {
+        reasons.push("date: must be a UTC timestamp like 2026-10-04T08:30:00Z");
+        return null;
+    }
+    if (date.getTime() > now.getTime()) {
+        reasons.push("date: must not be in the future");
+    }
+    // The file transactions_YYYYMMDD.csv may only hold transactions from that UTC day.
+    if (date.toISOString().slice(0, 10) !== fileDate) {
+        reasons.push("date: must fall on the date in the file name (UTC)");
+    }
+    return date;
+}
+
+function checkAmount(value, reasons) {
+    if (!AMOUNT.test(value)) {
+        reasons.push(
+            "amount: must be a positive decimal with exactly 2 decimal places and at most 13 digits before the point",
+        );
+    } else if (!/[1-9]/.test(value)) {
+        reasons.push("amount: must be greater than zero");
+    }
+}
+
+/** Validate one row. Returns { record } when valid, otherwise { transactionId, reasons }. */
+function validateRow(fields, context, seenIds) {
+    const reasons = [];
+
+    for (const column of COLUMNS) {
+        if (fields[column] === "") reasons.push(`${column}: is required`);
+    }
+    // A blank value was already reported as missing; only check the non-blank ones.
+    const present = (column) => fields[column] !== "";
+
+    for (const column of ID_COLUMNS) {
+        if (present(column) && !UUID.test(fields[column])) {
+            reasons.push(`${column}: must be a valid UUID`);
+        }
+    }
+    if (present("transactionType") && !TRANSACTION_TYPES.includes(fields.transactionType)) {
+        reasons.push(`transactionType: must be ${TRANSACTION_TYPES.join(" or ")}`);
+    }
+    if (present("amount")) checkAmount(fields.amount, reasons);
+    const date = present("date") ? checkDate(fields.date, context, reasons) : null;
+    if (present("status") && !STATUSES.includes(fields.status)) {
+        reasons.push("status: must be Completed, Pending or Failed");
+    }
+
+    // Duplicate transactionId within the file. Any earlier occurrence counts, even a rejected one.
+    const transactionId = UUID.test(fields.transactionId) ? fields.transactionId.toLowerCase() : null;
+    if (transactionId) {
+        if (seenIds.has(transactionId)) reasons.push("transactionId: appears earlier in this file");
+        seenIds.add(transactionId);
+    }
+
+    if (reasons.length > 0) return { transactionId, reasons };
+    return {
+        record: {
+            transactionId,
+            clientId: fields.clientId.toLowerCase(),
+            accountId: fields.accountId.toLowerCase(),
+            transactionType: fields.transactionType,
+            amount: fields.amount, // kept as text: money is never a float
+            date: date.toISOString(),
+            status: fields.status,
+        },
+    };
+}
+
+/**
+ * @param {Array<{ rowNumber: number, fieldCount: number, fields: object|null }>} rows  from parseTransactionCsv
+ * @param {{ fileDate: string, now: Date }} context  fileDate is the YYYY-MM-DD from the file name
+ * @returns {{ recordsProcessed: number,
+ *             accepted: object[],
+ *             rejected: Array<{ row: number, transactionId: string|null, reasons: string[] }> }}
+ *   `rejected` is the shape stored in ingestion_batch.rejection_details.
+ */
+function validateRecords(rows, context) {
+    const seenIds = new Set();
+    const accepted = [];
+    const rejected = [];
+
+    for (const { rowNumber, fieldCount, fields } of rows) {
+        if (fields === null) {
+            rejected.push({
+                row: rowNumber,
+                transactionId: null,
+                reasons: [`row: expected ${COLUMNS.length} fields but found ${fieldCount}`],
+            });
+            continue;
+        }
+        const result = validateRow(fields, context, seenIds);
+        if (result.record) {
+            accepted.push(result.record);
+        } else {
+            rejected.push({
+                row: rowNumber,
+                transactionId: result.transactionId,
+                reasons: result.reasons,
+            });
+        }
+    }
+    return { recordsProcessed: rows.length, accepted, rejected };
+}
+
+module.exports = { validateRecords, parseUtcTimestamp };
