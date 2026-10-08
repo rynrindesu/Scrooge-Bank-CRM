@@ -1,0 +1,8 @@
+{
+  "name": "@crm/ingestion",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@crm/shared": "*"
+  }
+}
