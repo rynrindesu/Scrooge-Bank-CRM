@@ -20,6 +20,8 @@ function getSettings(env = process.env) {
         confidenceThreshold: threshold,
         documentsBucket: env.DOCUMENTS_BUCKET,
         s3Endpoint: env.S3_ENDPOINT || undefined,
+        // Local only: where fixture mode finds saved responses (default: fixtures/textract).
+        textractFixtureDir: env.TEXTRACT_FIXTURE_DIR || undefined,
     };
 }
 

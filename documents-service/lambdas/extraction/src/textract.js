@@ -11,7 +11,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { getConfig } = require("@crm/shared");
+const { getConfig } = require("@crm/shared/config");
 const { getSettings } = require("./settings");
 
 const FIXTURE_DIR = path.join(__dirname, "..", "fixtures", "textract");
@@ -42,7 +42,7 @@ async function callTextract(bytes) {
     return response;
 }
 
-async function readFixture(bytes, dir) {
+async function readFixture(bytes, dir = FIXTURE_DIR) {
     const file = fixturePath(bytes, dir);
     try {
         return JSON.parse(await fs.readFile(file, "utf8"));
@@ -56,8 +56,12 @@ async function readFixture(bytes, dir) {
 }
 
 /** Returns the DetectDocumentText response ({ Blocks, DocumentMetadata, ... }) for the image. */
-async function detectDocumentText(bytes, { mode = getSettings().textractMode, fixtureDir } = {}) {
-    return mode === "fixture" ? readFixture(bytes, fixtureDir) : callTextract(bytes);
+async function detectDocumentText(bytes, { mode, fixtureDir } = {}) {
+    const settings = getSettings();
+    if ((mode || settings.textractMode) === "fixture") {
+        return readFixture(bytes, fixtureDir || settings.textractFixtureDir);
+    }
+    return callTextract(bytes);
 }
 
 module.exports = { detectDocumentText, fixturePath, imageFingerprint, FIXTURE_DIR };

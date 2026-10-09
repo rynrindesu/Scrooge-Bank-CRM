@@ -1,0 +1,326 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  crm-extraction (Feature 6, IDT-104): the document extraction Lambda, its SQS queue
+  and dead-letter queue, and the crm-client-documents bucket. An upload under
+  onboarding/ in the bucket -> S3 event -> crm-extraction-queue -> crm-extraction
+  Lambda -> Textract -> draft written to documents.onboarding_job.
+  Needs crm-network, crm-database and crm-iam deployed first. Deploy commands are
+  at the bottom of this file.
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Default: crm-network
+    Description: Section 1 stack. Its exports are read as <NetworkStackName>-VpcId, -PrivateSubnetA and -PrivateSubnetB.
+  DatabaseStackName:
+    Type: String
+    Default: crm-database
+    Description: Section 3 stack. Its exports are read as <DatabaseStackName>-ClusterEndpoint, -Port, -DbName, -DbSecurityGroupId and -DocumentsDbSecretArn.
+  ConfidenceThreshold:
+    Type: Number
+    Default: 90
+    MinValue: 0
+    MaxValue: 100
+    Description: Overall confidence at or above which a job becomes ExtractionReady instead of ManualReview.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30, 60, 90]
+
+Resources:
+  # ---------- Client documents bucket ----------
+  ClientDocumentsKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Encrypts ID documents in crm-client-documents-<accountId>.
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowAccountToManageKeyViaIam
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+      Tags:
+        - { Key: project, Value: crm }
+
+  ClientDocumentsKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/crm-client-documents
+      TargetKeyId: !Ref ClientDocumentsKey
+
+  # Deleting the stack fails while the bucket still holds documents, so ID
+  # documents can't be lost by accident; empty the bucket first if you mean it.
+  # The DependsOn makes sure the queue policy exists before S3 checks it can
+  # send the notification (the policy builds the bucket ARN from its name, which
+  # avoids a circular dependency).
+  ClientDocumentsBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: ExtractionQueuePolicy
+    Properties:
+      BucketName: !Sub 'crm-client-documents-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt ClientDocumentsKey.Arn
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      # Only onboarding/ triggers extraction. manual/ (client-service uploads) never does.
+      NotificationConfiguration:
+        QueueConfigurations:
+          - Event: 's3:ObjectCreated:*'
+            Queue: !GetAtt ExtractionQueue.Arn
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: onboarding/
+      Tags:
+        - { Key: project, Value: crm }
+
+  ClientDocumentsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ClientDocumentsBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt ClientDocumentsBucket.Arn
+              - !Sub '${ClientDocumentsBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  # ---------- Queues ----------
+  ExtractionDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: crm-extraction-dlq
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600 # 14 days, the maximum, to investigate failures
+      Tags:
+        - { Key: project, Value: crm }
+
+  ExtractionQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: crm-extraction-queue
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 360 # 6 minutes: 6x the Lambda timeout
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ExtractionDeadLetterQueue.Arn
+        maxReceiveCount: 3 # keep in sync with MAX_ATTEMPTS in src/extraction.js
+      Tags:
+        - { Key: project, Value: crm }
+
+  ExtractionQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref ExtractionQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowClientDocumentsBucketNotifications
+            Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt ExtractionQueue.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:s3:::crm-client-documents-${AWS::AccountId}'
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  # ---------- Network access ----------
+  ExtractionFunctionSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: crm-extraction
+      GroupDescription: crm-extraction Lambda. Outbound only; no inbound rules.
+      VpcId:
+        Fn::ImportValue: !Sub '${NetworkStackName}-VpcId'
+      SecurityGroupEgress:
+        - Description: HTTPS to Textract, Secrets Manager and S3 (via NAT / S3 gateway endpoint)
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - Description: PostgreSQL to the Aurora cluster
+          IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          DestinationSecurityGroupId:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-DbSecurityGroupId'
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Lets this Lambda reach Aurora. Lives in this stack, as crm-database asks.
+  DbIngressFromExtraction:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId:
+        Fn::ImportValue: !Sub '${DatabaseStackName}-DbSecurityGroupId'
+      Description: crm-extraction Lambda
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref ExtractionFunctionSecurityGroup
+
+  # ---------- Lambda ----------
+  # No RoleName (CloudFormation names it crm-extraction-...) and the team's
+  # permissions boundary: both are required for crm-cfn-deploy to create it.
+  ExtractionFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies:
+        - PolicyName: extraction-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadText
+                Effect: Allow
+                Action: textract:DetectDocumentText
+                Resource: '*' # Textract has no resource-level permissions for this action
+              - Sid: ReadOnboardingUploadsOnly
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::crm-client-documents-${AWS::AccountId}/onboarding/*'
+              - Sid: DecryptUploads
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !GetAtt ClientDocumentsKey.Arn
+              - Sid: ReadDocumentsDbSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  Fn::ImportValue: !Sub '${DatabaseStackName}-DocumentsDbSecretArn'
+              - Sid: ConsumeExtractionQueue
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt ExtractionQueue.Arn
+      Tags:
+        - { Key: project, Value: crm }
+
+  ExtractionFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/crm-extraction
+      RetentionInDays: !Ref LogRetentionDays
+
+  ExtractionFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ExtractionFunctionLogGroup
+    Metadata:
+      cfn-lint:
+        config:
+          # W3002: a local Code path needs `aws cloudformation package`, which is how we deploy.
+          ignore_checks: [W3002]
+    Properties:
+      FunctionName: crm-extraction
+      Description: Extracts ID document fields with Textract into the onboarding job draft (IDT-104).
+      Runtime: nodejs22.x
+      Handler: index.handler
+      # Built by `npm run build --workspace crm-extraction`; uploaded by `aws cloudformation package`.
+      Code: ../documents-service/lambdas/extraction/dist/
+      Role: !GetAtt ExtractionFunctionRole.Arn
+      MemorySize: 512
+      Timeout: 60
+      ReservedConcurrentExecutions: 2
+      VpcConfig:
+        SubnetIds:
+          - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetA'
+          - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetB'
+        SecurityGroupIds:
+          - !Ref ExtractionFunctionSecurityGroup
+      Environment:
+        Variables:
+          SERVICE_NAME: documents-service
+          LOG_LEVEL: info
+          DB_HOST:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-ClusterEndpoint'
+          DB_PORT:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-Port'
+          DB_NAME:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-DbName'
+          DB_SCHEMA: documents
+          DB_SECRET_ARN:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-DocumentsDbSecretArn'
+          DB_POOL_MAX: '1'
+          DB_SSL: 'true'
+          DOCUMENTS_BUCKET: !Sub 'crm-client-documents-${AWS::AccountId}'
+          TEXTRACT_MODE: live
+          EXTRACTION_CONFIDENCE_THRESHOLD: !Ref ConfidenceThreshold
+      Tags:
+        - { Key: project, Value: crm }
+
+  ExtractionEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt ExtractionQueue.Arn
+      FunctionName: !Ref ExtractionFunction
+      BatchSize: 1
+      Enabled: true
+      # Never poll more messages than the reserved concurrency can run (avoids throttling).
+      ScalingConfig:
+        MaximumConcurrency: 2
+
+Outputs:
+  # Imported later by the Documents API (upload URLs) and client-service (manual/ uploads).
+  ClientDocumentsBucketName:
+    Value: !Ref ClientDocumentsBucket
+    Export: { Name: !Sub '${AWS::StackName}-ClientDocumentsBucketName' }
+  ClientDocumentsBucketArn:
+    Value: !GetAtt ClientDocumentsBucket.Arn
+    Export: { Name: !Sub '${AWS::StackName}-ClientDocumentsBucketArn' }
+  ClientDocumentsKeyArn:
+    Description: Uploaders need kms:GenerateDataKey and readers kms:Decrypt on this key.
+    Value: !GetAtt ClientDocumentsKey.Arn
+    Export: { Name: !Sub '${AWS::StackName}-ClientDocumentsKeyArn' }
+  ExtractionQueueUrl:
+    Value: !Ref ExtractionQueue
+  ExtractionDeadLetterQueueUrl:
+    Description: Messages that failed 3 times. Check here when a job is stuck.
+    Value: !Ref ExtractionDeadLetterQueue
+
+# ---------------------------------------------------------------------------
+# Deploy (after crm-network, crm-database and crm-iam exist), from the repo root:
+#   npm run build --workspace crm-extraction
+#   aws cloudformation package --template-file infrastructure/extraction.yaml \
+#     --s3-bucket crm-deploy-<accountId> --output-template-file packaged.yaml
+#   aws cloudformation deploy --template-file packaged.yaml --stack-name crm-extraction \
+#     --capabilities CAPABILITY_IAM \
+#     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy
+# The --role-arn is required: our IAM users can't create IAM roles, so CloudFormation
+# creates them through crm-cfn-deploy. Updates and deletes keep using that role.
+# Then apply documents-service/migrations/*.sql as documents_svc (RDS Query Editor).
+# ---------------------------------------------------------------------------
