@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateRecords, parseUtcTimestamp } = require("../src/transaction-file/validate");
+const { validateRecords, parseUtcTimestamp, toTransactionFields, TRANSACTION_FIELDS } = require("../src/transaction-file/validate");
 
 const FILE_DATE = "2026-10-04";
 const NOW = new Date("2026-10-05T12:00:00Z"); // after the file's day, so "future" is not in play by default
@@ -51,8 +51,36 @@ test("accepts a valid row and normalises it", () => {
             amount: "250.00", // still text
             date: "2026-10-04T08:30:00.000Z",
             status: "Completed",
+            rowNumber: 1, // internal: its position in the CSV, for later rejections
         },
     ]);
+});
+
+test("accepted records keep their original CSV row number, even when other rows are rejected around them", () => {
+    const result = validateRecords(
+        [
+            row(1, { transactionId: ID1 }),
+            row(2, { amount: "bad" }), // rejected
+            { rowNumber: 3, fieldCount: 2, fields: null }, // rejected, wrong field count
+            row(4, { transactionId: ID2 }),
+        ],
+        CTX,
+    );
+    assert.deepEqual(result.accepted.map((r) => [r.transactionId, r.rowNumber]), [[ID1, 1], [ID2, 4]]);
+    assert.deepEqual(result.rejected.map((r) => r.row), [2, 3], "rejections still use the stored `row` field");
+    assert.ok(result.rejected.every((r) => !("rowNumber" in r)), "rowNumber is not part of the rejection format");
+});
+
+test("toTransactionFields keeps exactly the Transaction fields and drops rowNumber", () => {
+    const [record] = validateRecords([row(7)], CTX).accepted;
+    assert.equal(record.rowNumber, 7);
+
+    const insertable = toTransactionFields(record);
+    assert.deepEqual(Object.keys(insertable), TRANSACTION_FIELDS);
+    assert.deepEqual(Object.keys(insertable), ["transactionId", "clientId", "accountId", "transactionType", "amount", "date", "status"]);
+    assert.ok(!("rowNumber" in insertable));
+    assert.equal(insertable.transactionId, ID1);
+    assert.equal(record.rowNumber, 7, "the original record is not changed");
 });
 
 test("accepts both transaction types and all three statuses", () => {

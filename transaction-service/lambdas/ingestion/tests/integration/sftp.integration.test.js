@@ -27,6 +27,7 @@ const { createLogger } = require("@crm/shared/logging");
 const { getSftpCredentials, connectSftp } = require("../../src/sftp");
 const { readTransactionFile } = require("../../src/transaction-file");
 const { createProcessMessage } = require("../../src/ingest");
+const { createAccountLookup } = require("../../src/accounts");
 const { SftpError } = require("../../src/errors");
 
 const HOST = "127.0.0.1";
@@ -34,6 +35,8 @@ const PORT = Number(process.env.LOCAL_SFTP_PORT || 2224);
 const USERNAME = "crmfeed";
 const PASSWORD = "change-me-local-only"; // must match local/docker-compose.sftp.yml
 const FIXTURES = path.join(__dirname, "fixtures", "outbound");
+// A small temporary accounts fixture. Its pair aaaaaaaa-... / bbbbbbbb-... matches the CSV fixtures.
+const ACCOUNTS_FIXTURE = path.join(__dirname, "..", "fixtures", "accounts.json");
 const NOW = new Date("2026-10-06T12:00:00Z"); // after every fixture date
 const MESSAGE = { triggeredBy: "EventDriven", requestedBy: null, requestId: "0b6f3c5e-8a8f-4a35-9a39-0d1e2f3a4b5c" };
 
@@ -269,6 +272,7 @@ test("the valid file is fully accepted and its records are normalised", { timeou
         amount: "250.00",
         date: "2026-09-30T08:30:00.000Z",
         status: "Completed",
+        rowNumber: 1,
     });
     assert.deepEqual(result.accepted.map((r) => [r.transactionType, r.amount, r.status]), [
         ["Deposit", "250.00", "Completed"],
@@ -327,14 +331,32 @@ test("the re-published copy is rejected row by row because its dates are on the 
 test("a full run reads every file in order and logs the right result for each", { timeout: 60000 }, async () => {
     useLocalSecret();
     const { logger, lines } = capture();
+
+    // The SFTP side is real. The account lookup answers from the temporary fixture and the database
+    // knows no transactions (there is no database in this test); both are counted.
+    const quiet = createLogger({ service: "integration-test", write() {} });
+    const fixtureLookup = createAccountLookup({ mode: "stub", logger: quiet, stub: { fixturePath: ACCOUNTS_FIXTURE } });
+    const calls = { lookups: 0, existing: 0 };
     const processMessage = createProcessMessage({
         getCredentials: () => getSftpCredentials({ logger }),
         connect: (credentials) => connectSftp(credentials, { logger }),
+        lookupAccounts: async (ids) => {
+            calls.lookups += 1;
+            return fixtureLookup(ids);
+        },
+        findExistingIds: async () => {
+            calls.existing += 1;
+            return new Set();
+        },
         now: () => NOW,
         logger,
     });
 
     await assert.doesNotReject(processMessage(MESSAGE));
+
+    // Three files still have records left after the CSV rules (valid, mixed, BOM/CRLF); the others
+    // have none to check. Each of those three costs one lookup and one query, however many rows it has.
+    assert.deepEqual(calls, { lookups: 3, existing: 3 });
 
     assert.equal(lines.find((l) => l.message === "Transaction files found").fileCount, EXPECTED.length);
 
