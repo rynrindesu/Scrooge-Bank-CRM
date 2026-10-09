@@ -6,9 +6,11 @@ const {
     buildFailedSummary,
     safeFailureMessage,
     saveIngestionBatch,
+    findIngestedBatch,
+    SKIP_STATUSES,
     SYSTEM_AGENT,
 } = require("../src/db/ingestion-batch");
-const { SftpError, InvalidFileError, AccountLookupError } = require("../src/errors");
+const { SftpError, InvalidFileError, AccountLookupError, StorageError } = require("../src/errors");
 
 const BATCH_ID = "0b6f3c5e-8a8f-4a35-9a39-0d1e2f3a4b5c";
 const START = new Date("2026-10-06T12:00:00Z");
@@ -102,6 +104,8 @@ test("our own errors keep their fixed wording as the stored message", () => {
     assert.equal(safeFailureMessage(new SftpError("connect", "Could not connect to the SFTP server")), "Could not connect to the SFTP server");
     assert.equal(safeFailureMessage(new AccountLookupError("unavailable", "The account lookup request failed")), "The account lookup request failed");
     assert.equal(safeFailureMessage(new InvalidFileError("empty", "The file is empty")), "The file is empty");
+    assert.equal(safeFailureMessage(new StorageError("config", "The raw file bucket is not configured")), "The raw file bucket is not configured");
+    assert.equal(safeFailureMessage(new StorageError("upload", "The raw file could not be uploaded to S3", new Error("SECRET"))), "The raw file could not be uploaded to S3");
 });
 
 test("any other error is replaced by the fallback, so its own text is never stored", () => {
@@ -276,4 +280,51 @@ test("if the batch insert itself fails, nothing else runs", async () => {
     assert.equal(db.state.statements.length, 1);
     assert.equal(db.state.audits.length, 0);
     assert.equal(db.state.rolledBack, true);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Has this checksum already been ingested successfully?
+// ---------------------------------------------------------------------------------------------
+
+function fakeQuery(rows = []) {
+    const calls = [];
+    return { calls, query: async (text, params) => (calls.push({ text, params }), { rows }) };
+}
+
+test("a Successful or PartiallySuccessful batch qualifies a file to be skipped; a Failed one does not", () => {
+    assert.deepEqual(SKIP_STATUSES, ["Successful", "PartiallySuccessful"]);
+    assert.ok(!SKIP_STATUSES.includes("Failed"));
+});
+
+test("finds an already-ingested batch by checksum: one read-only query, checksum and statuses as parameters", async () => {
+    const { query, calls } = fakeQuery([{ batch_id: BATCH_ID }]);
+    const found = await findIngestedBatch(CHECKSUM, { query });
+
+    assert.deepEqual(found, { batchId: BATCH_ID });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].params, [CHECKSUM, ["Successful", "PartiallySuccessful"]]);
+    assert.match(calls[0].text, /FROM ingestion_batch/);
+    assert.match(calls[0].text, /checksum = \$1/);
+    assert.match(calls[0].text, /status = ANY\(\$2::text\[\]\)/);
+    assert.match(calls[0].text, /LIMIT 1/);
+    assert.doesNotMatch(calls[0].text, /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE)\b/i);
+});
+
+test("the statuses are not written into the SQL, so the query follows the one constant", () => {
+    const { query, calls } = fakeQuery([]);
+    return findIngestedBatch(CHECKSUM, { query }).then(() => {
+        assert.doesNotMatch(calls[0].text, /Successful|PartiallySuccessful|Failed/);
+    });
+});
+
+test("returns null when no such batch exists", async () => {
+    assert.equal(await findIngestedBatch(CHECKSUM, { query: fakeQuery([]).query }), null);
+});
+
+test("a database failure is passed on, never answered as 'not found'", async () => {
+    const failure = Object.assign(new Error("connection terminated unexpectedly"), { code: "08006" });
+    await assert.rejects(
+        findIngestedBatch(CHECKSUM, { query: async () => { throw failure; } }),
+        (err) => err === failure,
+    );
 });

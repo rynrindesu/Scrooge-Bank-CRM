@@ -6,6 +6,7 @@ const { createLogger } = require("@crm/shared/logging");
 const { createProcessMessage } = require("../src/ingest");
 const { createAccountLookup } = require("../src/accounts");
 const { sha256Hex } = require("../src/transaction-file/checksum");
+const { buildRawKey } = require("../src/storage/s3");
 const { SftpError, AccountLookupError } = require("../src/errors");
 
 // A small temporary fixture of accounts. The official one belongs to the mock core-banking work.
@@ -60,7 +61,19 @@ function fakeSftp(files, { failDownload, failList } = {}) {
  * By default the account lookup answers from the temporary fixture and the database knows no transactions
  * (`existingIds` lists the ones it does). Both are recorded in `calls`, one entry per call, holding the IDs asked about.
  */
-function setup({ files = [], sftpOptions, connect, getCredentials, lookupAccounts, findExistingIds, existingIds = [], saveBatch } = {}) {
+function setup({
+    files = [],
+    sftpOptions,
+    connect,
+    getCredentials,
+    lookupAccounts,
+    findExistingIds,
+    existingIds = [],
+    saveBatch,
+    rawStore,
+    findBatchByChecksum,
+    ingestedChecksums = [],
+} = {}) {
     const lines = [];
     const logger = createLogger({ service: "test", write: (l) => lines.push(JSON.parse(l)) });
     const { sftp, events } = fakeSftp(files, sftpOptions);
@@ -68,7 +81,10 @@ function setup({ files = [], sftpOptions, connect, getCredentials, lookupAccount
     const quiet = createLogger({ service: "test", write() {} });
     const fixtureLookup = createAccountLookup({ mode: "stub", logger: quiet, stub: { fixturePath: ACCOUNTS_FIXTURE } });
     const calls = { lookups: [], existing: [] };
-    // Batches are not saved to a database here: every request is recorded in `saves` (see saveFake below).
+    // Nothing is uploaded or saved for real here: S3 uploads go to `uploads` (and into `events`, so the order
+    // against SFTP can be checked), and every request to save a batch is recorded in `saves` (see saveFake below).
+    const uploads = [];
+    const checksumChecks = [];
     const saves = [];
     const saveFake = async (batch) => {
         saves.push(batch);
@@ -93,11 +109,25 @@ function setup({ files = [], sftpOptions, connect, getCredentials, lookupAccount
                 calls.existing.push([...ids]);
                 return new Set(existingIds);
             }),
+        findBatchByChecksum:
+            findBatchByChecksum ||
+            (async (checksum) => {
+                events.push("checksum lookup");
+                checksumChecks.push(checksum);
+                return ingestedChecksums.includes(checksum) ? { batchId: "earlier-batch" } : null;
+            }),
+        rawStore: rawStore || {
+            async putRawFile({ fileName, content }) {
+                events.push(`upload ${fileName}`);
+                uploads.push({ fileName, content });
+                return { key: buildRawKey(fileName) };
+            },
+        },
         saveBatch: saveBatch ? (batch) => saveBatch(batch, saveFake) : saveFake,
         now: () => NOW,
         logger,
     });
-    return { processMessage, lines, events, calls, saves };
+    return { processMessage, lines, events, calls, saves, uploads, checksumChecks };
 }
 
 const find = (lines, message) => lines.filter((l) => l.message === message);
@@ -112,12 +142,19 @@ test("connects, reads each file oldest first, and closes the connection", async 
         ],
     });
     await processMessage(MESSAGE);
+    // Per file: download, then the checksum check, then the raw upload (before any parsing or saving).
     assert.deepEqual(events, [
         "connect crmfeed",
         "list",
         "download transactions_20261002.csv",
+        "checksum lookup",
+        "upload transactions_20261002.csv",
         "download transactions_20261003.csv",
+        "checksum lookup",
+        "upload transactions_20261003.csv",
         "download transactions_20261004.csv",
+        "checksum lookup",
+        "upload transactions_20261004.csv",
         "close",
     ]);
 });
@@ -169,7 +206,7 @@ test("a file with the wrong header is logged and skipped; later files are still 
     assert.equal(error.reason, "header");
     assert.equal(error.checksum, sha256Hex(badHeader));
     assert.equal(find(lines, "Transaction file validated").length, 1);
-    assert.deepEqual(events.slice(-2), ["download transactions_20261004.csv", "close"]);
+    assert.deepEqual(events.slice(-4), ["download transactions_20261004.csv", "checksum lookup", "upload transactions_20261004.csv", "close"]);
 });
 
 test("an unreadable, empty or malformed file is logged with its reason", async () => {
@@ -301,6 +338,8 @@ test("without a lookup passed in, the run builds the real one from ACCOUNT_LOOKU
             getCredentials: async () => CREDENTIALS,
             connect: async () => sftp,
             findExistingIds: async () => new Set(),
+            findBatchByChecksum: async () => null,
+            rawStore: { putRawFile: async ({ fileName }) => ({ key: buildRawKey(fileName) }) },
             saveBatch: async (batch) => ({ batchId: "batch-1", status: batch.summary.status }),
             now: () => NOW,
             logger,
@@ -350,7 +389,7 @@ test("each file's outcome is saved once, with its summary, accepted records, che
     assert.equal(batch.triggeredBy, "Admin");
     assert.equal(batch.requestedBy, "admin-user-1");
     assert.deepEqual([batch.startTime, batch.endTime], [NOW, NOW]);
-    assert.ok(!batch.sourceFile, "the S3 key stays empty until S3 staging exists");
+    assert.equal(batch.sourceFile, "raw/transactions/2026/10/04/transactions_20261004.csv", "the S3 key of the uploaded raw file");
 
     const [entry] = find(lines, "Transaction file validated");
     assert.deepEqual([entry.batchId, entry.batchStatus], ["batch-1", "Successful"]);
@@ -562,6 +601,8 @@ test("a configuration mistake (ACCOUNT_LOOKUP_MODE unset) is recorded as a Faile
                 events.push("connect");
             },
             findExistingIds: async () => new Set(),
+            findBatchByChecksum: async () => null,
+            rawStore: { putRawFile: async ({ fileName }) => ({ key: buildRawKey(fileName) }) },
             saveBatch: async (batch) => {
                 saves.push(batch);
                 return { batchId: "batch-1", status: batch.summary.status };
@@ -591,4 +632,349 @@ test("the failure log holds names, kinds and codes only, never messages or ids",
     const entry = find(lines, "Ingestion stopped by a system failure")[0];
     assert.deepEqual(Object.keys(entry).sort(), ["errorCode", "errorName", "failureKind", "level", "message", "service", "stage", "timestamp"]);
     assert.doesNotMatch(JSON.stringify(lines), /SECRET-TXN-ID|duplicate key|00000000-0000-4000|aaaaaaaa-aaaa/);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Step 6: checksum skip and raw file staging
+// ---------------------------------------------------------------------------------------------
+
+const { SKIP_STATUSES } = require("../src/db/ingestion-batch");
+const { StorageError } = require("../src/errors");
+
+const keyFor = (name) => buildRawKey(name);
+const BOM_CRLF_FILE = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    Buffer.from(`${HEADER}\r\n${line(1)}\r\n`),
+]);
+
+/** A stand-in for the database across runs: saved batches are remembered, and the checksum lookup follows the real skip rule. */
+function rememberingDatabase() {
+    const saved = [];
+    return {
+        saved,
+        saveBatch: async (batch, ok) => {
+            const result = await ok(batch);
+            saved.push(batch);
+            return result;
+        },
+        findBatchByChecksum: async (checksum) => {
+            const earlier = saved.find((b) => b.checksum === checksum && SKIP_STATUSES.includes(b.summary.status));
+            return earlier ? { batchId: "earlier-batch" } : null;
+        },
+    };
+}
+
+test("per file: the checksum is checked, then the raw file is uploaded, and only then is it parsed and saved", async () => {
+    const order = [];
+    const quiet = createLogger({ service: "test", write() {} });
+    const fixtureLookup = createAccountLookup({ mode: "stub", logger: quiet, stub: { fixturePath: ACCOUNTS_FIXTURE } });
+    const { processMessage } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        findBatchByChecksum: async () => (order.push("checksum"), null),
+        rawStore: { putRawFile: async ({ fileName }) => (order.push("upload"), { key: keyFor(fileName) }) },
+        lookupAccounts: async (ids) => (order.push("accounts"), fixtureLookup(ids)),
+        findExistingIds: async () => (order.push("existing ids"), new Set()),
+        saveBatch: async (batch, ok) => (order.push("save"), ok(batch)),
+    });
+    await processMessage(MESSAGE);
+    assert.deepEqual(order, ["checksum", "upload", "accounts", "existing ids", "save"]);
+});
+
+test("the checksum is of the bytes as downloaded and is what the lookup is asked about", async () => {
+    const content = csv(line(1));
+    const { processMessage, checksumChecks, saves } = setup({ files: [{ file: f("2026-10-04"), content }] });
+    await processMessage(MESSAGE);
+    assert.deepEqual(checksumChecks, [sha256Hex(content)]);
+    assert.equal(saves[0].checksum, sha256Hex(content));
+});
+
+test("the original bytes are uploaded untouched (BOM and CRLF included) under the key from the file name's date", async () => {
+    const { processMessage, uploads, saves } = setup({
+        files: [{ file: f("2026-10-05"), content: BOM_CRLF_FILE }],
+    });
+    await processMessage(MESSAGE);
+
+    assert.equal(uploads.length, 1);
+    assert.equal(uploads[0].fileName, "transactions_20261005.csv");
+    assert.ok(uploads[0].content.equals(BOM_CRLF_FILE), "the very bytes that came from SFTP");
+    assert.equal(saves[0].sourceFile, "raw/transactions/2026/10/05/transactions_20261005.csv");
+});
+
+test("a file that turns out unreadable was still uploaded first, and its batch points at the raw file", async () => {
+    const { processMessage, uploads, saves } = setup({ files: [{ file: f("2026-10-02"), content: BAD_HEADER }] });
+    await processMessage(MESSAGE);
+    assert.equal(uploads.length, 1);
+    assert.equal(saves[0].summary.status, "Failed");
+    assert.equal(saves[0].sourceFile, "raw/transactions/2026/10/02/transactions_20261002.csv");
+});
+
+test("a file already ingested successfully is skipped: logged, and nothing is uploaded, parsed, looked up or saved", async () => {
+    const skipped = csv(line(1, { date: "2026-10-03T08:00:00Z" }));
+    const { processMessage, uploads, saves, calls, lines } = setup({
+        files: [
+            { file: f("2026-10-03"), content: skipped },
+            { file: f("2026-10-04"), content: csv(line(2)) },
+        ],
+        ingestedChecksums: [sha256Hex(skipped)],
+    });
+    await assert.doesNotReject(processMessage(MESSAGE));
+
+    assert.deepEqual(uploads.map((u) => u.fileName), ["transactions_20261004.csv"], "only the other file is uploaded");
+    assert.equal(saves.length, 1, "no batch and no audit entry for the skipped file");
+    assert.equal(calls.lookups.length, 1, "no account lookup or database query for the skipped file");
+    assert.equal(calls.existing.length, 1);
+    assert.equal(find(lines, "Transaction file validated").length, 1, "the other file was processed to the end");
+
+    const [entry] = find(lines, "File already ingested; skipped");
+    assert.equal(entry.level, "info");
+    assert.deepEqual([entry.fileName, entry.checksum, entry.ingestedByBatchId], ["transactions_20261003.csv", sha256Hex(skipped), "earlier-batch"]);
+    assert.doesNotMatch(JSON.stringify(lines), /00000000-0000-4000|aaaaaaaa-aaaa/);
+});
+
+test("running again skips every file that was ingested successfully: nothing new is uploaded or saved", async () => {
+    const db = rememberingDatabase();
+    const options = {
+        files: [
+            { file: f("2026-10-03"), content: csv(line(1, { date: "2026-10-03T08:00:00Z" })) },
+            { file: f("2026-10-04"), content: csv(line(2)) },
+        ],
+        saveBatch: db.saveBatch,
+        findBatchByChecksum: db.findBatchByChecksum,
+    };
+    const first = setup(options);
+    await first.processMessage(MESSAGE);
+    assert.equal(db.saved.length, 2);
+    assert.equal(first.uploads.length, 2);
+
+    const second = setup(options);
+    await second.processMessage(MESSAGE);
+    await second.processMessage(MESSAGE); // and again
+    assert.equal(db.saved.length, 2, "no new batches");
+    assert.equal(second.uploads.length, 0, "no new uploads");
+    assert.deepEqual(second.calls, { lookups: [], existing: [] });
+    assert.equal(find(second.lines, "File already ingested; skipped").length, 4, "two files, two runs");
+});
+
+test("a copy of an ingested file under another name is skipped within the same run", async () => {
+    const db = rememberingDatabase();
+    const content = csv(line(1, { date: "2026-10-03T08:00:00Z" }));
+    const { processMessage, uploads, saves } = setup({
+        files: [
+            { file: f("2026-10-03"), content },
+            { file: f("2026-10-04"), content }, // identical bytes
+        ],
+        saveBatch: db.saveBatch,
+        findBatchByChecksum: db.findBatchByChecksum,
+    });
+    await processMessage(MESSAGE);
+    assert.equal(saves.length, 1);
+    assert.deepEqual(uploads.map((u) => u.fileName), ["transactions_20261003.csv"]);
+});
+
+test("a PartiallySuccessful batch also qualifies, so its file is skipped; a Failed batch does not, so its file is processed again", async () => {
+    const db = rememberingDatabase();
+    const partial = csv(line(1, { date: "2026-10-03T08:00:00Z" }), line(2, { amount: "oops", date: "2026-10-03T09:00:00Z" }));
+    const allRejected = csv(line(3, { amount: "oops", date: "2026-10-04T08:00:00Z" }));
+    const options = {
+        files: [
+            { file: f("2026-10-02"), content: BAD_HEADER },
+            { file: f("2026-10-03"), content: partial },
+            { file: f("2026-10-04"), content: allRejected },
+        ],
+        saveBatch: db.saveBatch,
+        findBatchByChecksum: db.findBatchByChecksum,
+    };
+    await setup(options).processMessage(MESSAGE);
+    assert.deepEqual(db.saved.map((b) => b.summary.status), ["Failed", "PartiallySuccessful", "Failed"]);
+
+    const again = setup(options);
+    await again.processMessage(MESSAGE);
+
+    // Only the PartiallySuccessful file is skipped: no upload, no parse, no new batch.
+    assert.deepEqual(again.lines.filter((l) => l.message === "File already ingested; skipped").map((l) => l.fileName), ["transactions_20261003.csv"]);
+    assert.deepEqual(again.uploads.map((u) => u.fileName), ["transactions_20261002.csv", "transactions_20261004.csv"], "the two Failed files were read again");
+    assert.equal(db.saved.length, 5, "three batches, then two more for the Failed files");
+    assert.equal(db.saved.filter((b) => b.sourceFile.includes("20261003")).length, 1, "the PartiallySuccessful file has exactly one batch");
+});
+
+test("a Successful batch qualifies too, and a third run changes nothing for skipped files", async () => {
+    const db = rememberingDatabase();
+    const options = {
+        files: [
+            { file: f("2026-10-03"), content: csv(line(1, { date: "2026-10-03T08:00:00Z" })) }, // Successful
+            { file: f("2026-10-04"), content: csv(line(2), line(3, { amount: "oops" })) }, // PartiallySuccessful
+        ],
+        saveBatch: db.saveBatch,
+        findBatchByChecksum: db.findBatchByChecksum,
+    };
+    await setup(options).processMessage(MESSAGE);
+    assert.deepEqual(db.saved.map((b) => b.summary.status), ["Successful", "PartiallySuccessful"]);
+    for (let run = 0; run < 2; run += 1) {
+        const later = setup(options);
+        await later.processMessage(MESSAGE);
+        assert.equal(later.uploads.length, 0);
+        assert.deepEqual(later.calls, { lookups: [], existing: [] });
+    }
+    assert.equal(db.saved.length, 2);
+});
+
+// ---- S3 and checksum-lookup failures -------------------------------------------------------
+
+test("an S3 upload failure records a Failed batch with the checksum and no source_file, parses nothing, and stops", async () => {
+    const content = csv(line(1));
+    const failure = new StorageError("upload", "The raw file could not be uploaded to S3", new Error("SECRET-SDK-TEXT arn:aws:s3:::bucket"));
+    const { processMessage, saves, calls, events, lines } = setup({
+        files: [
+            { file: f("2026-10-03"), content },
+            { file: f("2026-10-04"), content: csv(line(2)) },
+        ],
+        rawStore: { putRawFile: async () => { throw failure; } },
+    });
+    await assert.doesNotReject(processMessage(MESSAGE));
+
+    assert.equal(saves.length, 1);
+    const [failed] = saves;
+    assert.equal(failed.summary.status, "Failed");
+    assert.equal(failed.summary.errorMessage, "The raw file could not be uploaded to S3");
+    assert.equal(failed.checksum, sha256Hex(content), "the checksum is known");
+    assert.equal(failed.sourceFile, null, "nothing was stored in S3");
+    assert.deepEqual(failed.records ?? [], [], "no transactions");
+    assert.deepEqual(calls, { lookups: [], existing: [] }, "the file was never parsed, so never checked");
+    assert.ok(!events.includes("download transactions_20261004.csv"), "the run stopped");
+    assert.equal(find(lines, "Run stopped after a system failure; later files were not processed")[0].notProcessedCount, 1);
+    assert.doesNotMatch(JSON.stringify([saves, lines]), /SECRET-SDK-TEXT|arn:aws/);
+
+    const log = find(lines, "Ingestion stopped by a system failure")[0];
+    assert.deepEqual([log.stage, log.errorName, log.errorKind], ["upload", "StorageError", "upload"]);
+});
+
+test("any other error from the S3 store is stored with the same fixed wording, never its own text", async () => {
+    const { processMessage, saves, lines } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        rawStore: { putRawFile: async () => { throw new TypeError("SECRET-INTERNAL-TEXT"); } },
+    });
+    await processMessage(MESSAGE);
+    assert.equal(saves[0].summary.errorMessage, "The raw file could not be uploaded to S3");
+    assert.doesNotMatch(JSON.stringify([saves, lines]), /SECRET-INTERNAL-TEXT/);
+});
+
+test("a missing RAW_BUCKET stops the run before any SFTP work and is recorded as a Failed batch", async () => {
+    const saved = { bucket: process.env.RAW_BUCKET, endpoint: process.env.S3_ENDPOINT };
+    delete process.env.RAW_BUCKET;
+    delete process.env.S3_ENDPOINT;
+    try {
+        const events = [];
+        const saves = [];
+        const processMessage = createProcessMessage({
+            getCredentials: async () => (events.push("credentials"), CREDENTIALS),
+            connect: async () => events.push("connect"),
+            lookupAccounts: async () => ({}),
+            findExistingIds: async () => new Set(),
+            findBatchByChecksum: async () => null,
+            // no rawStore: the real one is built from the environment
+            saveBatch: async (batch) => (saves.push(batch), { batchId: "batch-1", status: batch.summary.status }),
+            now: () => NOW,
+            logger: createLogger({ service: "test", write() {} }),
+        });
+        await assert.doesNotReject(processMessage(MESSAGE));
+
+        assert.deepEqual(events, [], "neither credentials nor SFTP were touched");
+        assert.equal(saves.length, 1);
+        assert.equal(saves[0].summary.errorMessage, "The raw file bucket is not configured");
+        assert.equal(saves[0].checksum, null);
+        assert.equal(saves[0].sourceFile, null);
+    } finally {
+        for (const [name, value] of [["RAW_BUCKET", saved.bucket], ["S3_ENDPOINT", saved.endpoint]]) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    }
+});
+
+test("a failed checksum lookup is a system failure, not 'not ingested yet': nothing is uploaded, parsed or saved", async () => {
+    const content = csv(line(1));
+    const { processMessage, saves, uploads, calls, events } = setup({
+        files: [
+            { file: f("2026-10-03"), content },
+            { file: f("2026-10-04"), content: csv(line(2)) },
+        ],
+        findBatchByChecksum: async () => { throw Object.assign(new Error("connection terminated Key (x)=(SECRET)"), { code: "08006" }); },
+    });
+    await assert.doesNotReject(processMessage(MESSAGE));
+
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].summary.status, "Failed");
+    assert.equal(saves[0].summary.errorMessage, "The file could not be checked against earlier batches because of a system error");
+    assert.equal(saves[0].checksum, sha256Hex(content));
+    assert.equal(saves[0].sourceFile, null);
+    assert.equal(uploads.length, 0);
+    assert.deepEqual(calls, { lookups: [], existing: [] });
+    assert.ok(!events.includes("download transactions_20261004.csv"), "the run stopped");
+    assert.doesNotMatch(JSON.stringify(saves), /SECRET/);
+});
+
+test("if recording the failed batch fails after an S3 failure, the error is thrown so SQS retries", async () => {
+    const outage = Object.assign(new Error("terminating connection"), { code: "57P01" });
+    const { processMessage } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        rawStore: { putRawFile: async () => { throw new StorageError("upload", "The raw file could not be uploaded to S3"); } },
+        saveBatch: async () => { throw outage; },
+    });
+    await assert.rejects(processMessage(MESSAGE), (err) => err === outage);
+});
+
+// ---- the S3 key survives later failures -----------------------------------------------------
+
+test("a failure after the upload keeps the S3 key in the Failed batch: account lookup, database check and save", async () => {
+    const content = csv(line(1));
+    const key = keyFor("transactions_20261004.csv");
+    const cases = [
+        ["account lookup unavailable", { lookupAccounts: async () => { throw new AccountLookupError("unavailable", "The account lookup request failed"); } }, "The account lookup request failed"],
+        ["database check fails", { findExistingIds: async () => { throw Object.assign(new Error("x"), { code: "08006" }); } }, "The file could not be checked because of a system error"],
+        ["save fails", { saveBatch: async (batch, ok) => { if (batch.summary.status !== "Failed") throw Object.assign(new Error("x"), { code: "23505" }); return ok(batch); } }, "The transactions could not be saved because of a system error"],
+    ];
+    for (const [name, options, message] of cases) {
+        const { processMessage, saves, uploads } = setup({ files: [{ file: f("2026-10-04"), content }], ...options });
+        await processMessage(MESSAGE);
+
+        assert.equal(uploads.length, 1, `${name}: the raw file was uploaded first`);
+        assert.equal(saves.length, 1, name);
+        assert.equal(saves[0].summary.status, "Failed", name);
+        assert.equal(saves[0].summary.errorMessage, message, name);
+        assert.equal(saves[0].sourceFile, key, `${name}: the batch points at the raw file`);
+        assert.equal(saves[0].checksum, sha256Hex(content), name);
+    }
+});
+
+test("every normal outcome points at its raw file: Successful, PartiallySuccessful and Failed alike", async () => {
+    const { processMessage, saves } = setup({
+        files: [
+            { file: f("2026-10-02"), content: csv(line(1, { date: "2026-10-02T08:00:00Z" })) },
+            { file: f("2026-10-03"), content: csv(line(2, { date: "2026-10-03T08:00:00Z" }), line(3, { amount: "oops", date: "2026-10-03T09:00:00Z" })) },
+            { file: f("2026-10-04"), content: BAD_HEADER },
+        ],
+    });
+    await processMessage(MESSAGE);
+    assert.deepEqual(saves.map((b) => b.summary.status), ["Successful", "PartiallySuccessful", "Failed"]);
+    assert.deepEqual(saves.map((b) => b.sourceFile), [
+        "raw/transactions/2026/10/02/transactions_20261002.csv",
+        "raw/transactions/2026/10/03/transactions_20261003.csv",
+        "raw/transactions/2026/10/04/transactions_20261004.csv",
+    ]);
+});
+
+test("a listing entry whose name has no real date is ignored with a warning, not treated as a failure", async () => {
+    const { processMessage, saves, events, uploads, lines } = setup({
+        files: [
+            { file: { name: "transactions_20261340.csv", fileDate: "2026-13-40" }, content: csv(line(1)) },
+            { file: f("2026-10-04"), content: csv(line(2)) },
+        ],
+    });
+    await assert.doesNotReject(processMessage(MESSAGE));
+
+    assert.ok(!events.includes("download transactions_20261340.csv"));
+    assert.deepEqual(uploads.map((u) => u.fileName), ["transactions_20261004.csv"]);
+    assert.deepEqual(saves.map((b) => b.summary.status), ["Successful"], "no Failed batch for the ignored name");
+    assert.equal(find(lines, "Ignoring a file whose name is not a valid transaction file name").length, 1);
+    assert.equal(find(lines, "Ingestion stopped by a system failure").length, 0);
 });
