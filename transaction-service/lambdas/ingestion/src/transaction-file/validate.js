@@ -1,17 +1,23 @@
 "use strict";
 
 /**
- * Validates individual transaction records after csv.js parses the CSV
- * into structured rows.
+ * Validate transaction records after csv.js parses the CSV file.
  *
- * Each row is checked for required fields, valid UUIDs, transaction types,
- * amounts, dates, statuses, and duplicate transaction IDs within the file.
- * 
- * Valid records are collected for ingestion, while invalid records are
- * rejected with reasons explaining why they failed validation.
+ * Validation flow:
+ * 1. csv.js parses the CSV into rows and columns.
+ * 2. This file checks each row for:
+ *    - Missing required fields.
+ *    - Invalid UUIDs, transaction types, amounts, dates, or statuses.
+ *    - Duplicate transaction IDs within the same CSV file.
+ * 3. Valid records are added to accepted.
+ *    Invalid records are added to rejected with their row numbers
+ *    and reasons for rejection.
+ * 4. external-checks.js then checks accepted records against
+ *    PostgreSQL and the account lookup service.
+ * 5. Records that pass all checks are ready for database insertion.
  *
- * Database-dependent checks, such as existing transaction IDs and account
- * ownership, are handled separately during database ingestion.
+ * This file only validates data. It does not access the database
+ * or insert any transactions.
  */
 
 const { COLUMNS } = require("./csv");
@@ -119,9 +125,18 @@ function validateRow(fields, context, seenIds) {
  * @param {Array<{ rowNumber: number, fieldCount: number, fields: object|null }>} rows  from parseTransactionCsv
  * @param {{ fileDate: string, now: Date }} context  fileDate is the YYYY-MM-DD from the file name
  * @returns {{ recordsProcessed: number,
- *             accepted: object[],
+ *             accepted: Array<object>,
  *             rejected: Array<{ row: number, transactionId: string|null, reasons: string[] }> }}
  *   `rejected` is the shape stored in ingestion_batch.rejection_details.
+ *
+ * Validate all rows in the CSV file.
+ *
+ * Accepted records include rowNumber so later checks can report
+ * the original CSV row if a transaction is rejected.
+ *
+ * Returns the total number of rows processed, accepted records,
+ * and rejected records with their reasons.
+
  */
 function validateRecords(rows, context) {
     const seenIds = new Set();
@@ -139,7 +154,7 @@ function validateRecords(rows, context) {
         }
         const result = validateRow(fields, context, seenIds);
         if (result.record) {
-            accepted.push(result.record);
+            accepted.push({ ...result.record, rowNumber });
         } else {
             rejected.push({
                 row: rowNumber,
@@ -151,4 +166,24 @@ function validateRecords(rows, context) {
     return { recordsProcessed: rows.length, accepted, rejected };
 }
 
-module.exports = { validateRecords, parseUtcTimestamp };
+// List only the fields that belong to a Transaction record.
+// Internal fields such as rowNumber should not be saved to the database.
+const TRANSACTION_FIELDS = [
+    "transactionId",
+    "clientId",
+    "accountId",
+    "transactionType",
+    "amount",
+    "date",
+    "status",
+];
+
+/**
+ * Return a new object containing only the Transaction fields.
+ * This removes internal fields like rowNumber before database insertion.
+ */
+function toTransactionFields(record) {
+    return Object.fromEntries(TRANSACTION_FIELDS.map((field) => [field, record[field]]));
+}
+
+module.exports = { validateRecords, parseUtcTimestamp, toTransactionFields, TRANSACTION_FIELDS };
