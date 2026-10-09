@@ -251,8 +251,13 @@ Outputs:
     Value: !GetAtt Cluster.ReadEndpoint.Address
     Export: { Name: !Sub '${AWS::StackName}-ReaderEndpoint' }
   Port:
+    Description: DB_PORT for every service and Lambda.
     Value: !GetAtt Cluster.Endpoint.Port
     Export: { Name: !Sub '${AWS::StackName}-Port' }
+  DbName:
+    Description: DB_NAME for every service and Lambda. All six schemas live in this one database.
+    Value: postgres
+    Export: { Name: !Sub '${AWS::StackName}-DbName' }
   ClusterArn:
     Description: Needed for the Data API / Query Editor.
     Value: !GetAtt Cluster.DBClusterArn
