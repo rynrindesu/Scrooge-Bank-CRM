@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { StoreProvider, useStore } from './store'
-import { Button, Field, Input } from './ui'
+import { Button } from './ui'
 import { Dashboard, UsersPage, AdminsPage, ClientsPage, RiskPage, TasksPage, AuditPage, RiskAnalysisIndicator, RiskAnalysisNotification } from './pages'
 
 function useTheme() {
@@ -29,27 +29,18 @@ const NAV: { id: View; label: string; code: string; roles: ('root_admin' | 'admi
   { id: 'audit', label: 'Audit Trail', code: '★', roles: ['root_admin', 'admin'] }, // admin-only; agent actions still log to the shared trail
 ]
 
-function Login({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => void }) {
-  const { state, login, logAuthFailure } = useStore()
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [step, setStep] = useState<'creds' | 'mfa'>('creds')
-  const [otp, setOtp] = useState('')
+function Login({ theme, toggle, pending = false, error = '' }: { theme: 'dark' | 'light'; toggle: () => void; pending?: boolean; error?: string }) {
+  const { login } = useStore()
+  const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-
-  const submitCreds = (e: React.FormEvent) => {
-    e.preventDefault()
-    const u = state.users.find((x) => x.username === username)
-    if (!u) { logAuthFailure(username, 'unknown username'); return setErr('Unknown user or invalid credentials.') }
-    if (u.status === 'disabled') { logAuthFailure(username, 'account disabled'); return setErr('Account disabled. Contact your administrator.') }
-    if (u.status === 'pending_setup') return setErr('Account setup is not complete. Check your setup invitation.')
+  const startLogin = async () => {
+    setBusy(true)
     setErr('')
-    setStep('mfa')
-  }
-  const submitMfa = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (otp.length < 6) { logAuthFailure(username, 'incomplete MFA code'); return setErr('Enter the 6-digit code from your authenticator.') }
-    if (!login(username)) setErr('Authentication failed.')
+    try { await login() }
+    catch (e) {
+      setErr(e instanceof Error ? e.message : 'Unable to start sign-in. Please try again.')
+      setBusy(false)
+    }
   }
 
   return (
@@ -72,36 +63,14 @@ function Login({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => void 
       <div className="flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-sm">
           <div className="lg:hidden font-mono text-[11px] tracking-[0.2em] uppercase text-fg-dim mb-8 flex items-center gap-2"><span className="w-2 h-2 bg-signal" /> Scrooge Global Bank</div>
-          <h2 className="font-mono text-lg text-fg mb-1">{step === 'creds' ? 'Sign in' : 'Verify identity'}</h2>
-          <p className="font-mono text-[11px] text-fg-faint mb-6">{step === 'creds' ? 'Authenticate to the CRM console.' : 'Multi-factor authentication required.'}</p>
-
-          {step === 'creds' ? (
-            <form className="space-y-4" onSubmit={submitCreds}>
-              <Field label="Username"><Input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus placeholder="root" /></Field>
-              <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" /></Field>
-              {err && <div className="font-mono text-[11px] text-danger border border-danger/40 bg-danger-dim/40 px-3 py-2">{err}</div>}
-              <Button variant="primary" type="submit" className="w-full">Continue →</Button>
-            </form>
-          ) : (
-            <form className="space-y-4" onSubmit={submitMfa}>
-              <Field label="Authenticator Code"><Input value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} autoFocus inputMode="numeric" placeholder="000000" className="tracking-[0.5em] text-center text-lg" /></Field>
-              {err && <div className="font-mono text-[11px] text-danger border border-danger/40 bg-danger-dim/40 px-3 py-2">{err}</div>}
-              <Button variant="primary" type="submit" className="w-full">Authenticate</Button>
-              <button type="button" onClick={() => { setStep('creds'); setErr('') }} className="w-full font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint hover:text-fg cursor-pointer">← back</button>
-            </form>
-          )}
-
-          <div className="mt-8 border-t border-line pt-4">
-            <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Demo accounts · any password</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {[['root', 'root admin'], ['j.wong', 'admin'], ['p.menon', 'agent'], ['m.tan', 'agent']].map(([un, role]) => (
-                <button key={un} onClick={() => { setUsername(un); setStep('creds'); setErr('') }} className="text-left border border-line px-2.5 py-1.5 hover:border-signal transition-colors cursor-pointer">
-                  <div className="font-mono text-[11px] text-fg">@{un}</div>
-                  <div className="font-mono text-[10px] text-fg-faint">{role}</div>
-                </button>
-              ))}
-            </div>
-          </div>
+          <h2 className="font-mono text-lg text-fg mb-1">{pending ? 'Completing sign-in…' : 'Sign in'}</h2>
+          <p className="font-mono text-[11px] text-fg-faint mb-6">
+            {pending ? 'Verifying your account. Please keep this page open.' : 'Use your account password and authenticator code on the secure sign-in page.'}
+          </p>
+          {(err || error) && <div role="alert" className="mb-4 font-mono text-[11px] text-danger border border-danger/40 bg-danger-dim/40 px-3 py-2">{err || error}</div>}
+          <Button variant="primary" className="w-full" disabled={pending || busy} onClick={startLogin}>
+            {pending ? 'Verifying…' : busy ? 'Opening sign-in…' : 'Sign in with Cognito'}
+          </Button>
           <div className="mt-6 lg:hidden flex justify-end">
             <ThemeToggle theme={theme} toggle={toggle} />
           </div>
@@ -129,6 +98,17 @@ function ThemeToggle({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () =>
 
 function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => void }) {
   const { currentUser, logout } = useStore()
+  const [signingOut, setSigningOut] = useState(false)
+  const [logoutError, setLogoutError] = useState('')
+  const signOut = async () => {
+    setSigningOut(true)
+    setLogoutError('')
+    try { await logout() }
+    catch (e) {
+      setLogoutError(e instanceof Error ? e.message : 'Sign-out failed. Please try again.')
+      setSigningOut(false)
+    }
+  }
   const [view, setView] = useState<View>('dashboard')
   const [clientTarget, setClientTarget] = useState<{ clientId: string; from: 'risk' | 'tasks'; interactionId?: string } | null>(null)
   const [riskAgentTarget, setRiskAgentTarget] = useState<string | null>(null)
@@ -157,10 +137,11 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
               <span className="font-mono text-[9px] text-fg-faint">{currentUser!.id}</span>
             </div>
           </div>
-          <Button size="sm" variant="ghost" onClick={logout}>Sign out</Button>
+          <Button size="sm" variant="ghost" disabled={signingOut} onClick={signOut}>{signingOut ? 'Signing out…' : 'Sign out'}</Button>
         </div>
       </header>
 
+      {logoutError && <div role="alert" className="px-6 py-3 text-danger">{logoutError}</div>}
       <div className="flex flex-1 min-h-0">
         {/* Sidebar */}
         <nav className="hidden md:flex flex-col w-60 border-r border-line bg-panel shrink-0 py-3">
@@ -201,9 +182,30 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
 }
 
 function Gate() {
-  const { currentUser } = useStore()
+  const { currentUser, completeLogin, sessionError } = useStore()
   const { theme, toggle } = useTheme()
-  return currentUser ? <Console theme={theme} toggle={toggle} /> : <Login theme={theme} toggle={toggle} />
+  const [pending, setPending] = useState(() => location.pathname === '/auth/callback')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!pending) return
+    let cancelled = false
+    completeLogin().then(() => {
+      if (!cancelled) {
+        history.replaceState({}, '', '/')
+        setPending(false)
+      }
+    }).catch((e) => {
+      if (!cancelled) {
+        history.replaceState({}, '', '/')
+        setError(e instanceof Error ? e.message : 'Sign-in failed. Please start again.')
+        setPending(false)
+      }
+    })
+    return () => { cancelled = true }
+  }, [pending, completeLogin])
+  return currentUser && !pending
+    ? <Console theme={theme} toggle={toggle} />
+    : <Login theme={theme} toggle={toggle} pending={pending} error={error || sessionError} />
 }
 
 export default function App() {
