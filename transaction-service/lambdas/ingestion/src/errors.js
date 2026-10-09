@@ -7,7 +7,7 @@
  * from SFTP. InvalidFileError represents unreadable or malformed CSV files.
  * 
  * AccountLookupError represents a misconfigured, unavailable or unintelligible
- * account lookup.
+ * account lookup. StorageError represents a failure to stage a raw file in S3.
  *
  * These errors allow ingest.js and the transaction-file module to handle different
  * failures appropriately. Safe error messages can later be stored in
@@ -55,4 +55,29 @@ class AccountLookupError extends Error {
     }
 }
 
-module.exports = { SftpError, InvalidFileError, AccountLookupError };
+/**
+ * Represents an error encountered while staging a raw transaction file in S3.
+ *
+ * Error kinds:
+ * - config:       Required bucket configuration is missing, or the optional
+ *                 S3 endpoint is invalid.
+ * - invalid_name: The filename does not match the expected transaction CSV
+ *                 format or contains an invalid date.
+ * - upload:       The file could not be uploaded to S3 due to a storage,
+ *                 permission, or connectivity issue.
+ *
+ * Provides a controlled error message while preserving the original error
+ * in `cause` for debugging. Additional configuration details may be included
+ * in `details`.
+ */
+class StorageError extends Error {
+    constructor(kind, message, cause, details) {
+        super(message);
+        this.name = "StorageError";
+        this.kind = kind;
+        if (cause) this.cause = cause;
+        if (details !== undefined) this.details = details;
+    }
+}
+
+module.exports = { SftpError, InvalidFileError, AccountLookupError, StorageError };
