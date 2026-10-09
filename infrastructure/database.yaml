@@ -15,8 +15,8 @@ Parameters:
     Description: Name of the Section 1 stack. Its exports are read as <NetworkStackName>-VpcId, -IsolatedSubnetA and -IsolatedSubnetB.
   EngineVersion:
     Type: String
-    Default: '16.4'
-    Description: Aurora PostgreSQL version. Must support Serverless v2 and the Data API (16.1+). List options with "aws rds describe-db-engine-versions --engine aurora-postgresql --query DBEngineVersions[].EngineVersion".
+    Default: '16.15'
+    Description: Aurora PostgreSQL version available in ap-southeast-1. Must support Serverless v2 and the Data API (16.1+). List options with "aws rds describe-db-engine-versions --engine aurora-postgresql --query DBEngineVersions[].EngineVersion".
   MinCapacity:
     Type: Number
     Default: 0.5
@@ -35,8 +35,14 @@ Parameters:
 
 Resources:
   # ---------- Encryption ----------
+  # Retained on stack delete: the final snapshot is encrypted with this key,
+  # so deleting the key would make the snapshot impossible to restore.
+  # A retained key costs about US$1/month; schedule its deletion by hand once
+  # the snapshot is no longer needed.
   DatabaseKey:
     Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       Description: Encrypts the CRM Aurora cluster storage, snapshots and Performance Insights data.
       EnableKeyRotation: true
@@ -154,7 +160,7 @@ Resources:
       Tags:
         - { Key: project, Value: crm }
 
-  # ---------- One credential per service (STD-DB-01, STD-CFG-02) ----------
+  # ---------- One credential per service ----------
   # Usernames match the roles created by setup-schemas.sql. Passwords are
   # generated without punctuation so they paste safely into ALTER ROLE ... PASSWORD '...'.
   UsersDbSecret:
@@ -302,7 +308,8 @@ Outputs:
 #       ToPort: 5432
 #       SourceSecurityGroupId: !Ref MyLambdaSecurityGroup
 #
-# Deleting the stack keeps a final snapshot (DeletionPolicy: Snapshot).
+# Deleting the stack keeps a final snapshot (DeletionPolicy: Snapshot) and the
+# KMS key that encrypts it (DeletionPolicy: Retain), so the snapshot stays restorable.
 # If a redeploy fails because a crm/db/* secret is "scheduled for deletion":
 #   aws secretsmanager delete-secret --secret-id crm/db/<schema> --force-delete-without-recovery
 # ---------------------------------------------------------------------------
