@@ -25,7 +25,7 @@ const { SftpError } = require("../errors");
 const { selectTransactionFiles } = require("./files");
 const { logger: defaultLogger } = require("../logger");
 
-// Where the mock server puts the files (Jira: "files are in /outbound/").
+// Where the mock server puts the files (files are in /outbound/).
 const REMOTE_DIR = "/outbound";
 const CONNECT_TIMEOUT_MS = 15000;
 const MAX_LOGGED_MESSAGE_LENGTH = 300;

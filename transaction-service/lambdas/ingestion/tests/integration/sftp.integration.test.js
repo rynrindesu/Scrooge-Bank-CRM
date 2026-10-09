@@ -12,8 +12,9 @@
  *   npm run test:integration --workspace @crm/ingestion
  *   npm run sftp:down --workspace @crm/ingestion
  *
- * The container is published on port 2224 of this computer (override with LOCAL_SFTP_PORT). That port is a
- * local-development choice only: the Lambda connects to whatever host and port its crm/sftp secret holds.
+ * The container is published on port 22 of this computer (override with LOCAL_SFTP_PORT if 22 is taken, for
+ * example by macOS Remote Login). The port is a local-development choice only: the Lambda connects to
+ * whatever host and port its crm/sftp secret holds.
  */
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -33,7 +34,7 @@ const { buildRawKey } = require("../../src/storage/s3");
 const { SftpError } = require("../../src/errors");
 
 const HOST = "127.0.0.1";
-const PORT = Number(process.env.LOCAL_SFTP_PORT || 2224);
+const PORT = Number(process.env.LOCAL_SFTP_PORT || 22);
 const USERNAME = "crmfeed";
 const PASSWORD = "change-me-local-only"; // must match local/docker-compose.sftp.yml
 const FIXTURES = path.join(__dirname, "fixtures", "outbound");

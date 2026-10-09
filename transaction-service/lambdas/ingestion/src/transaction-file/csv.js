@@ -13,7 +13,7 @@
 const { parse } = require("csv-parse/sync");
 const { InvalidFileError } = require("../errors");
 
-// The columns the mock core-banking server must produce (see the Jira "Transaction file format").
+// The columns the mock core-banking server must produce.
 const COLUMNS = Object.freeze([
     "transactionId",
     "clientId",

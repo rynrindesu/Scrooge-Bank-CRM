@@ -30,7 +30,7 @@ const { startIsolatedPostgres } = require("../integration-db/isolated-postgres")
 const { adminClient, waitForMinio, listKeys, emptyBucket, readObject, useLocalS3Env } = require("../integration-s3/minio");
 
 const SFTP_HOST = "127.0.0.1";
-const SFTP_PORT = Number(process.env.LOCAL_SFTP_PORT || 2224);
+const SFTP_PORT = Number(process.env.LOCAL_SFTP_PORT || 22);
 const SFTP_PASSWORD = "change-me-local-only"; // must match local/docker-compose.sftp.yml
 const OUTBOUND = path.join(__dirname, "..", "integration", "fixtures", "outbound");
 const ACCOUNTS_FIXTURE = path.join(__dirname, "..", "fixtures", "accounts.json");
