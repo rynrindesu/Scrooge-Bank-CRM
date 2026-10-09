@@ -1,5 +1,9 @@
 # Authentication auditing and bounded replay
 
+Confirmed hosted password recovery now has a separate [post-confirmation delivery path](RECOVERY-AUDIT.md).
+The CloudTrail limitations below remain true for CloudTrail observations; the new source supplies
+a confirmed subject and completion time without inferring either from a redirect.
+
 The importer reads Cognito CloudTrail history with the existing read-only AWS profile/task
 permission (`cloudtrail:LookupEvents`). It writes audit rows and source-event deduplication
 in one PostgreSQL transaction. Scheduled imports keep the five-minute delivery buffer,

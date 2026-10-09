@@ -1,6 +1,10 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: CRM shared Cognito identity layer. Deploy once with the infrastructure owner.
 Parameters:
+  RecoveryAuditFunctionArn:
+    Type: String
+    Default: ''
+    Description: RecoveryConfirmationFunctionArn output from recovery-audit.yaml; empty leaves the trigger disabled.
   Environment:
     Type: String
     Default: dev
@@ -28,6 +32,7 @@ Parameters:
     Description: CRM entry page linked in invitations. Use the deployed frontend HTTPS URL for remote users.
     AllowedPattern: '(https://|http://localhost:)[^<>"\s\x27]+'
 Conditions:
+  HasRecoveryAudit: !Not [!Equals [!Ref RecoveryAuditFunctionArn, '']]
   ShouldCreateTaskPolicy: !Equals [!Ref CreateTaskPolicy, 'true']
 Resources:
   UserPool:
@@ -35,6 +40,10 @@ Resources:
     Properties:
       UserPoolName: !Sub crm-${Environment}-users
       UserPoolTier: LITE
+      LambdaConfig: !If
+        - HasRecoveryAudit
+        - PostConfirmation: !Ref RecoveryAuditFunctionArn
+        - !Ref AWS::NoValue
       UsernameConfiguration:
         CaseSensitive: false
       AliasAttributes: [email]

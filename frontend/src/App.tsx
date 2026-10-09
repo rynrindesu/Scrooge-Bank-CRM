@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { StoreProvider, useStore } from './store'
 import { Button } from './ui'
+import { MyProfilePage } from './MyProfilePage.jsx'
 import { Dashboard, UsersPage, AdminsPage, ClientsPage, RiskPage, TasksPage, AuditPage, RiskAnalysisIndicator, RiskAnalysisNotification } from './pages'
 
 function useTheme() {
@@ -17,7 +18,7 @@ function useTheme() {
   return { theme, toggle }
 }
 
-type View = 'dashboard' | 'clients' | 'risk' | 'tasks' | 'users' | 'admins' | 'audit'
+type View = 'dashboard' | 'clients' | 'risk' | 'tasks' | 'users' | 'admins' | 'audit' | 'profile'
 
 const NAV: { id: View; label: string; code: string; roles: ('root_admin' | 'admin' | 'agent')[] }[] = [
   { id: 'dashboard', label: 'Overview', code: '00', roles: ['root_admin', 'admin', 'agent'] },
@@ -27,9 +28,10 @@ const NAV: { id: View; label: string; code: string; roles: ('root_admin' | 'admi
   { id: 'users', label: 'Agent Management', code: '01', roles: ['root_admin', 'admin'] },
   { id: 'admins', label: 'Admin Management', code: '03', roles: ['root_admin'] },
   { id: 'audit', label: 'Audit Trail', code: '★', roles: ['root_admin', 'admin'] }, // admin-only; agent actions still log to the shared trail
+  { id: 'profile', label: 'My Profile', code: '06', roles: ['root_admin', 'admin', 'agent'] },
 ]
 
-function Login({ theme, toggle, pending = false, error = '' }: { theme: 'dark' | 'light'; toggle: () => void; pending?: boolean; error?: string }) {
+function Login({ theme, toggle, pending = false, error = '', notice = '' }: { theme: 'dark' | 'light'; toggle: () => void; pending?: boolean; error?: string; notice?: string }) {
   const { login } = useStore()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -68,9 +70,11 @@ function Login({ theme, toggle, pending = false, error = '' }: { theme: 'dark' |
             {pending ? 'Verifying your account. Please keep this page open.' : 'Use your account password and authenticator code on the secure sign-in page.'}
           </p>
           {(err || error) && <div role="alert" className="mb-4 font-mono text-[11px] text-danger border border-danger/40 bg-danger-dim/40 px-3 py-2">{err || error}</div>}
+          {notice && <div role="status" className="mb-4 text-sm text-signal border border-signal/40 px-3 py-2">{notice}</div>}
           <Button variant="primary" className="w-full" disabled={pending || busy} onClick={startLogin}>
             {pending ? 'Verifying…' : busy ? 'Opening sign-in…' : 'Sign in with Cognito'}
           </Button>
+          {!pending && <p className="mt-4 text-xs text-fg-dim">Forgot your password? Open sign-in, then choose “Forgot your password?” to receive an email recovery code.</p>}
           <div className="mt-6 lg:hidden flex justify-end">
             <ThemeToggle theme={theme} toggle={toggle} />
           </div>
@@ -171,6 +175,7 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
           {view === 'users' && <UsersPage />}
           {view === 'admins' && <AdminsPage />}
           {view === 'audit' && !isAgent && <AuditPage />}
+          {view === 'profile' && <MyProfilePage />}
         </main>
       </div>
 
@@ -182,7 +187,7 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
 }
 
 function Gate() {
-  const { currentUser, completeLogin, sessionError } = useStore()
+  const { currentUser, completeLogin, sessionError, sessionNotice } = useStore()
   const { theme, toggle } = useTheme()
   const [pending, setPending] = useState(() => location.pathname === '/auth/callback')
   const [error, setError] = useState('')
@@ -205,7 +210,7 @@ function Gate() {
   }, [pending, completeLogin])
   return currentUser && !pending
     ? <Console theme={theme} toggle={toggle} />
-    : <Login theme={theme} toggle={toggle} pending={pending} error={error || sessionError} />
+    : <Login theme={theme} toggle={toggle} pending={pending} error={error || sessionError} notice={sessionNotice} />
 }
 
 export default function App() {

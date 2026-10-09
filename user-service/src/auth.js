@@ -5,6 +5,11 @@ const v = require('./validation');
 const { accessAllowed, publicUser } = require('./policy');
 const { identityError } = require('./cognito');
 function createAuth(db,identity,users,config) {
+  function logoutUrl() {
+    const url = new URL(`${config.domain}/logout`);
+    url.search = new URLSearchParams({client_id:config.clientId,logout_uri:config.logout}).toString();
+    return url.toString();
+  }
   async function event(id,name,result,tx=db) {
     await db.writeAudit(tx,{crudAction:'Create',entityId:id || 'auth:unknown',agentId:id || 'system:auth',afterValue:{event:name,result}});
   }
@@ -78,9 +83,7 @@ function createAuth(db,identity,users,config) {
     },
     async logout(actor) {
       await db.withTransaction(async tx => { await users.current(tx,actor); await users.revoke(tx,actor.userId,actor.userId,'LOGOUT'); });
-      const url = new URL(`${config.domain}/logout`);
-      url.search = new URLSearchParams({client_id:config.clientId,logout_uri:config.logout}).toString();
-      return { logoutUrl:url.toString() };
+      return { logoutUrl:logoutUrl() };
     },
     async change(actor,accessToken,body) {
       v.object(body,['currentPassword','newPassword']);
@@ -90,7 +93,7 @@ function createAuth(db,identity,users,config) {
       catch(e) { throw identityError(e); }
       // The remote password change cannot be rolled back. CloudTrail also imports its outcome.
       await db.withTransaction(async tx => { await users.revoke(tx,actor.userId,actor.userId,'PASSWORD_CHANGED'); });
-      return { message:'Password changed. Sign in again.' };
+      return { message:'Password changed. Sign in again.',logoutUrl:logoutUrl() };
     },
     async forgot(body) {
       v.object(body,['email']); const email = v.email(body.email);

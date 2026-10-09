@@ -100,7 +100,12 @@ test('successful direct password change and recovery revoke in a transaction; fa
   }};
   const identity={changePassword:async()=>{if(fail)throw Object.assign(new Error(),{name:'NotAuthorizedException'});},confirm:async()=>{}};
   const auth=createAuth(db,identity,createUsers(db),config);
-  await auth.change({userId:'user-1'},'private-token',{currentPassword:'PrivateOld!123',newPassword:'PrivateNew!123'});
+  const changed=await auth.change({userId:'user-1'},'private-token',{currentPassword:'PrivateOld!123',newPassword:'PrivateNew!123'});
+  const logout=new URL(changed.logoutUrl);
+  assert.equal(logout.origin,config.domain);
+  assert.equal(logout.pathname,'/logout');
+  assert.equal(logout.searchParams.get('logout_uri'),config.logout);
+  assert.equal(logout.searchParams.get('client_id'),config.clientId);
   await auth.reset({email:'a@example.com',code:'987654',newPassword:'PrivateNew!123'});
   assert.equal(queries.filter(q=>q.includes("VALUES('SIGN_OUT'")).length,2);
   assert.deepEqual(audits.map(a=>a.afterValue.event),['PASSWORD_CHANGED','PASSWORD_RESET']);
@@ -110,3 +115,13 @@ test('successful direct password change and recovery revoke in a transaction; fa
   await assert.rejects(auth.change({userId:'user-1'},'private-token',{currentPassword:'PrivateOld!123',newPassword:'PrivateNew!123'}));
   assert.equal(queries.filter(q=>q.includes("VALUES('SIGN_OUT'")).length,2);
 });
+
+for (const name of ['CodeMismatchException','ExpiredCodeException']) {
+  test(`${name} is rejected without a success record or session revocation`,async()=>{
+    const {auth,audits}=fixture({confirm:async()=>{throw Object.assign(new Error('private provider text'),{name});}});
+    await assert.rejects(auth.reset({email:'a@example.com',code:'123456',newPassword:'PrivateNew!123'}),{code:'VALIDATION_FAILED'});
+    assert.deepEqual(audits.map(a=>a.afterValue),[{event:'RECOVERY_COMPLETED',result:'Failure'}]);
+    assert.equal(/123456|PrivateNew|private provider/.test(JSON.stringify(audits)),false);
+    // fixture has no users.revoke: reaching revocation would also fail this test.
+  });
+}

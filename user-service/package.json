@@ -11,9 +11,10 @@
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
-    "@crm/shared": "*",
-    "@aws-sdk/client-cognito-identity-provider": "^3.1148.0",
     "@aws-sdk/client-cloudtrail": "^3.600.0",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1148.0",
+    "@aws-sdk/client-sqs": "^3.1148.0",
+    "@crm/shared": "*",
     "aws-jwt-verify": "^4.0.1",
     "express": "^5.2.1"
   },

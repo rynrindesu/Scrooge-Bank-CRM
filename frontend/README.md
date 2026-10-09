@@ -1,6 +1,6 @@
 # CRM Frontend
 
-This is the React/Vite frontend for Scrooge Global Bank CRM. Login, session refresh, logout and the **Admin Management** and **Agent Management** screens use the real user-service API. The dashboard and other screens still use the Figma prototype store.
+This is the React/Vite frontend for Scrooge Global Bank CRM. Login, session refresh, logout, **Admin Management**, **Agent Management**, **My Profile** and **Audit Trail** use the real user-service API. The dashboard and other screens still use the Figma prototype store.
 
 ## User management
 
@@ -12,7 +12,23 @@ This is the React/Vite frontend for Scrooge Global Bank CRM. Login, session refr
 - Updates first/last name only and requires a reason for disabling. API errors remain visible and do not produce optimistic success notices.
 - Omits prototype-only delete, enable, reset-email and resend-invitation controls. Self-service password recovery remains available through Cognito's sign-in flow.
 
-Creation tracking lives in `src/api/admin-creation.js`; HTTP calls and session tokens live in `src/api/users.js`. Tokens are never saved in session storage. PostgreSQL stores authoritative users and audit entries; the prototype Audit Trail screen is not yet connected to those entries.
+The older Agent Details overview opened from a client profile is read-only. Its simulated edit, password-reset, enable/disable, invitation-resend and client-reassignment controls have been removed. Use Agent Management for API-backed account changes.
+
+Creation tracking lives in `src/api/admin-creation.js`; HTTP calls and session tokens live in `src/api/users.js`. Tokens are never saved in session storage. PostgreSQL stores authoritative users and audit entries.
+
+## My Profile and password recovery
+
+All roles can open My Profile. `src/MyProfilePage.jsx` loads their real `/api/users/me` record and edits first/last name only. Saving updates the signed-in display name after API confirmation. Email, role and status are read-only; the API also rejects unsupported fields.
+
+Password changes require the current password, new password and confirmation. The API delegates password verification/policy to Cognito, writes a timestamped event without password values, revokes CRM sessions and queues global sign-out. On success the browser clears its in-memory tokens and visits Cognito logout to clear its hosted session before signing in again. Only a fixed success-message marker is saved in session storage. Password inputs clear before submission; passwords never enter the shared store or browser storage. A network/server error can leave the remote outcome uncertain, so the local session is cleared and the user is directed to sign in again or recover access.
+
+Recovery stays on Cognito's sign-in page via “Forgot your password?”. See [the acceptance checklist](../user-service/PROFILE-RECOVERY-ACCEPTANCE.md) for successful reset, used/expired codes and audit evidence. Confirmed recovery auditing uses the Cognito post-confirmation trigger and queue consumer described in [RECOVERY-AUDIT.md](../user-service/RECOVERY-AUDIT.md). Automated checks do not prove live email delivery, code expiry/reuse or end-to-end trigger delivery.
+
+## Audit Trail
+
+`src/AuditPage.jsx` reads real user-account and authentication records from `GET /api/audit`; it never falls back to browser audit data. Root Admin sees all user-service records. Ordinary Admins see their own activity, records about themselves, and records whose actor or target is an Agent. Unattributed system/authentication records are Root-only unless their target is in the Admin's permitted scope. Agents and service clients cannot access the endpoint.
+
+The page provides action, exact actor/target ID and local-date filters, cursor-based Previous/Next pagination, Refresh, and record details with before/after values. Names are current display names; IDs are the recorded identities. Cognito's `Observed` result appears as “Outcome unconfirmed”, never as successful authentication. SQL audit reads are themselves logged. Client/transaction/other-service audit records are not included until those backends are connected.
 
 Verify from the repository root:
 

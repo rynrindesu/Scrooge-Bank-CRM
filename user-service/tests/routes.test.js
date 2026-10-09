@@ -26,6 +26,10 @@ test('HTTP routes reject missing/bad tokens, privilege escalation and inappropri
     assert.equal((await call('/api/users','tampered')).status,401);
     assert.equal((await call('/api/users','agent','POST',{role:'Admin'})).status,403);
     assert.equal((await call('/api/users/me','agent','PUT',{role:'Admin'})).status,400);
+    for(const body of [{status:'Active'},{isRootAdmin:true},{email:'other@example.com'},{userId:'someone-else'}])
+      assert.equal((await call('/api/users/me','agent','PUT',body)).status,400);
+    assert.equal((await call('/api/users/me/password',undefined,'PUT',{currentPassword:'OldSecret!123',newPassword:'NewSecret!123'})).status,401);
+    assert.equal((await call('/api/users/me/password','service','PUT',{currentPassword:'OldSecret!123',newPassword:'NewSecret!123'})).status,403);
     assert.equal((await call('/api/users','service')).status,403);
     assert.equal((await call(`/api/users/${id}`,'wrongscope')).status,403);
     const status=await call(`/api/users/${id}`,'service');assert.equal(status.status,200);

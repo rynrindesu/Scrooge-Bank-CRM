@@ -17,6 +17,7 @@ function settings() {
   if (process.env.NODE_ENV === 'production' && (!c.db.ssl || !c.db.sslCaPath))
     throw new Error('Production requires DB_SSL=true and DB_SSL_CA');
   return { region: c.region, poolId: requireEnv('COGNITO_USER_POOL_ID'), clientId,
-    domain: domain.origin, callback, logout, port: c.port, host: process.env.HOST || '0.0.0.0' };
+    domain: domain.origin, callback, logout, port: c.port, host: process.env.HOST || '0.0.0.0',
+    recoveryQueueUrl: process.env.RECOVERY_AUDIT_QUEUE_URL || '' };
 }
 module.exports = { settings };

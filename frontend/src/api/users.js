@@ -6,6 +6,14 @@ let refreshToken = null;
 let expiresAt = 0;
 let callbackPromise = null;
 let refreshPromise = null;
+let sessionVersion = 0;
+export function clearSession() {
+    sessionVersion += 1;
+    accessToken = null;
+    refreshToken = null;
+    expiresAt = 0;
+    callbackPromise = null;
+}
 function saveSession(result) {
     accessToken = result.accessToken;
     refreshToken = result.refreshToken || refreshToken;
@@ -65,13 +73,14 @@ export function refreshSession() {
 }
 async function renewSession() {
     if (!refreshToken) throw new Error('Sign in again');
+    const version = sessionVersion;
     try {
         const result = await request('/api/auth/refresh', 'POST', { refreshToken });
+        if (version !== sessionVersion) throw new Error('Sign in again');
         saveSession(result);
         return result.user;
     } catch (e) {
-        accessToken = null;
-        refreshToken = null;
+        if (version === sessionVersion) clearSession();
         throw e;
     }
 }
@@ -80,12 +89,12 @@ export async function logout() {
     if (refreshPromise) await refreshPromise;
     if (Date.now() >= expiresAt) await refreshSession();
     const result = await request('/api/auth/logout', 'POST', {});
-    accessToken = null;
-    refreshToken = null;
-    callbackPromise = null;
+    clearSession();
     location.assign(result.logoutUrl);
 }
 export const me = () => request('/api/users/me');
+export const updateMe = input => request('/api/users/me', 'PUT', input);
+export const listAudit = (query = '') => request(`/api/audit${query ? `?${query}` : ''}`);
 export const listUsers = (query = '') => request(`/api/users${query ? `?${query}` : ''}`);
 export const createUser = (input, key) => request('/api/users', 'POST', input, { 'Idempotency-Key': key }); // reuse key for retries of the same form submission
 export const operation = (jobId) => request(`/api/users/operations/${encodeURIComponent(jobId)}`);
@@ -94,9 +103,10 @@ export const disableUser = (id, reason) => request(`/api/users/${encodeURICompon
 export const requestPasswordReset = (email) => request('/api/auth/reset-password', 'POST', { email });
 export const completePasswordReset = (email, code, newPassword) => request('/api/auth/reset-password', 'PUT', { email, code, newPassword });
 export async function changePassword(currentPassword, newPassword) {
+    if (refreshPromise) await refreshPromise;
+    if (Date.now() >= expiresAt) await refreshSession();
     const result = await request('/api/users/me/password', 'PUT', { currentPassword, newPassword });
-    accessToken = null;
-    refreshToken = null;
+    clearSession();
     return result;
 }
 /**

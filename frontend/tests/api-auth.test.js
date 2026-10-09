@@ -131,3 +131,66 @@ test('Agent management uses the same authenticated API with the Agent role', asy
     assert.equal(calls[2].headers['Idempotency-Key'], 'agent-invitation-key');
     assert.equal(calls[2].headers.Authorization, 'Bearer access-test');
 });
+
+test('audit requests use the real session and preserve server filters and cursor', async () => {
+    callbackState(); await api.finishLogin();
+    response = { items: [], pageSize: 25, nextCursor: null };
+    assert.deepEqual(await api.listAudit('action=Update&cursor=abc'), response);
+    assert.equal(calls[1].url, 'http://localhost:3001/api/audit?action=Update&cursor=abc');
+    assert.equal(calls[1].headers.Authorization, 'Bearer access-test');
+});
+
+test('self profile updates use the authenticated /me endpoint', async () => {
+    callbackState(); await api.finishLogin();
+    response = { ...user, firstName: 'Updated' };
+    assert.equal((await api.updateMe({ firstName: 'Updated', lastName: 'User' })).firstName, 'Updated');
+    assert.equal(calls[1].url, 'http://localhost:3001/api/users/me');
+    assert.equal(calls[1].method, 'PUT');
+    assert.equal(calls[1].headers.Authorization, 'Bearer access-test');
+    assert.deepEqual(calls[1].body, { firstName: 'Updated', lastName: 'User' });
+});
+
+test('password change waits for refresh, then clears both tokens without persisting passwords', async () => {
+    callbackState(); await api.finishLogin();
+    let finishRefresh;
+    globalThis.fetch = async (url, options) => {
+        calls.push({ url, ...options });
+        if (url.endsWith('/refresh')) return new Promise(resolve => { finishRefresh = resolve; });
+        return { ok: true, json: async () => ({ logoutUrl: 'https://login.example.com/logout' }) };
+    };
+    const refresh = api.refreshSession();
+    const change = api.changePassword('OldSecret!123', 'NewSecret!123');
+    assert.equal(calls.length, 2); // No password call until the in-flight refresh ends.
+    finishRefresh({ ok: true, json: async () => ({ ...tokens, accessToken: 'rotated-access' }) });
+    await refresh;
+    assert.equal((await change).logoutUrl, 'https://login.example.com/logout');
+    assert.equal(calls[2].headers.Authorization, 'Bearer rotated-access');
+    assert.deepEqual(JSON.parse(calls[2].body), { currentPassword: 'OldSecret!123', newPassword: 'NewSecret!123' });
+    assert.equal(storage.size, 0);
+    await assert.rejects(api.refreshSession(), /Sign in again/);
+    await api.me();
+    assert.equal(calls[3].headers.Authorization, undefined);
+});
+
+test('a late refresh cannot restore a cleared session', async () => {
+    callbackState(); await api.finishLogin();
+    let finishRefresh;
+    globalThis.fetch = async () => new Promise(resolve => { finishRefresh = resolve; });
+    const pending = api.refreshSession();
+    api.clearSession();
+    finishRefresh({ ok: true, json: async () => tokens });
+    await assert.rejects(pending, /Sign in again/);
+    await assert.rejects(api.refreshSession(), /Sign in again/);
+});
+
+test('a rejected password policy leaves the session available for correction', async () => {
+    callbackState(); await api.finishLogin();
+    globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { message: 'Password policy' } }) });
+    await assert.rejects(api.changePassword('OldSecret!123', 'weak'), { status: 400 });
+    globalThis.fetch = async (_url, options) => {
+        assert.equal(options.headers.Authorization, 'Bearer access-test');
+        return { ok: true, json: async () => user };
+    };
+    assert.deepEqual(await api.me(), user);
+    assert.equal(storage.size, 0);
+});

@@ -5,12 +5,13 @@ Prepared for the repository at:
 `/Users/darrenpeck/Documents/school/Y3S1/CS301 IT Solution Architecture/Project/repo`
 
 Updated 10 October 2026, Singapore time. Local PostgreSQL and the development Cognito
-pool are configured. Sign-in, callback, refresh/logout, Admin Management and Agent Management
-use the API. My Profile and the real Audit Trail UI remain later work.
+pool are configured. Sign-in, callback, refresh/logout, Admin Management, Agent Management
+and Audit Trail use the API. My Profile now supports own-name and password changes;
+see [profile/recovery acceptance](PROFILE-RECOVERY-ACCEPTANCE.md) for completed checks and pending live evidence.
 
 Authentication auditing and database protection have now been implemented and applied locally.
 See [authentication audit semantics and replay](AUTH-AUDIT.md) and the
-[database setup/upgrade guide](../infrastructure/sql/README.md). The runtime database credential
+[database setup/upgrade guide](../infrastructure/sql/README.md). Confirmed hosted recovery uses the separate [post-confirmation queue pipeline](RECOVERY-AUDIT.md), requiring migration 003, its CloudFormation stack, the pool trigger and `RECOVERY_AUDIT_QUEUE_URL`. The runtime database credential
 cannot migrate or modify audit history. Migration credentials live separately in ignored
 `.env.migrations`; never load that file into the API process.
 
@@ -24,6 +25,8 @@ cannot migrate or modify audit history. Migration credentials live separately in
 6. `../infrastructure/cognito.yaml`: AWS identity infrastructure.
 
 ## Design and scope decisions
+
+**Confirmed requirement, 10 October 2026:** Darren confirmed the team's clarification that account removal means **disable**, retaining the account and its audit history. This resolves the brief's wording about deleting ordinary Admins. The existing disable-only implementation satisfies that decision; no hard-delete endpoint is required. Root Admin cannot be disabled or deleted.
 
 1. **Local PostgreSQL, real Cognito.** You can develop without Aurora, VPCs, NAT Gateways, ECS or an ALB. Cognito is still needed for actual OAuth/MFA integration testing. Unit tests use test doubles and need neither AWS nor PostgreSQL. There is no runtime authentication bypass.
 2. **Identity.** `user_id` is Cognito's `sub`, as required by your shared library. `role` is `Admin` or `Agent`; Root Admin is an Admin with `is_root_admin=true` and membership of Cognito's `RootAdmin` group.
@@ -154,6 +157,7 @@ Leave `WORKER_ENABLED=true`. It runs the recoverable identity jobs. Leave `CLOUD
 
 | Method and path | Caller / body | Result |
 |---|---|---|
+| `GET /api/audit` | Root/Admin; optional filters described below | Authorized audit records with a continuation cursor |
 | `POST /api/auth/login` | Public; `{state, codeChallenge}` | Cognito authorization URL |
 | `POST /api/auth/token` | Public; `{code, codeVerifier}` | Verified session and profile after OAuth callback |
 | `POST /api/auth/refresh` | Public; `{refreshToken}` | Refreshed session if still authorized |
@@ -195,7 +199,17 @@ The supplied `frontend/src/api/users.js` owns OAuth PKCE/state handling, session
 
 Tokens stay in memory. A full page reload starts a new login; Cognito's existing session may make this quick. Call `refreshSession()` before access-token expiry for a long-lived open tab, or handle expiry by sending the user through login again. Do not fall back to the old mock login when API authentication fails.
 
-Sign-in, callbacks, session handling and the dedicated Admin/Agent Management pages now use this adapter. My Profile, Audit Trail and remaining prototype controls still need integration; see the Feature 1 review.
+Sign-in, callbacks, session handling, the dedicated Admin/Agent Management pages, My Profile and Audit Trail now use this adapter. My Profile edits first/last name and changes passwords through the existing authenticated endpoints. Successful password changes return a fixed Cognito logout URL; the frontend clears its tokens and hosted session before reauthentication. The older Agent overview is read-only.
+
+## Authorized audit viewing
+
+`GET /api/audit` is protected by the same token, active-status and revocation checks as user management, plus the Admin role check. Root Admin sees all user-service audit rows. Ordinary Admins see rows where they are the actor or target, or where the recorded actor or target maps to an Agent. This includes Agents created by other Admins, consistent with the current all-Agent read permission. It does not expose unrelated Admin activity or unattributed system events. Agent and service callers are denied; query parameters cannot override this scope. There are no audit update/delete routes.
+
+Optional query parameters: `pageSize` (1–100; default 25), `action` (Create/Read/Update/Delete), `actorId`, `targetId` (exact IDs, including system identifiers), `from` (inclusive UTC timestamp), `to` (exclusive UTC timestamp), and `cursor` (the previous response's opaque `nextCursor`). Use the same filters while continuing. Rows are sorted newest first by event time and record ID. Microsecond precision is retained in cursors so entries are not skipped when event times share a millisecond. Each response contains `items`, `pageSize` and `nextCursor` (null at the end). Refresh starts a new traversal; events imported later may appear on refresh.
+
+Each item exposes `logId`, `action`, `timestamp`, `actorId`, `actorName`, `targetId`, `targetName`, `attributeName`, `beforeValue` and `afterValue`. Names are current database names; IDs and before/after values come from the audit record. Unmapped identities have null names. No authentication result is inferred from the CRUD action. Reading the trail appends a `Read` / `AUDIT_VIEWED` event in the same transaction, without copying query values or audit contents into that new event.
+
+No new migration or grants are required after migration 002: the runtime already has the necessary SELECT and audit INSERT privileges. Verify the SQL visibility and pagination against the local database with `node --env-file=user-service/.env user-service/tests/audit.integration.js` from the repo root. This test rejects non-local/production targets and rolls back all fixtures and generated audit rows.
 
 ## Other services and deployment
 

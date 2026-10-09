@@ -6,6 +6,7 @@ const v = require('./validation');
 const { createUsers } = require('./users');
 const { createJobs } = require('./jobs');
 const { createAuth } = require('./auth');
+const { createAudit } = require('./audit');
 const { accessAllowed,publicUser } = require('./policy');
 function createApp({db=shared,identity,config,verifier}={}) {
   const users = createUsers(db), jobs = createJobs(db,identity), auth = createAuth(db,identity,users,config);
@@ -37,6 +38,8 @@ function createApp({db=shared,identity,config,verifier}={}) {
     }
   }));
   app.post('/api/auth/logout',shared.requireRole('Admin','Agent'),async (req,res) => res.json(await auth.logout(req.user)));
+  app.get('/api/audit',shared.requireRole('Admin'),async (req,res) =>
+    res.json(await createAudit(db).list(req.user,req.query)));
   app.put('/api/users/me/password',shared.requireRole('Admin','Agent'),async (req,res) =>
     res.json(await auth.change(req.user,req.headers.authorization.trim().split(/\s+/)[1],req.body)));
   app.get('/api/users/me',shared.requireRole('Admin','Agent'),async (req,res) => res.json(await users.get(req.user,req.user.userId)));

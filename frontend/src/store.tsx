@@ -746,7 +746,10 @@ interface Store {
   login: () => Promise<void>
   completeLogin: () => Promise<void>
   logout: () => Promise<void>
+  updateMyProfile: (input: { firstName: string; lastName: string }) => Promise<{ firstName: string; lastName: string }>
+  changeMyPassword: (currentPassword: string, newPassword: string) => Promise<void>
   sessionError: string
+  sessionNotice: string
   log: (e: Omit<AuditEntry, 'id' | 'timestamp' | 'actorId' | 'actorName'>) => void
 
   createUser: (u: Omit<User, 'id' | 'createdAt' | 'status'>) => void
@@ -1103,9 +1106,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Keep verified identity separate from editable prototype user records.
   const [currentUser, setCurrentUser] = React.useState<User | null>(null)
   const [sessionError, setSessionError] = React.useState('')
+  const [sessionNotice, setSessionNotice] = React.useState(() => {
+    try {
+      const notice = sessionStorage.getItem('crm.authNotice')
+      return notice === 'password-changed' ? 'Password changed. Sign in again with your new password.' : ''
+    } catch { return '' }
+  })
+  React.useEffect(() => { try { sessionStorage.removeItem('crm.authNotice') } catch { /* optional notice only */ } }, [])
+  const sessionGeneration = React.useRef(0)
   const acceptUser = React.useCallback((user: ReturnType<typeof auth.toExistingUi>) => {
     setCurrentUser(user)
     setSessionError('')
+    setSessionNotice('')
     dispatch({ t: 'login', user })
   }, [])
   const completeLogin = React.useCallback(async () => {
@@ -1113,22 +1125,55 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [acceptUser])
   const logout = React.useCallback(async () => {
     await auth.logout()
+    sessionGeneration.current += 1
     setCurrentUser(null)
     dispatch({ t: 'logout' })
+  }, [])
+  const updateMyProfile = React.useCallback(async (input: { firstName: string; lastName: string }) => {
+    const generation = sessionGeneration.current
+    const user = await auth.updateMe({ firstName: input.firstName, lastName: input.lastName })
+    if (generation !== sessionGeneration.current) throw new Error('Your session ended. Sign in again.')
+    acceptUser(auth.toExistingUi(user))
+    return { firstName: user.firstName, lastName: user.lastName }
+  }, [acceptUser])
+  const changeMyPassword = React.useCallback(async (currentPassword: string, newPassword: string) => {
+    try {
+      const result = await auth.changePassword(currentPassword, newPassword)
+      sessionGeneration.current += 1
+      setCurrentUser(null)
+      dispatch({ t: 'logout' })
+      setSessionError('')
+      setSessionNotice('Password changed. Sign in again with your new password.')
+      // Only a fixed message marker is persisted; never passwords or tokens.
+      try { sessionStorage.setItem('crm.authNotice', 'password-changed') } catch { /* local notice still works */ }
+      if (result.logoutUrl) location.assign(result.logoutUrl)
+    } catch (error) {
+      const status = (error as { status?: number }).status
+      if (!status || status >= 500) {
+        auth.clearSession()
+        sessionGeneration.current += 1
+        setCurrentUser(null)
+        dispatch({ t: 'logout' })
+        setSessionError('The password change could not be confirmed. Try signing in with your new password, or use password recovery.')
+      }
+      throw error
+    }
   }, [])
   React.useEffect(() => {
     if (!currentUser) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
     const renew = async () => {
+      const generation = sessionGeneration.current
       try {
         const user = await auth.refreshSession()
-        if (!cancelled) {
+        if (!cancelled && generation === sessionGeneration.current) {
           acceptUser(auth.toExistingUi(user))
           timer = setTimeout(renew, auth.sessionRefreshDelay())
         }
       } catch {
-        if (!cancelled) {
+        if (!cancelled && generation === sessionGeneration.current) {
+          sessionGeneration.current += 1
           setCurrentUser(null)
           dispatch({ t: 'logout' })
           setSessionError('Your session ended. Please sign in again.')
@@ -1268,7 +1313,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       login: auth.login,
       completeLogin,
       logout,
+      updateMyProfile,
+      changeMyPassword,
       sessionError,
+      sessionNotice,
       log,
 
       createUser: (u) => {
@@ -1656,7 +1704,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         log({ action: 'ONBOARDING_DISCARDED', category: 'ONBOARDING', target: jobId, detail: `previousStatus=${job.status} discardedBy=${currentUser?.id ?? '—'} — no client created` })
       },
     }
-  }, [state, currentUser, completeLogin, logout, sessionError])
+  }, [state, currentUser, completeLogin, logout, updateMyProfile, changeMyPassword, sessionError, sessionNotice])
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>
 }

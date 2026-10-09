@@ -4,15 +4,21 @@ const { settings } = require('./settings');
 const { createIdentity } = require('./cognito');
 const { createApp } = require('./app');
 const { createImporter } = require('./cloudtrail');
+const { createRecoveryAudit } = require('./recovery-audit');
 async function main() {
   const config = settings();
   await db.query('SELECT 1 FROM "user" LIMIT 1'); // fail startup when migrations are missing
   const {app,users,jobs} = createApp({db,identity:createIdentity(config),config});
   const importer = createImporter(db,config,users);
+  const recoveryAudit = createRecoveryAudit(db,config);
+  if (!config.recoveryQueueUrl) db.logger.warn('Confirmed hosted recovery auditing is not configured');
   let stopped=false, busy=false, lastImport=0;
   async function tick() {
     if (stopped || busy) return;
     busy=true;
+    // Keep confirmed recovery delivery independent of provisioning/CloudTrail failures.
+    try { await recoveryAudit(); }
+    catch { db.logger.warn('Recovery audit queue unavailable; will retry'); }
     try {
       await jobs.drain();
       if (process.env.CLOUDTRAIL_AUDIT_ENABLED !== 'false' && Date.now()-lastImport > 60000) {
