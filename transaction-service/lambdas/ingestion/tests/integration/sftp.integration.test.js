@@ -332,11 +332,12 @@ test("a full run reads every file in order and logs the right result for each", 
     useLocalSecret();
     const { logger, lines } = capture();
 
-    // The SFTP side is real. The account lookup answers from the temporary fixture and the database
-    // knows no transactions (there is no database in this test); both are counted.
+    // The SFTP side is real. The account lookup answers from the temporary fixture, the database knows no
+    // transactions and saving is recorded instead of done (there is no database in this test); each is counted.
     const quiet = createLogger({ service: "integration-test", write() {} });
     const fixtureLookup = createAccountLookup({ mode: "stub", logger: quiet, stub: { fixturePath: ACCOUNTS_FIXTURE } });
     const calls = { lookups: 0, existing: 0 };
+    const saves = [];
     const processMessage = createProcessMessage({
         getCredentials: () => getSftpCredentials({ logger }),
         connect: (credentials) => connectSftp(credentials, { logger }),
@@ -348,11 +349,26 @@ test("a full run reads every file in order and logs the right result for each", 
             calls.existing += 1;
             return new Set();
         },
+        saveBatch: async (batch) => {
+            saves.push(batch);
+            return { batchId: `batch-${saves.length}`, status: batch.summary.status };
+        },
         now: () => NOW,
         logger,
     });
 
     await assert.doesNotReject(processMessage(MESSAGE));
+
+    // What would be saved, from the real files: one batch per file, oldest first, with the right status and checksum.
+    assert.deepEqual(
+        saves.map((b) => b.summary.status),
+        ["Successful", "PartiallySuccessful", "Failed", "Failed", "Successful", "Successful"],
+        "valid, mixed, wrong header, re-published copy (every row rejected), header only, BOM/CRLF",
+    );
+    assert.deepEqual(saves.map((b) => b.checksum), EXPECTED.map((e) => sha256(fixtureBytes(e.name))));
+    assert.match(saves[2].summary.errorMessage, /^The header must contain exactly these columns/);
+    assert.equal(saves[3].summary.errorMessage, null, "every row rejected: the reasons are in rejection_details");
+    assert.deepEqual(saves.map((b) => b.records.length), [3, 2, 0, 0, 0, 2]);
 
     // Three files still have records left after the CSV rules (valid, mixed, BOM/CRLF); the others
     // have none to check. Each of those three costs one lookup and one query, however many rows it has.

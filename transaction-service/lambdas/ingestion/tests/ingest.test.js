@@ -60,7 +60,7 @@ function fakeSftp(files, { failDownload, failList } = {}) {
  * By default the account lookup answers from the temporary fixture and the database knows no transactions
  * (`existingIds` lists the ones it does). Both are recorded in `calls`, one entry per call, holding the IDs asked about.
  */
-function setup({ files = [], sftpOptions, connect, getCredentials, lookupAccounts, findExistingIds, existingIds = [] } = {}) {
+function setup({ files = [], sftpOptions, connect, getCredentials, lookupAccounts, findExistingIds, existingIds = [], saveBatch } = {}) {
     const lines = [];
     const logger = createLogger({ service: "test", write: (l) => lines.push(JSON.parse(l)) });
     const { sftp, events } = fakeSftp(files, sftpOptions);
@@ -68,6 +68,12 @@ function setup({ files = [], sftpOptions, connect, getCredentials, lookupAccount
     const quiet = createLogger({ service: "test", write() {} });
     const fixtureLookup = createAccountLookup({ mode: "stub", logger: quiet, stub: { fixturePath: ACCOUNTS_FIXTURE } });
     const calls = { lookups: [], existing: [] };
+    // Batches are not saved to a database here: every request is recorded in `saves` (see saveFake below).
+    const saves = [];
+    const saveFake = async (batch) => {
+        saves.push(batch);
+        return { batchId: `batch-${saves.length}`, status: batch.summary.status };
+    };
 
     const processMessage = createProcessMessage({
         getCredentials: getCredentials || (async () => CREDENTIALS),
@@ -87,13 +93,15 @@ function setup({ files = [], sftpOptions, connect, getCredentials, lookupAccount
                 calls.existing.push([...ids]);
                 return new Set(existingIds);
             }),
+        saveBatch: saveBatch ? (batch) => saveBatch(batch, saveFake) : saveFake,
         now: () => NOW,
         logger,
     });
-    return { processMessage, lines, events, calls };
+    return { processMessage, lines, events, calls, saves };
 }
 
 const find = (lines, message) => lines.filter((l) => l.message === message);
+const failedBatches = (saves) => saves.filter((b) => b.summary.status === "Failed");
 
 test("connects, reads each file oldest first, and closes the connection", async () => {
     const { processMessage, events } = setup({
@@ -190,47 +198,6 @@ test("finding no files is not an error", async () => {
     assert.deepEqual(events, ["connect crmfeed", "list", "close"]);
 });
 
-test("an SFTP connection failure is rethrown so SQS can retry", async () => {
-    const failure = new SftpError("connect", "Could not connect to the SFTP server");
-    const { processMessage } = setup({
-        connect: async () => {
-            throw failure;
-        },
-    });
-    await assert.rejects(processMessage(MESSAGE), (err) => err === failure);
-});
-
-test("a credentials failure is rethrown and no connection is attempted", async () => {
-    let connected = false;
-    const { processMessage } = setup({
-        getCredentials: async () => {
-            throw new SftpError("credentials", "Could not load the SFTP credentials");
-        },
-        connect: async () => {
-            connected = true;
-        },
-    });
-    await assert.rejects(processMessage(MESSAGE), (err) => err.kind === "credentials");
-    assert.equal(connected, false);
-});
-
-test("a listing or download failure is rethrown and the connection is still closed", async () => {
-    const listing = setup({ failList: undefined, sftpOptions: { failList: new SftpError("list", "Could not list files on the SFTP server") } });
-    await assert.rejects(listing.processMessage(MESSAGE), (err) => err.kind === "list");
-    assert.equal(listing.events.at(-1), "close");
-
-    const download = setup({
-        files: [
-            { file: f("2026-10-03"), content: csv(line(1, { date: "2026-10-03T08:00:00Z" })) },
-            { file: f("2026-10-04"), content: csv(line(2)) },
-        ],
-        sftpOptions: { failDownload: "transactions_20261003.csv" },
-    });
-    await assert.rejects(download.processMessage(MESSAGE), (err) => err.kind === "download");
-    assert.equal(download.events.at(-1), "close");
-    assert.ok(!download.events.includes("download transactions_20261004.csv"), "later files are not read after a failure");
-});
-
 test("logs contain no credentials and no transaction data", async () => {
     const { processMessage, lines } = setup({
         files: [{ file: f("2026-10-04"), content: csv(line(1), line(2, { clientId: "LEAKY-CLIENT-ID", amount: "LEAKY-AMOUNT" })) }],
@@ -322,33 +289,6 @@ test("an account in a closed or frozen state does not cause a rejection", async 
     assert.equal(find(lines, "Transaction file validated")[0].recordsAccepted, 1);
 });
 
-test("the account lookup is settled before any SFTP work: an unset ACCOUNT_LOOKUP_MODE stops the run", async () => {
-    const saved = process.env.ACCOUNT_LOOKUP_MODE;
-    delete process.env.ACCOUNT_LOOKUP_MODE;
-    try {
-        const lines = [];
-        const logger = createLogger({ service: "test", write: (l) => lines.push(JSON.parse(l)) });
-        const events = [];
-        // No lookupAccounts is passed in, so the real one is built from the environment.
-        const processMessage = createProcessMessage({
-            getCredentials: async () => {
-                events.push("credentials");
-                return CREDENTIALS;
-            },
-            connect: async () => {
-                events.push("connect");
-            },
-            findExistingIds: async () => new Set(),
-            now: () => NOW,
-            logger,
-        });
-        await assert.rejects(processMessage(MESSAGE), (err) => err instanceof AccountLookupError && err.kind === "config");
-        assert.deepEqual(events, [], "neither credentials nor SFTP were touched");
-    } finally {
-        if (saved !== undefined) process.env.ACCOUNT_LOOKUP_MODE = saved;
-    }
-});
-
 test("without a lookup passed in, the run builds the real one from ACCOUNT_LOOKUP_MODE and ACCOUNTS_FIXTURE_PATH", async () => {
     const saved = { mode: process.env.ACCOUNT_LOOKUP_MODE, path: process.env.ACCOUNTS_FIXTURE_PATH };
     process.env.ACCOUNT_LOOKUP_MODE = "stub";
@@ -361,6 +301,7 @@ test("without a lookup passed in, the run builds the real one from ACCOUNT_LOOKU
             getCredentials: async () => CREDENTIALS,
             connect: async () => sftp,
             findExistingIds: async () => new Set(),
+            saveBatch: async (batch) => ({ batchId: "batch-1", status: batch.summary.status }),
             now: () => NOW,
             logger,
         });
@@ -375,34 +316,6 @@ test("without a lookup passed in, the run builds the real one from ACCOUNT_LOOKU
     }
 });
 
-test("an unavailable account lookup is rethrown, stops later files and still closes the connection", async () => {
-    const failure = new AccountLookupError("unavailable", "The account lookup request failed");
-    const { processMessage, events } = setup({
-        files: [
-            { file: f("2026-10-03"), content: csv(line(1, { date: "2026-10-03T08:00:00Z" })) },
-            { file: f("2026-10-04"), content: csv(line(2)) },
-        ],
-        lookupAccounts: async () => {
-            throw failure;
-        },
-    });
-    await assert.rejects(processMessage(MESSAGE), (err) => err === failure);
-    assert.equal(events.at(-1), "close");
-    assert.ok(!events.includes("download transactions_20261004.csv"), "later files are not read after the failure");
-});
-
-test("a database failure is rethrown and the connection is still closed", async () => {
-    const failure = new Error("connection to the database was lost");
-    const { processMessage, events } = setup({
-        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
-        findExistingIds: async () => {
-            throw failure;
-        },
-    });
-    await assert.rejects(processMessage(MESSAGE), (err) => err === failure);
-    assert.equal(events.at(-1), "close");
-});
-
 test("logs from the account and database checks hold no transaction data", async () => {
     const { processMessage, lines } = setup({
         files: [{ file: f("2026-10-04"), content: csv(line(1, { account: UNKNOWN_ACCOUNT }), line(2, { account: OTHER_CLIENT_ACCOUNT })) }],
@@ -410,4 +323,272 @@ test("logs from the account and database checks hold no transaction data", async
     });
     await processMessage(MESSAGE);
     assert.doesNotMatch(JSON.stringify(lines), /12345678-1234|dddddddd-dddd|eeeeeeee-eeee|aaaaaaaa-aaaa|00000000-0000-4000/);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Saving each file's outcome
+// ---------------------------------------------------------------------------------------------
+
+const pgError = (code, message) => Object.assign(new Error(message), { code });
+const SENSITIVE_DB_MESSAGE = 'duplicate key value violates unique constraint "transaction_pkey" Key (transaction_id)=(SECRET-TXN-ID) already exists';
+const BAD_HEADER = Buffer.from("transactionId,clientId\nx,y\n");
+
+test("each file's outcome is saved once, with its summary, accepted records, checksum, requester and times", async () => {
+    const content = csv(line(1), line(2));
+    const { processMessage, saves, lines } = setup({ files: [{ file: f("2026-10-04"), content }] });
+    await processMessage({ triggeredBy: "Admin", requestedBy: "admin-user-1", requestId: MESSAGE.requestId });
+
+    assert.equal(saves.length, 1);
+    const [batch] = saves;
+    assert.equal(batch.summary.status, "Successful");
+    assert.deepEqual(
+        [batch.summary.recordsProcessed, batch.summary.recordsAccepted, batch.summary.recordsRejected],
+        [2, 2, 0],
+    );
+    assert.deepEqual(batch.records.map((r) => r.rowNumber), [1, 2], "the accepted records, still carrying their row numbers");
+    assert.equal(batch.checksum, sha256Hex(content));
+    assert.equal(batch.triggeredBy, "Admin");
+    assert.equal(batch.requestedBy, "admin-user-1");
+    assert.deepEqual([batch.startTime, batch.endTime], [NOW, NOW]);
+    assert.ok(!batch.sourceFile, "the S3 key stays empty until S3 staging exists");
+
+    const [entry] = find(lines, "Transaction file validated");
+    assert.deepEqual([entry.batchId, entry.batchStatus], ["batch-1", "Successful"]);
+});
+
+test("a scheduled run saves requestedBy as null", async () => {
+    const { processMessage, saves } = setup({ files: [{ file: f("2026-10-04"), content: csv(line(1)) }] });
+    await processMessage(MESSAGE);
+    assert.deepEqual([saves[0].triggeredBy, saves[0].requestedBy], ["EventDriven", null]);
+});
+
+test("validation outcomes are saved as results and never stop the run", async () => {
+    const { processMessage, saves, events } = setup({
+        files: [
+            { file: f("2026-10-01"), content: BAD_HEADER }, // wrong header
+            { file: f("2026-10-02"), content: csv(line(1, { amount: "oops", date: "2026-10-02T08:00:00Z" })) }, // every row rejected
+            { file: f("2026-10-03"), content: csv(line(2, { date: "2026-10-03T08:00:00Z" }), line(3, { amount: "oops", date: "2026-10-03T09:00:00Z" })) }, // partly rejected
+            { file: f("2026-10-04"), content: Buffer.from(`${HEADER}\n`) }, // header only
+            { file: f("2026-10-05"), content: csv(line(4, { date: "2026-10-05T08:00:00Z" })) }, // fine
+        ],
+    });
+    await processMessage(MESSAGE);
+
+    assert.deepEqual(saves.map((b) => b.summary.status), ["Failed", "Failed", "PartiallySuccessful", "Successful", "Successful"]);
+    assert.equal(events.filter((e) => e.startsWith("download")).length, 5, "every file was read");
+
+    const [wrongHeader, allRejected, partial, headerOnly] = saves;
+    assert.match(wrongHeader.summary.errorMessage, /^The header must contain exactly these columns/);
+    assert.deepEqual([wrongHeader.summary.recordsProcessed, wrongHeader.records.length], [0, 0]);
+    assert.equal(allRejected.summary.errorMessage, null, "the reasons are in rejection_details, so there is no error_message");
+    assert.equal(allRejected.summary.rejectionDetails.length, 1);
+    assert.equal(allRejected.records.length, 0);
+    assert.deepEqual([partial.summary.recordsAccepted, partial.summary.recordsRejected], [1, 1]);
+    assert.deepEqual([headerOnly.summary.recordsProcessed, headerOnly.records.length], [0, 0]);
+    assert.ok(saves.every((b) => /^[0-9a-f]{64}$/.test(b.checksum)), "every saved file has its checksum");
+});
+
+// ---------------------------------------------------------------------------------------------
+// System failures: record a Failed batch, then stop
+// ---------------------------------------------------------------------------------------------
+
+test("an unavailable account lookup records a Failed batch and stops, without throwing", async () => {
+    const failure = new AccountLookupError("unavailable", "The account lookup request failed");
+    const content = csv(line(2));
+    const { processMessage, saves, events, lines } = setup({
+        files: [
+            { file: f("2026-10-03"), content: csv(line(1, { date: "2026-10-03T08:00:00Z" })) },
+            { file: f("2026-10-04"), content },
+            { file: f("2026-10-05"), content: csv(line(3, { date: "2026-10-05T08:00:00Z" })) },
+        ],
+        lookupAccounts: (() => {
+            let calls = 0;
+            return async () => {
+                calls += 1;
+                if (calls === 2) throw failure; // the second file's lookup fails
+                return { "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb": { clientId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", accountStatus: "Active" } };
+            };
+        })(),
+    });
+    await assert.doesNotReject(processMessage(MESSAGE));
+
+    assert.deepEqual(saves.map((b) => b.summary.status), ["Successful", "Failed"], "the first file was saved before the failure");
+    const failed = saves[1];
+    assert.equal(failed.summary.errorMessage, "The account lookup request failed");
+    assert.deepEqual([failed.summary.recordsProcessed, failed.summary.recordsAccepted, failed.summary.recordsRejected], [0, 0, 0]);
+    assert.deepEqual(failed.records ?? [], []);
+    assert.equal(failed.checksum, sha256Hex(content), "the file was downloaded, so its checksum is known");
+
+    assert.ok(!events.includes("download transactions_20261005.csv"), "the next file was not touched");
+    assert.equal(events.at(-1), "close");
+
+    // The number of files left is logged on its own, not folded into the batch's error_message.
+    const [warning] = find(lines, "Run stopped after a system failure; later files were not processed");
+    assert.equal(warning.notProcessedCount, 1);
+    assert.deepEqual(warning.notProcessedFiles, ["transactions_20261005.csv"]);
+    assert.doesNotMatch(failed.summary.errorMessage, /later|not processed|\d/);
+});
+
+test("a failure on the last file stops nothing else and logs no 'not processed' warning", async () => {
+    const { processMessage, saves, lines } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        lookupAccounts: async () => {
+            throw new AccountLookupError("unavailable", "The account lookup request failed");
+        },
+    });
+    await processMessage(MESSAGE);
+    assert.equal(failedBatches(saves).length, 1);
+    assert.equal(find(lines, "Run stopped after a system failure; later files were not processed").length, 0);
+});
+
+test("a database error while checking records is stored with fixed wording, never its own message", async () => {
+    const { processMessage, saves, lines } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        findExistingIds: async () => {
+            throw pgError("08006", SENSITIVE_DB_MESSAGE);
+        },
+    });
+    await processMessage(MESSAGE);
+
+    assert.equal(saves[0].summary.status, "Failed");
+    assert.equal(saves[0].summary.errorMessage, "The file could not be checked because of a system error");
+    assert.doesNotMatch(JSON.stringify([saves, lines]), /SECRET-TXN-ID|duplicate key|transaction_pkey/);
+});
+
+test("a failed save records a separate Failed batch and stops, whatever the database error code is", async () => {
+    // Even an integrity-violation code (23505) is a system failure here: only expected validation outcomes continue.
+    const { processMessage, saves, events, lines } = setup({
+        files: [
+            { file: f("2026-10-03"), content: csv(line(1, { date: "2026-10-03T08:00:00Z" })) },
+            { file: f("2026-10-04"), content: csv(line(2)) },
+        ],
+        saveBatch: async (batch, ok) => {
+            if (batch.summary.status !== "Failed") throw pgError("23505", SENSITIVE_DB_MESSAGE);
+            return ok(batch);
+        },
+    });
+    await assert.doesNotReject(processMessage(MESSAGE));
+
+    assert.equal(saves.length, 1, "only the Failed batch was saved: the rolled-back one left nothing");
+    assert.equal(saves[0].summary.status, "Failed");
+    assert.equal(saves[0].summary.errorMessage, "The transactions could not be saved because of a system error");
+    assert.deepEqual([saves[0].summary.recordsProcessed, saves[0].summary.recordsAccepted], [0, 0]);
+    assert.match(saves[0].checksum, /^[0-9a-f]{64}$/);
+    assert.ok(!events.includes("download transactions_20261004.csv"), "the run stopped");
+    assert.equal(find(lines, "Run stopped after a system failure; later files were not processed")[0].notProcessedCount, 1);
+    assert.doesNotMatch(JSON.stringify([saves, lines]), /SECRET-TXN-ID|duplicate key|transaction_pkey/);
+
+    const log = find(lines, "Ingestion stopped by a system failure")[0];
+    assert.deepEqual([log.stage, log.errorName, log.errorCode], ["save", "Error", "23505"]);
+});
+
+test("if the Failed batch cannot be recorded either, the error is thrown so SQS retries, and the connection closes", async () => {
+    const outage = pgError("57P01", "terminating connection due to administrator command");
+    const { processMessage, events, lines } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        saveBatch: async () => {
+            throw outage;
+        },
+    });
+    await assert.rejects(processMessage(MESSAGE), (err) => err === outage);
+    assert.equal(events.at(-1), "close");
+    assert.equal(find(lines, "The failed batch could not be recorded")[0].errorCode, "57P01");
+});
+
+test("an unexpected error gets a generic stored message, not its own text", async () => {
+    const { processMessage, saves, lines } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        lookupAccounts: async () => {
+            throw new TypeError("cannot read properties of undefined SECRET-INTERNAL-TEXT");
+        },
+    });
+    await processMessage(MESSAGE);
+    assert.equal(saves[0].summary.errorMessage, "The file could not be checked because of a system error");
+    assert.doesNotMatch(JSON.stringify([saves, lines]), /SECRET-INTERNAL-TEXT/);
+});
+
+test("a download failure is a system failure that stops the run; a malformed file is only a result", async () => {
+    // A malformed file (wrong header) first, then a download that fails: only the second stops the run.
+    const { processMessage, saves, events } = setup({
+        files: [
+            { file: f("2026-10-02"), content: BAD_HEADER },
+            { file: f("2026-10-03"), content: csv(line(1, { date: "2026-10-03T08:00:00Z" })) },
+            { file: f("2026-10-04"), content: csv(line(2)) },
+        ],
+        sftpOptions: { failDownload: "transactions_20261003.csv" },
+    });
+    await assert.doesNotReject(processMessage(MESSAGE));
+
+    assert.deepEqual(saves.map((b) => b.summary.status), ["Failed", "Failed"]);
+    assert.match(saves[0].summary.errorMessage, /^The header must contain exactly these columns/, "the malformed file");
+    assert.equal(saves[1].summary.errorMessage, "Could not download a file from the SFTP server", "the failed download");
+    assert.equal(saves[1].checksum, null, "nothing was downloaded, so there is no checksum");
+    assert.ok(events.includes("download transactions_20261003.csv"));
+    assert.ok(!events.includes("download transactions_20261004.csv"), "the run stopped after the download failure");
+});
+
+test("failures before any file is known record a Failed batch with no checksum and end the run", async () => {
+    const cases = [
+        { name: "connect", options: { connect: async () => { throw new SftpError("connect", "Could not connect to the SFTP server"); } }, message: "Could not connect to the SFTP server" },
+        { name: "credentials", options: { getCredentials: async () => { throw new SftpError("credentials", "Could not load the SFTP credentials"); } }, message: "Could not load the SFTP credentials" },
+        { name: "listing", options: { sftpOptions: { failList: new SftpError("list", "Could not list files on the SFTP server") } }, message: "Could not list files on the SFTP server" },
+    ];
+    for (const { name, options, message } of cases) {
+        const { processMessage, saves, events } = setup(options);
+        await assert.doesNotReject(processMessage(MESSAGE), name);
+
+        assert.equal(saves.length, 1, name);
+        assert.equal(saves[0].summary.status, "Failed", name);
+        assert.equal(saves[0].summary.errorMessage, message, name);
+        assert.deepEqual([saves[0].checksum, saves[0].sourceFile ?? null], [null, null], name);
+        assert.deepEqual([saves[0].summary.recordsProcessed, saves[0].summary.recordsAccepted, saves[0].summary.recordsRejected], [0, 0, 0], name);
+        assert.ok(!events.some((e) => e.startsWith("download")), `${name}: nothing was downloaded`);
+        if (name === "listing") assert.equal(events.at(-1), "close", "the connection that was opened is closed");
+    }
+});
+
+test("a configuration mistake (ACCOUNT_LOOKUP_MODE unset) is recorded as a Failed batch before any SFTP work", async () => {
+    const saved = process.env.ACCOUNT_LOOKUP_MODE;
+    delete process.env.ACCOUNT_LOOKUP_MODE;
+    try {
+        const events = [];
+        const saves = [];
+        const processMessage = createProcessMessage({
+            getCredentials: async () => {
+                events.push("credentials");
+                return CREDENTIALS;
+            },
+            connect: async () => {
+                events.push("connect");
+            },
+            findExistingIds: async () => new Set(),
+            saveBatch: async (batch) => {
+                saves.push(batch);
+                return { batchId: "batch-1", status: batch.summary.status };
+            },
+            now: () => NOW,
+            logger: createLogger({ service: "test", write() {} }),
+        });
+        await assert.doesNotReject(processMessage(MESSAGE));
+
+        assert.deepEqual(events, [], "neither credentials nor SFTP were touched");
+        assert.equal(saves.length, 1);
+        assert.equal(saves[0].summary.status, "Failed");
+        assert.equal(saves[0].summary.errorMessage, "ACCOUNT_LOOKUP_MODE must be set to stub or api");
+    } finally {
+        if (saved !== undefined) process.env.ACCOUNT_LOOKUP_MODE = saved;
+    }
+});
+
+test("the failure log holds names, kinds and codes only, never messages or ids", async () => {
+    const { processMessage, lines } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        findExistingIds: async () => {
+            throw pgError("08006", SENSITIVE_DB_MESSAGE);
+        },
+    });
+    await processMessage(MESSAGE);
+    const entry = find(lines, "Ingestion stopped by a system failure")[0];
+    assert.deepEqual(Object.keys(entry).sort(), ["errorCode", "errorName", "failureKind", "level", "message", "service", "stage", "timestamp"]);
+    assert.doesNotMatch(JSON.stringify(lines), /SECRET-TXN-ID|duplicate key|00000000-0000-4000|aaaaaaaa-aaaa/);
 });

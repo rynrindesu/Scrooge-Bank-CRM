@@ -1,0 +1,279 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {
+    buildBatchSummary,
+    buildFailedSummary,
+    safeFailureMessage,
+    saveIngestionBatch,
+    SYSTEM_AGENT,
+} = require("../src/db/ingestion-batch");
+const { SftpError, InvalidFileError, AccountLookupError } = require("../src/errors");
+
+const BATCH_ID = "0b6f3c5e-8a8f-4a35-9a39-0d1e2f3a4b5c";
+const START = new Date("2026-10-06T12:00:00Z");
+const END = new Date("2026-10-06T12:00:05Z");
+const CHECKSUM = "a".repeat(64);
+
+const record = (n, overrides = {}) => ({
+    transactionId: `abcdef00-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    clientId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    accountId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    transactionType: "Deposit",
+    amount: "250.00",
+    date: "2026-10-04T08:30:00.000Z",
+    status: "Completed",
+    rowNumber: n,
+    ...overrides,
+});
+const rejection = (row) => ({ row, transactionId: null, reasons: ["amount: must be greater than zero"] });
+const result = (accepted, rejected, fileError = null) => ({ fileError, accepted, rejected });
+
+// ---------------------------------------------------------------------------------------------
+// Batch status and counts
+// ---------------------------------------------------------------------------------------------
+
+test("no rejected rows is Successful", () => {
+    const summary = buildBatchSummary(result([record(1), record(2)], []));
+    assert.equal(summary.status, "Successful");
+    assert.deepEqual([summary.recordsProcessed, summary.recordsAccepted, summary.recordsRejected], [2, 2, 0]);
+    assert.deepEqual(summary.rejectionDetails, []);
+    assert.equal(summary.errorMessage, null);
+});
+
+test("a file with no records at all (header only) is Successful with zero counts", () => {
+    const summary = buildBatchSummary(result([], []));
+    assert.equal(summary.status, "Successful");
+    assert.deepEqual([summary.recordsProcessed, summary.recordsAccepted, summary.recordsRejected], [0, 0, 0]);
+});
+
+test("some accepted and some rejected is PartiallySuccessful, and keeps the rejection details", () => {
+    const rejected = [rejection(2), rejection(3)];
+    const summary = buildBatchSummary(result([record(1)], rejected));
+    assert.equal(summary.status, "PartiallySuccessful");
+    assert.deepEqual([summary.recordsProcessed, summary.recordsAccepted, summary.recordsRejected], [3, 1, 2]);
+    assert.deepEqual(summary.rejectionDetails, rejected);
+    assert.equal(summary.errorMessage, null);
+});
+
+test("every record rejected is Failed, with the reasons in rejection_details and no error_message", () => {
+    const rejected = [rejection(1), rejection(2)];
+    const summary = buildBatchSummary(result([], rejected));
+    assert.equal(summary.status, "Failed");
+    assert.deepEqual([summary.recordsProcessed, summary.recordsAccepted, summary.recordsRejected], [2, 0, 2]);
+    assert.deepEqual(summary.rejectionDetails, rejected);
+    assert.equal(summary.errorMessage, null);
+});
+
+test("an unreadable file or wrong header is Failed with zero counts and the file error's fixed message", () => {
+    const fileError = new InvalidFileError("header", "The header must contain exactly these columns: a, b");
+    const summary = buildBatchSummary(result([], [], fileError));
+    assert.equal(summary.status, "Failed");
+    assert.deepEqual([summary.recordsProcessed, summary.recordsAccepted, summary.recordsRejected], [0, 0, 0]);
+    assert.deepEqual(summary.rejectionDetails, []);
+    assert.equal(summary.errorMessage, "The header must contain exactly these columns: a, b");
+});
+
+test("accepted + rejected always equals processed, which the database requires", () => {
+    for (const [accepted, rejected] of [[0, 0], [3, 0], [0, 4], [2, 5]]) {
+        const s = buildBatchSummary(
+            result(Array.from({ length: accepted }, (_, i) => record(i + 1)), Array.from({ length: rejected }, (_, i) => rejection(i + 1))),
+        );
+        assert.equal(s.recordsAccepted + s.recordsRejected, s.recordsProcessed);
+    }
+});
+
+test("a system-failure summary is Failed, empty, and carries only the message it is given", () => {
+    assert.deepEqual(buildFailedSummary("The account lookup request failed"), {
+        status: "Failed",
+        recordsProcessed: 0,
+        recordsAccepted: 0,
+        recordsRejected: 0,
+        rejectionDetails: [],
+        errorMessage: "The account lookup request failed",
+    });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Safe error messages
+// ---------------------------------------------------------------------------------------------
+
+test("our own errors keep their fixed wording as the stored message", () => {
+    assert.equal(safeFailureMessage(new SftpError("connect", "Could not connect to the SFTP server")), "Could not connect to the SFTP server");
+    assert.equal(safeFailureMessage(new AccountLookupError("unavailable", "The account lookup request failed")), "The account lookup request failed");
+    assert.equal(safeFailureMessage(new InvalidFileError("empty", "The file is empty")), "The file is empty");
+});
+
+test("any other error is replaced by the fallback, so its own text is never stored", () => {
+    const leaky = Object.assign(new Error('duplicate key value violates "transaction_pkey" Key (transaction_id)=(SECRET) already exists'), { code: "23505" });
+    assert.equal(safeFailureMessage(leaky, "The transactions could not be saved because of a system error"), "The transactions could not be saved because of a system error");
+    assert.equal(safeFailureMessage(new TypeError("SECRET-TEXT")), "An unexpected error occurred while processing the file");
+    assert.equal(safeFailureMessage(undefined), "An unexpected error occurred while processing the file");
+    assert.equal(safeFailureMessage("a thrown string SECRET"), "An unexpected error occurred while processing the file");
+});
+
+test("an error of ours with an empty message falls back too", () => {
+    assert.equal(safeFailureMessage(new SftpError("connect", ""), "fallback text"), "fallback text");
+});
+
+// ---------------------------------------------------------------------------------------------
+// Saving: one transaction, in order, nothing but Transaction fields
+// ---------------------------------------------------------------------------------------------
+
+/** A fake database that behaves like withTransaction: commit when fn returns, roll back when it throws. */
+function fakeDatabase({ failWhen } = {}) {
+    const state = { statements: [], audits: [], committed: false, rolledBack: false, auditTx: null };
+    const tx = {
+        async query(sql, params) {
+            state.statements.push({ sql, params });
+            if (failWhen && failWhen(sql)) throw Object.assign(new Error("insert failed: Key (transaction_id)=(SECRET)"), { code: "23505" });
+            return /INSERT INTO ingestion_batch/.test(sql) ? { rows: [{ batch_id: BATCH_ID }] } : { rows: [] };
+        },
+    };
+    const withTransaction = async (fn) => {
+        try {
+            const value = await fn(tx);
+            state.committed = true;
+            return value;
+        } catch (err) {
+            state.rolledBack = true;
+            throw err;
+        }
+    };
+    const writeAudit = async (givenTx, entry) => {
+        state.auditTx = givenTx;
+        state.audits.push(entry);
+    };
+    return { state, tx, deps: { withTransaction, writeAudit } };
+}
+
+const save = (db, overrides = {}) =>
+    saveIngestionBatch(
+        {
+            summary: buildBatchSummary(result([record(1), record(2), record(3)], [rejection(4)])),
+            records: [record(1), record(2), record(3)],
+            checksum: CHECKSUM,
+            triggeredBy: "EventDriven",
+            requestedBy: null,
+            startTime: START,
+            endTime: END,
+            ...overrides,
+        },
+        db.deps,
+    );
+
+test("saves the batch first, then the transactions, then the audit entry, in one transaction", async () => {
+    const db = fakeDatabase();
+    const saved = await save(db);
+
+    assert.equal(db.state.statements.length, 2);
+    assert.match(db.state.statements[0].sql, /INSERT INTO ingestion_batch/);
+    assert.match(db.state.statements[1].sql, /INSERT INTO transaction\b/);
+    assert.equal(db.state.audits.length, 1);
+    assert.equal(db.state.auditTx, db.tx, "the audit entry is written on the SAME transaction client");
+    assert.equal(db.state.committed, true);
+    assert.deepEqual(saved, { batchId: BATCH_ID, status: "PartiallySuccessful" });
+});
+
+test("the batch row holds the summary, who and when, and the checksum", async () => {
+    const db = fakeDatabase();
+    await save(db, { triggeredBy: "Admin", requestedBy: "admin-1" });
+    const [sourceFile, startTime, endTime, status, processed, accepted, rejected, details, errorMessage, triggeredBy, checksum] =
+        db.state.statements[0].params;
+
+    assert.deepEqual([sourceFile, startTime, endTime, status], [null, START, END, "PartiallySuccessful"]);
+    assert.deepEqual([processed, accepted, rejected], [4, 3, 1]);
+    assert.deepEqual(JSON.parse(details), [rejection(4)]);
+    assert.deepEqual([errorMessage, triggeredBy, checksum], [null, "Admin", CHECKSUM]);
+});
+
+test("one statement saves all the transactions, with exactly the Transaction fields: never rowNumber", async () => {
+    const db = fakeDatabase();
+    await save(db);
+    const { sql, params } = db.state.statements[1];
+
+    assert.equal(db.state.statements.filter((s) => /INSERT INTO transaction\b/.test(s.sql)).length, 1, "one statement, however many records");
+    assert.doesNotMatch(sql, /rowNumber|row_number/i);
+    assert.equal(params.length, 8, "7 columns as parallel arrays, then the batch id");
+    const columns = params.slice(0, 7);
+    for (const values of columns) assert.equal(values.length, 3, "one value per record in every column");
+    assert.deepEqual(columns[0], [record(1).transactionId, record(2).transactionId, record(3).transactionId]);
+    assert.deepEqual(columns[4], ["250.00", "250.00", "250.00"], "amounts stay text, so the decimal is exact");
+    assert.equal(params[7], BATCH_ID);
+    assert.ok(!JSON.stringify(params).includes("rowNumber"));
+});
+
+test("with no accepted records there is no transaction insert, but the batch and its audit entry are still saved", async () => {
+    const db = fakeDatabase();
+    await save(db, { summary: buildBatchSummary(result([], [rejection(1)])), records: [] });
+    assert.equal(db.state.statements.length, 1);
+    assert.equal(db.state.audits.length, 1);
+    assert.equal(db.state.committed, true);
+});
+
+test("the audit entry is a Create of the batch with the documented afterValue", async () => {
+    const db = fakeDatabase();
+    await save(db);
+    assert.deepEqual(db.state.audits[0], {
+        crudAction: "Create",
+        entityId: BATCH_ID,
+        afterValue: { sourceFile: null, status: "PartiallySuccessful", recordsAccepted: 3, recordsRejected: 1 },
+        agentId: SYSTEM_AGENT,
+    });
+    assert.equal(SYSTEM_AGENT, "system:ingestion");
+});
+
+test("the audit actor is the requester when there is one, otherwise system:ingestion", async () => {
+    const asAdmin = fakeDatabase();
+    await save(asAdmin, { triggeredBy: "Admin", requestedBy: "admin-user-7" });
+    assert.equal(asAdmin.state.audits[0].agentId, "admin-user-7");
+
+    const scheduled = fakeDatabase();
+    await save(scheduled, { requestedBy: null });
+    assert.equal(scheduled.state.audits[0].agentId, "system:ingestion");
+});
+
+test("a Failed batch is saved the same way, and audited too", async () => {
+    const db = fakeDatabase();
+    const saved = await saveIngestionBatch(
+        { summary: buildFailedSummary("The account lookup request failed"), triggeredBy: "EventDriven", startTime: START, endTime: END },
+        db.deps,
+    );
+    assert.equal(saved.status, "Failed");
+    assert.equal(db.state.statements.length, 1, "no transactions");
+    const params = db.state.statements[0].params;
+    assert.deepEqual([params[0], params[8], params[10]], [null, "The account lookup request failed", null], "no source file, the message, no checksum");
+    assert.deepEqual(db.state.audits[0].afterValue, { sourceFile: null, status: "Failed", recordsAccepted: 0, recordsRejected: 0 });
+    assert.equal(db.state.committed, true);
+});
+
+test("if saving the transactions fails, nothing is audited and the error reaches the caller, rolled back", async () => {
+    const db = fakeDatabase({ failWhen: (sql) => /INSERT INTO transaction\b/.test(sql) });
+    await assert.rejects(save(db), (err) => err.code === "23505");
+    assert.equal(db.state.audits.length, 0);
+    assert.equal(db.state.rolledBack, true);
+    assert.equal(db.state.committed, false);
+});
+
+test("if the audit entry fails, the whole save fails and rolls back", async () => {
+    const db = fakeDatabase();
+    const failure = new Error("audit_log is not writable");
+    await assert.rejects(
+        saveIngestionBatch(
+            { summary: buildBatchSummary(result([record(1)], [])), records: [record(1)], triggeredBy: "EventDriven", startTime: START, endTime: END },
+            { ...db.deps, writeAudit: async () => { throw failure; } },
+        ),
+        (err) => err === failure,
+    );
+    assert.equal(db.state.statements.length, 2, "the batch and the rows were written inside the transaction ...");
+    assert.equal(db.state.rolledBack, true, "... and rolled back with it");
+    assert.equal(db.state.committed, false);
+});
+
+test("if the batch insert itself fails, nothing else runs", async () => {
+    const db = fakeDatabase({ failWhen: (sql) => /INSERT INTO ingestion_batch/.test(sql) });
+    await assert.rejects(save(db), (err) => err.code === "23505");
+    assert.equal(db.state.statements.length, 1);
+    assert.equal(db.state.audits.length, 0);
+    assert.equal(db.state.rolledBack, true);
+});
