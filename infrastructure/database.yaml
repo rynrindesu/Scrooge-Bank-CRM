@@ -1,0 +1,308 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Section 3 (crm-database): shared Aurora PostgreSQL Serverless v2 cluster for
+  all six CRM services, with a writer and a failover reader in different AZs,
+  KMS encryption, the Data API (for the RDS Query Editor), an RDS-managed admin
+  password, and one Secrets Manager secret per service (crm/db/<schema>).
+  Creates no IAM roles, so it can be deployed without the crm-cfn-deploy role.
+  After deploying, run infrastructure/sql/setup-schemas.sql (see README notes
+  at the bottom of this file).
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Default: crm-network
+    Description: Name of the Section 1 stack. Its exports are read as <NetworkStackName>-VpcId, -IsolatedSubnetA and -IsolatedSubnetB.
+  EngineVersion:
+    Type: String
+    Default: '16.4'
+    Description: Aurora PostgreSQL version. Must support Serverless v2 and the Data API (16.1+). List options with "aws rds describe-db-engine-versions --engine aurora-postgresql --query DBEngineVersions[].EngineVersion".
+  MinCapacity:
+    Type: Number
+    Default: 0.5
+    AllowedValues: [0, 0.5, 1, 2]
+    Description: Minimum ACUs per instance. 0 lets idle instances pause (cheapest, but the first query after a pause waits ~15 s and failover demos are slower). 0.5 keeps them warm.
+  MaxCapacity:
+    Type: Number
+    Default: 4
+    AllowedValues: [1, 2, 4, 8, 16]
+    Description: Maximum ACUs per instance. Caps cost under load.
+  BackupRetentionDays:
+    Type: Number
+    Default: 7
+    MinValue: 1
+    MaxValue: 35
+
+Resources:
+  # ---------- Encryption ----------
+  DatabaseKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Encrypts the CRM Aurora cluster storage, snapshots and Performance Insights data.
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowAccountToManageKeyViaIam
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+      Tags:
+        - { Key: project, Value: crm }
+
+  DatabaseKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/crm-database
+      TargetKeyId: !Ref DatabaseKey
+
+  # ---------- Networking ----------
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: crm-database-isolated
+      DBSubnetGroupDescription: Isolated subnets (no internet route) in two AZs for the CRM Aurora cluster.
+      SubnetIds:
+        - Fn::ImportValue: !Sub '${NetworkStackName}-IsolatedSubnetA'
+        - Fn::ImportValue: !Sub '${NetworkStackName}-IsolatedSubnetB'
+      Tags:
+        - { Key: project, Value: crm }
+
+  # No inbound rules here on purpose. Each consumer (ECS hosts, each Lambda)
+  # adds its own AWS::EC2::SecurityGroupIngress for port 5432 in its own stack,
+  # using the exported crm-database-DbSecurityGroupId.
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: crm-database
+      GroupDescription: CRM Aurora cluster. Consumers add their own port 5432 ingress rules.
+      VpcId:
+        Fn::ImportValue: !Sub '${NetworkStackName}-VpcId'
+      SecurityGroupEgress:
+        - Description: No outbound traffic needed
+          IpProtocol: '-1'
+          CidrIp: 127.0.0.1/32
+      Tags:
+        - { Key: project, Value: crm }
+
+  # ---------- Cluster ----------
+  Cluster:
+    Type: AWS::RDS::DBCluster
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBClusterIdentifier: crm-aurora
+      Engine: aurora-postgresql
+      EngineVersion: !Ref EngineVersion
+      EngineMode: provisioned
+      Port: 5432
+      MasterUsername: crm_admin
+      ManageMasterUserPassword: true
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VpcSecurityGroupIds:
+        - !Ref DbSecurityGroup
+      StorageEncrypted: true
+      KmsKeyId: !GetAtt DatabaseKey.Arn
+      EnableHttpEndpoint: true
+      ServerlessV2ScalingConfiguration:
+        MinCapacity: !Ref MinCapacity
+        MaxCapacity: !Ref MaxCapacity
+      BackupRetentionPeriod: !Ref BackupRetentionDays
+      PreferredBackupWindow: '18:00-19:00'
+      PreferredMaintenanceWindow: 'sun:19:00-sun:20:00'
+      CopyTagsToSnapshot: true
+      DeletionProtection: false
+      EnableCloudwatchLogsExports:
+        - postgresql
+      Tags:
+        - { Key: project, Value: crm }
+
+  WriterInstance:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: crm-aurora-writer
+      DBClusterIdentifier: !Ref Cluster
+      Engine: aurora-postgresql
+      DBInstanceClass: db.serverless
+      AvailabilityZone: !Select [0, !GetAZs '']
+      PromotionTier: 0
+      PubliclyAccessible: false
+      EnablePerformanceInsights: true
+      PerformanceInsightsKMSKeyId: !GetAtt DatabaseKey.Arn
+      PerformanceInsightsRetentionPeriod: 7
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Failover target in the second AZ. Promotion tier 1 makes it scale with the
+  # writer, so it can take over at full size if the writer's AZ fails.
+  ReaderInstance:
+    Type: AWS::RDS::DBInstance
+    DependsOn: WriterInstance
+    Properties:
+      DBInstanceIdentifier: crm-aurora-reader
+      DBClusterIdentifier: !Ref Cluster
+      Engine: aurora-postgresql
+      DBInstanceClass: db.serverless
+      AvailabilityZone: !Select [1, !GetAZs '']
+      PromotionTier: 1
+      PubliclyAccessible: false
+      EnablePerformanceInsights: true
+      PerformanceInsightsKMSKeyId: !GetAtt DatabaseKey.Arn
+      PerformanceInsightsRetentionPeriod: 7
+      Tags:
+        - { Key: project, Value: crm }
+
+  # ---------- One credential per service (STD-DB-01, STD-CFG-02) ----------
+  # Usernames match the roles created by setup-schemas.sql. Passwords are
+  # generated without punctuation so they paste safely into ALTER ROLE ... PASSWORD '...'.
+  UsersDbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: crm/db/users
+      Description: Database credential for user-service (users schema).
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"users_svc"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+      Tags:
+        - { Key: project, Value: crm }
+
+  ClientsDbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: crm/db/clients
+      Description: Database credential for client-service (clients schema).
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"clients_svc"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+      Tags:
+        - { Key: project, Value: crm }
+
+  TransactionsDbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: crm/db/transactions
+      Description: Database credential for transaction-service and the ingestion Lambda (transactions schema).
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"transactions_svc"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+      Tags:
+        - { Key: project, Value: crm }
+
+  ScoringDbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: crm/db/scoring
+      Description: Database credential for scoring-service and the scoring Lambda (scoring schema).
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"scoring_svc"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+      Tags:
+        - { Key: project, Value: crm }
+
+  InteractionsDbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: crm/db/interactions
+      Description: Database credential for interaction-service and the case-summary Lambda (interactions schema).
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"interactions_svc"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+      Tags:
+        - { Key: project, Value: crm }
+
+  DocumentsDbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: crm/db/documents
+      Description: Database credential for documents-service and the extraction Lambda (documents schema).
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"documents_svc"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+      Tags:
+        - { Key: project, Value: crm }
+
+Outputs:
+  ClusterEndpoint:
+    Description: Writer endpoint (DB_HOST for every service and Lambda).
+    Value: !GetAtt Cluster.Endpoint.Address
+    Export: { Name: !Sub '${AWS::StackName}-ClusterEndpoint' }
+  ReaderEndpoint:
+    Description: Reader endpoint (optional, for read-only queries).
+    Value: !GetAtt Cluster.ReadEndpoint.Address
+    Export: { Name: !Sub '${AWS::StackName}-ReaderEndpoint' }
+  Port:
+    Value: !GetAtt Cluster.Endpoint.Port
+    Export: { Name: !Sub '${AWS::StackName}-Port' }
+  ClusterArn:
+    Description: Needed for the Data API / Query Editor.
+    Value: !GetAtt Cluster.DBClusterArn
+    Export: { Name: !Sub '${AWS::StackName}-ClusterArn' }
+  DbSecurityGroupId:
+    Description: Consumers add their port 5432 ingress rule to this group.
+    Value: !Ref DbSecurityGroup
+    Export: { Name: !Sub '${AWS::StackName}-DbSecurityGroupId' }
+  AdminSecretArn:
+    Description: RDS-managed admin credential. Only for running setup SQL; never give it to a service.
+    Value: !GetAtt Cluster.MasterUserSecret.SecretArn
+    Export: { Name: !Sub '${AWS::StackName}-AdminSecretArn' }
+  KmsKeyArn:
+    Value: !GetAtt DatabaseKey.Arn
+    Export: { Name: !Sub '${AWS::StackName}-KmsKeyArn' }
+  UsersDbSecretArn:
+    Value: !Ref UsersDbSecret
+    Export: { Name: !Sub '${AWS::StackName}-UsersDbSecretArn' }
+  ClientsDbSecretArn:
+    Value: !Ref ClientsDbSecret
+    Export: { Name: !Sub '${AWS::StackName}-ClientsDbSecretArn' }
+  TransactionsDbSecretArn:
+    Value: !Ref TransactionsDbSecret
+    Export: { Name: !Sub '${AWS::StackName}-TransactionsDbSecretArn' }
+  ScoringDbSecretArn:
+    Value: !Ref ScoringDbSecret
+    Export: { Name: !Sub '${AWS::StackName}-ScoringDbSecretArn' }
+  InteractionsDbSecretArn:
+    Value: !Ref InteractionsDbSecret
+    Export: { Name: !Sub '${AWS::StackName}-InteractionsDbSecretArn' }
+  DocumentsDbSecretArn:
+    Value: !Ref DocumentsDbSecret
+    Export: { Name: !Sub '${AWS::StackName}-DocumentsDbSecretArn' }
+
+# ---------------------------------------------------------------------------
+# README
+# Deploy (needs crm-network first; creates no IAM roles, so no --role-arn):
+#   aws cloudformation deploy --template-file infrastructure/database.yaml \
+#     --stack-name crm-database --region ap-southeast-1
+# Takes ~15 minutes. Then, in RDS > Query editor, connect with AdminSecretArn
+# to database "postgres" and run:
+#   1. infrastructure/sql/setup-schemas.sql
+#   2. set-passwords.template.sql, filled in from each crm/db/<schema> secret
+#   3. infrastructure/sql/verify.sql
+#
+# Consumers allow themselves to reach the database in THEIR OWN stack:
+#   DbIngressFromMyLambda:
+#     Type: AWS::EC2::SecurityGroupIngress
+#     Properties:
+#       GroupId: !ImportValue crm-database-DbSecurityGroupId
+#       IpProtocol: tcp
+#       FromPort: 5432
+#       ToPort: 5432
+#       SourceSecurityGroupId: !Ref MyLambdaSecurityGroup
+#
+# Deleting the stack keeps a final snapshot (DeletionPolicy: Snapshot).
+# If a redeploy fails because a crm/db/* secret is "scheduled for deletion":
+#   aws secretsmanager delete-secret --secret-id crm/db/<schema> --force-delete-without-recovery
+# ---------------------------------------------------------------------------
