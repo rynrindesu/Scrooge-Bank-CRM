@@ -28,6 +28,8 @@ const { getSftpCredentials, connectSftp } = require("../../src/sftp");
 const { readTransactionFile } = require("../../src/transaction-file");
 const { createProcessMessage } = require("../../src/ingest");
 const { createAccountLookup } = require("../../src/accounts");
+const { SKIP_STATUSES } = require("../../src/db/ingestion-batch");
+const { buildRawKey } = require("../../src/storage/s3");
 const { SftpError } = require("../../src/errors");
 
 const HOST = "127.0.0.1";
@@ -338,6 +340,7 @@ test("a full run reads every file in order and logs the right result for each", 
     const fixtureLookup = createAccountLookup({ mode: "stub", logger: quiet, stub: { fixturePath: ACCOUNTS_FIXTURE } });
     const calls = { lookups: 0, existing: 0 };
     const saves = [];
+    const uploads = [];
     const processMessage = createProcessMessage({
         getCredentials: () => getSftpCredentials({ logger }),
         connect: (credentials) => connectSftp(credentials, { logger }),
@@ -348,6 +351,15 @@ test("a full run reads every file in order and logs the right result for each", 
         findExistingIds: async () => {
             calls.existing += 1;
             return new Set();
+        },
+        // Earlier batches are remembered, and the skip rule is the real one (Successful or PartiallySuccessful).
+        findBatchByChecksum: async (checksum) =>
+            saves.some((b) => b.checksum === checksum && SKIP_STATUSES.includes(b.summary.status)) ? { batchId: "earlier-batch" } : null,
+        rawStore: {
+            async putRawFile({ fileName, content }) {
+                uploads.push({ fileName, content });
+                return { key: buildRawKey(fileName) };
+            },
         },
         saveBatch: async (batch) => {
             saves.push(batch);
@@ -360,15 +372,20 @@ test("a full run reads every file in order and logs the right result for each", 
     await assert.doesNotReject(processMessage(MESSAGE));
 
     // What would be saved, from the real files: one batch per file, oldest first, with the right status and checksum.
+    // The re-published copy (transactions_20261003.csv, the same bytes as the first file) is now SKIPPED, because the
+    // first file was saved as Successful: so five batches, not six, and no upload for the copy.
+    const processed = EXPECTED.filter((e) => e.name !== "transactions_20261003.csv");
     assert.deepEqual(
         saves.map((b) => b.summary.status),
-        ["Successful", "PartiallySuccessful", "Failed", "Failed", "Successful", "Successful"],
-        "valid, mixed, wrong header, re-published copy (every row rejected), header only, BOM/CRLF",
+        ["Successful", "PartiallySuccessful", "Failed", "Successful", "Successful"],
+        "valid, mixed, wrong header, header only, BOM/CRLF",
     );
-    assert.deepEqual(saves.map((b) => b.checksum), EXPECTED.map((e) => sha256(fixtureBytes(e.name))));
+    assert.deepEqual(saves.map((b) => b.checksum), processed.map((e) => sha256(fixtureBytes(e.name))));
+    assert.deepEqual(uploads.map((u) => u.fileName), processed.map((e) => e.name), "the copy was not uploaded");
+    for (const upload of uploads) assert.ok(upload.content.equals(fixtureBytes(upload.fileName)), `${upload.fileName} uploaded byte for byte`);
+    assert.deepEqual(saves.map((b) => b.sourceFile), processed.map((e) => buildRawKey(e.name)));
     assert.match(saves[2].summary.errorMessage, /^The header must contain exactly these columns/);
-    assert.equal(saves[3].summary.errorMessage, null, "every row rejected: the reasons are in rejection_details");
-    assert.deepEqual(saves.map((b) => b.records.length), [3, 2, 0, 0, 0, 2]);
+    assert.deepEqual(saves.map((b) => b.records.length), [3, 2, 0, 0, 2]);
 
     // Three files still have records left after the CSV rules (valid, mixed, BOM/CRLF); the others
     // have none to check. Each of those three costs one lookup and one query, however many rows it has.
@@ -377,7 +394,12 @@ test("a full run reads every file in order and logs the right result for each", 
     assert.equal(lines.find((l) => l.message === "Transaction files found").fileCount, EXPECTED.length);
 
     const perFile = lines.filter((l) => l.message === "Transaction file validated" || l.message === "Transaction file could not be read");
-    assert.deepEqual(perFile.map((l) => l.fileName), EXPECTED.map((e) => e.name), "oldest first");
+    assert.deepEqual(perFile.map((l) => l.fileName), processed.map((e) => e.name), "oldest first, without the skipped copy");
+
+    // The copy is logged as skipped instead, with the checksum it shares with the first file.
+    const skipped = lines.filter((l) => l.message === "File already ingested; skipped");
+    assert.deepEqual(skipped.map((l) => l.fileName), ["transactions_20261003.csv"]);
+    assert.equal(skipped[0].checksum, sha256(fixtureBytes("transactions_20260930.csv")));
 
     for (const entry of perFile) {
         const expected = byName(entry.fileName);

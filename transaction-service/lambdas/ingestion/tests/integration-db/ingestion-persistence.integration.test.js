@@ -20,10 +20,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { resetConfigForTests } = require("@crm/shared/config");
 const { query, closePool } = require("@crm/shared/db");
-const { saveIngestionBatch, buildBatchSummary, buildFailedSummary } = require("../../src/db/ingestion-batch");
+const { saveIngestionBatch, buildBatchSummary, buildFailedSummary, findIngestedBatch } = require("../../src/db/ingestion-batch");
 const { createProcessMessage } = require("../../src/ingest");
 const { createAccountLookup } = require("../../src/accounts");
-const { AccountLookupError } = require("../../src/errors");
+const { AccountLookupError, StorageError } = require("../../src/errors");
+const { buildRawKey } = require("../../src/storage/s3");
 const { startIsolatedPostgres } = require("./isolated-postgres");
 
 const MIGRATIONS = path.resolve(__dirname, "../../../../migrations");
@@ -262,6 +263,51 @@ test("after a rolled-back save, a separate Failed batch with its own audit entry
 });
 
 // ---------------------------------------------------------------------------------------------
+// Has this checksum already been ingested successfully?
+// ---------------------------------------------------------------------------------------------
+
+test("a checksum is found when a Successful or PartiallySuccessful batch holds it, and not when only a Failed one does", { timeout: 30000 }, async () => {
+    const sums = { successful: "1".repeat(64), partial: "2".repeat(64), allRejected: "3".repeat(64), systemFailure: "4".repeat(64), unseen: "5".repeat(64) };
+    const ok = await save({ checksum: sums.successful });
+    await save({
+        summary: buildBatchSummary(outcome([record(11)], [rejection(2)])),
+        records: [record(11)],
+        checksum: sums.partial,
+    });
+    await save({ summary: buildBatchSummary(outcome([], [rejection(1)])), records: [], checksum: sums.allRejected });
+    await saveIngestionBatch({
+        summary: buildFailedSummary("The transactions could not be saved because of a system error"),
+        checksum: sums.systemFailure,
+        triggeredBy: "EventDriven",
+        startTime: START,
+        endTime: END,
+    });
+
+    const partialBatch = (await query("SELECT batch_id FROM transactions.ingestion_batch WHERE checksum = $1", [sums.partial])).rows[0].batch_id;
+    assert.deepEqual(await findIngestedBatch(sums.successful), { batchId: ok.batchId });
+    assert.deepEqual(await findIngestedBatch(sums.partial), { batchId: partialBatch }, "PartiallySuccessful qualifies too");
+    assert.equal(await findIngestedBatch(sums.allRejected), null, "a Failed batch (every row rejected) does not qualify");
+    assert.equal(await findIngestedBatch(sums.systemFailure), null, "a Failed batch (system failure) does not qualify");
+    assert.equal(await findIngestedBatch(sums.unseen), null);
+    // Asking again changes nothing: it is a read.
+    assert.deepEqual(await findIngestedBatch(sums.successful), { batchId: ok.batchId });
+    assert.deepEqual(await counts(), { batches: 4, transactions: 3, audits: 4 });
+});
+
+test("a batch saved without a checksum never matches, and a later Successful batch for the same file does", { timeout: 30000 }, async () => {
+    await saveIngestionBatch({
+        summary: buildFailedSummary("Could not connect to the SFTP server"),
+        triggeredBy: "EventDriven",
+        startTime: START,
+        endTime: END,
+    });
+    assert.equal(await findIngestedBatch(CHECKSUM), null);
+
+    await save({ checksum: CHECKSUM, records: [record(21)], summary: buildBatchSummary(outcome([record(21)], [])) });
+    assert.notEqual(await findIngestedBatch(CHECKSUM), null);
+});
+
+// ---------------------------------------------------------------------------------------------
 // A whole run: real database, real checks, fake SFTP
 // ---------------------------------------------------------------------------------------------
 
@@ -283,18 +329,26 @@ function fakeSftp(files) {
     };
 }
 
-function run(files, { lookupAccounts } = {}) {
+// The database, the checksum query, the duplicate query and the saving are all real here. SFTP and S3 are in-memory:
+// `uploads` records what would be stored (the MinIO / SFTP container versions are in tests/integration-e2e).
+function run(files, { lookupAccounts, rawStore, uploads = [] } = {}) {
     const { sftp, events } = fakeSftp(files);
     const quiet = { info() {}, warn() {}, error() {}, debug() {} };
     const lookup = lookupAccounts || createAccountLookup({ mode: "stub", logger: quiet, stub: { fixturePath: ACCOUNTS_FIXTURE } });
     const processMessage = createProcessMessage({
         getCredentials: async () => ({}),
         connect: async () => sftp,
-        lookupAccounts: lookup, // the real database access, saving and duplicate query are used
+        lookupAccounts: lookup,
+        rawStore: rawStore || {
+            async putRawFile({ fileName, content }) {
+                uploads.push({ fileName, content });
+                return { key: buildRawKey(fileName) };
+            },
+        },
         now: () => NOW,
         logger: quiet,
     });
-    return { run: () => processMessage({ triggeredBy: "EventDriven", requestedBy: null, requestId: "r" }), events };
+    return { run: () => processMessage({ triggeredBy: "EventDriven", requestedBy: null, requestId: "r" }), events, uploads };
 }
 
 test("a run saves each file's outcome: a valid file, a wrong header, and a file with an already-ingested id", { timeout: 60000 }, async () => {
@@ -314,6 +368,15 @@ test("a run saves each file's outcome: a valid file, a wrong header, and a file 
     assert.deepEqual(byStatus.PartiallySuccessful.rejection_details, [
         { row: 2, transactionId: id(1), reasons: ["transactionId: already exists"] },
     ]);
+    assert.deepEqual(
+        (await query("SELECT source_file FROM transactions.ingestion_batch ORDER BY source_file")).rows.map((r) => r.source_file),
+        [
+            "raw/transactions/2026/10/02/transactions_20261002.csv",
+            "raw/transactions/2026/10/03/transactions_20261003.csv",
+            "raw/transactions/2026/10/04/transactions_20261004.csv",
+        ],
+        "every batch points at its raw file, whatever its outcome",
+    );
 
     const transactions = (await query("SELECT transaction_id FROM transactions.transaction ORDER BY transaction_id")).rows.map((r) => r.transaction_id);
     assert.deepEqual(transactions, [id(1), id(2), id(3)], "three transactions: id(1) was not inserted a second time");
@@ -354,4 +417,70 @@ test("a system failure part-way through a run: earlier files stay saved, the fai
     );
     assert.equal((await counts()).audits, 2);
     assert.ok(!events.includes("download transactions_20261004.csv"), "the third file was not touched");
+});
+
+// ---------------------------------------------------------------------------------------------
+// Skipping what was already ingested, with the real checksum query on the real table
+// ---------------------------------------------------------------------------------------------
+
+test("running the same files again: Successful and PartiallySuccessful files are skipped; only the Failed one is processed again", { timeout: 60000 }, async () => {
+    const files = [
+        { file: file("2026-10-02"), content: csv(csvRow(1, "2026-10-02T08:00:00Z"), csvRow(2, "2026-10-02T09:00:00Z")) }, // -> Successful
+        { file: file("2026-10-03"), content: Buffer.from("transactionId,clientId\nx,y\n") }, //                            -> Failed (wrong header)
+        { file: file("2026-10-04"), content: csv(csvRow(3, "2026-10-04T08:00:00Z"), csvRow(4, "2026-10-04T09:00:00Z", { 3: "oops" })) }, // -> PartiallySuccessful
+    ];
+    const first = run(files);
+    await first.run();
+    assert.deepEqual(
+        (await query("SELECT status FROM transactions.ingestion_batch ORDER BY status")).rows.map((r) => r.status),
+        ["Failed", "PartiallySuccessful", "Successful"],
+    );
+    assert.equal(first.uploads.length, 3);
+    assert.deepEqual(await counts(), { batches: 3, transactions: 3, audits: 3 });
+
+    const second = run(files);
+    await second.run();
+    // The Successful and the PartiallySuccessful files are skipped: no upload, no batch, no audit entry.
+    assert.deepEqual(second.uploads.map((u) => u.fileName), ["transactions_20261003.csv"], "only the Failed file is read again");
+    assert.deepEqual(await counts(), { batches: 4, transactions: 3, audits: 4 }, "one new batch (the Failed file again); no new transactions");
+
+    // The PartiallySuccessful file still has exactly its original batch: it did not come back as an all-rejected Failed batch.
+    const forPartial = (await query("SELECT status, records_accepted, records_rejected FROM transactions.ingestion_batch WHERE source_file LIKE '%20261004%'")).rows;
+    assert.deepEqual(forPartial.map((b) => [b.status, b.records_accepted, b.records_rejected]), [["PartiallySuccessful", 1, 1]]);
+
+    // A third run changes only the Failed file again.
+    const third = run(files);
+    await third.run();
+    assert.deepEqual(third.uploads.map((u) => u.fileName), ["transactions_20261003.csv"]);
+    assert.equal((await query("SELECT count(*)::int AS n FROM transactions.ingestion_batch WHERE source_file LIKE '%20261002%'")).rows[0].n, 1);
+    assert.equal((await query("SELECT count(*)::int AS n FROM transactions.ingestion_batch WHERE source_file LIKE '%20261003%'")).rows[0].n, 3, "the Failed file: once per run");
+});
+
+test("a copy of an ingested file under another name is skipped in the same run", { timeout: 60000 }, async () => {
+    const content = csv(csvRow(1, "2026-10-02T08:00:00Z"));
+    const { run: go, uploads } = run([
+        { file: file("2026-10-02"), content },
+        { file: file("2026-10-03"), content }, // identical bytes
+    ]);
+    await go();
+    assert.deepEqual(uploads.map((u) => u.fileName), ["transactions_20261002.csv"]);
+    assert.deepEqual(await counts(), { batches: 1, transactions: 1, audits: 1 });
+});
+
+test("an S3 failure leaves a Failed batch with the checksum and no source_file, and no transactions", { timeout: 60000 }, async () => {
+    const content = csv(csvRow(1, "2026-10-02T08:00:00Z"));
+    const { run: go, events } = run(
+        [
+            { file: file("2026-10-02"), content },
+            { file: file("2026-10-03"), content: csv(csvRow(2, "2026-10-03T08:00:00Z")) },
+        ],
+        { rawStore: { putRawFile: async () => { throw new StorageError("upload", "The raw file could not be uploaded to S3"); } } },
+    );
+    await assert.doesNotReject(go());
+
+    assert.deepEqual(await counts(), { batches: 1, transactions: 0, audits: 1 }, "one Failed batch, nothing parsed or saved");
+    const batch = (await query("SELECT * FROM transactions.ingestion_batch")).rows[0];
+    assert.deepEqual([batch.status, batch.source_file, batch.error_message], ["Failed", null, "The raw file could not be uploaded to S3"]);
+    assert.match(batch.checksum, /^[0-9a-f]{64}$/);
+    assert.ok(!events.includes("download transactions_20261003.csv"), "the run stopped");
 });
