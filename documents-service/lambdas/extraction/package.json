@@ -1,0 +1,21 @@
+{
+  "name": "crm-extraction",
+  "version": "1.0.0",
+  "description": "crm-extraction Lambda (documents-service, Feature 6): extracts ID document fields with Textract into the onboarding job draft",
+  "private": true,
+  "main": "src/handler.js",
+  "scripts": {
+    "test": "node --test \"tests/unit/**/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@crm/shared": "*",
+    "@aws-sdk/client-s3": "^3.600.0",
+    "@aws-sdk/client-textract": "^3.600.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
