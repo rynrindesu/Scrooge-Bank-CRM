@@ -1,0 +1,37 @@
+[
+  {
+    "accountId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "clientId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    "clientId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "accountType": "Current",
+    "accountStatus": "Closed",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "clientId": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "dormant"
+  },
+  {
+    "accountId": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+    "clientId": "99999999-9999-4999-8999-999999999999",
+    "accountType": "Current",
+    "accountStatus": "Frozen",
+    "behaviourType": "failing"
+  },
+  {
+    "accountId": "88888888-8888-4888-8888-888888888888",
+    "clientId": "77777777-7777-4777-8777-777777777777",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "declining"
+  }
+]
