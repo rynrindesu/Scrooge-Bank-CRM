@@ -18,13 +18,31 @@
  * connection pool has only one connection (DB_POOL_MAX=1).
  *
  * Table names use the schema configured through DB_SCHEMA.
+ *
+ * It also holds the one read the ingestion run makes against this table: whether a file's checksum
+ * already belongs to an earlier Successful or PartiallySuccessful batch (findIngestedBatch), so the file can be skipped.
  */
-const { withTransaction: sharedWithTransaction } = require("@crm/shared/db");
+const { withTransaction: sharedWithTransaction, query: sharedQuery } = require("@crm/shared/db");
 const { writeAudit: sharedWriteAudit } = require("@crm/shared/audit");
 const { toTransactionFields } = require("../transaction-file/validate");
-const { SftpError, InvalidFileError, AccountLookupError } = require("../errors");
+const { SftpError, InvalidFileError, AccountLookupError, StorageError } = require("../errors");
 
 const SYSTEM_AGENT = "system:ingestion";
+
+// A file is skipped when its checksum belongs to a batch with one of these statuses: it has been ingested.
+//  - Successful:          every record was saved.
+//  - PartiallySuccessful: the valid records were saved and the rest were rejected, with their reasons stored. Reading the same
+//                         file again could only reject what was saved ("already exists") and re-reject the rest.
+// A Failed batch does NOT qualify: nothing from that file was saved, so it is read again on the next run.
+// A corrected file has different bytes, hence a different checksum, so it is processed as new.
+const SKIP_STATUSES = ["Successful", "PartiallySuccessful"];
+
+// Find an existing batch with the same checksum and a skippable status.
+// The checksum column is indexed for efficient lookup.
+const FIND_INGESTED_BATCH = `
+    SELECT batch_id FROM ingestion_batch
+    WHERE checksum = $1 AND status = ANY($2::text[])
+    LIMIT 1`;
 
 // Insert a batch summary and return its ID for linking transactions.
 const INSERT_BATCH = `
@@ -89,7 +107,11 @@ function buildFailedSummary(errorMessage) {
  * use a generic message to avoid exposing sensitive information.
  */
 function safeFailureMessage(err, fallback = "An unexpected error occurred while processing the file") {
-    const isOurs = err instanceof SftpError || err instanceof AccountLookupError || err instanceof InvalidFileError;
+    const isOurs =
+        err instanceof SftpError ||
+        err instanceof AccountLookupError ||
+        err instanceof InvalidFileError ||
+        err instanceof StorageError;
     return isOurs && typeof err.message === "string" && err.message !== "" ? err.message : fallback;
 }
 
@@ -159,4 +181,29 @@ async function saveIngestionBatch(
     });
 }
 
-module.exports = { buildBatchSummary, buildFailedSummary, safeFailureMessage, saveIngestionBatch, SYSTEM_AGENT };
+/**
+ * Checks whether a file has already been ingested by looking for a batch
+ * with the same checksum and a Successful or PartiallySuccessful status.
+ *
+ * Returns the existing batch if found, allowing the caller to skip
+ * reprocessing the file. Failed batches do not qualify and can be retried.
+ * Database errors are propagated rather than treated as no match.
+ * 
+ * @param {string} checksum SHA-256 checksum of the file
+ * @param {{ query?: Function }} [deps] Optional query dependency for testing
+ * @returns {Promise<{ batchId: string }|null>}
+ */
+async function findIngestedBatch(checksum, { query = sharedQuery } = {}) {
+    const { rows } = await query(FIND_INGESTED_BATCH, [checksum, SKIP_STATUSES]);
+    return rows.length > 0 ? { batchId: rows[0].batch_id } : null;
+}
+
+module.exports = {
+    buildBatchSummary,
+    buildFailedSummary,
+    safeFailureMessage,
+    saveIngestionBatch,
+    findIngestedBatch,
+    SKIP_STATUSES,
+    SYSTEM_AGENT,
+};
