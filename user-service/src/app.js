@@ -63,7 +63,11 @@ function createApp({db=shared,identity,config,verifier}={}) {
       const pending = (await db.query(`SELECT 1 FROM identity_job WHERE user_id=$1
         AND kind IN ('DISABLE','SIGN_OUT') AND state='Pending' LIMIT 1`,[id])).rowCount > 0;
       return res.json({userId:id,status:user.status,role:user.role,isRootAdmin:user.is_root_admin,
+<<<<<<< HEAD
         tokensValidAfter:Number(user.tokens_valid_after),credentialsValidAfter:Number(user.credentials_valid_after || 0),authSyncPending:pending});
+=======
+        tokensValidAfter:Number(user.tokens_valid_after),authSyncPending:pending});
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
     }
     res.json(await users.get(req.user,id));
   });

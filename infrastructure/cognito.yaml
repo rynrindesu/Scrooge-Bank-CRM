@@ -22,11 +22,14 @@ Parameters:
     Type: String
     Default: http://localhost:5173/
     AllowedPattern: 'https://.+|http://localhost:[0-9]+/.*'
+<<<<<<< HEAD
   SignInUrl:
     Type: String
     Default: http://localhost:5173/
     Description: CRM entry page linked in invitations. Use the deployed frontend HTTPS URL for remote users.
     AllowedPattern: '(https://|http://localhost:)[^<>"\s\x27]+'
+=======
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
 Conditions:
   ShouldCreateTaskPolicy: !Equals [!Ref CreateTaskPolicy, 'true']
 Resources:
@@ -49,6 +52,7 @@ Resources:
       AdminCreateUserConfig:
         AllowAdminCreateUserOnly: true
         InviteMessageTemplate:
+<<<<<<< HEAD
           EmailSubject: Set up your Scrooge CRM account
           EmailMessage: !Sub |
             <p>You have been invited to Scrooge CRM. Your account has already been created.</p>
@@ -65,6 +69,10 @@ Resources:
             </ol>
             <p>Your temporary password expires after 7 days. If it expires or you cannot open the CRM link, contact the Admin who invited you.</p>
             <p>Keep this invitation and your authenticator setup details private.</p>
+=======
+          EmailSubject: Your Scrooge CRM invitation
+          EmailMessage: 'Your account username is {username}. You may also sign in with this email address. Temporary password: {####}. Sign in to the CRM to change it and enroll an authenticator app.'
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
       MfaConfiguration: 'ON'
       EnabledMfas: [SOFTWARE_TOKEN_MFA]
       AccountRecoverySetting:

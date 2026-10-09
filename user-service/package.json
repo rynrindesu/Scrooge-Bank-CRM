@@ -5,14 +5,22 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --env-file=.env --watch src/server.js",
+<<<<<<< HEAD
     "migrate": "node --env-file=.env --env-file-if-exists=.env.migrations scripts/migrate.js",
     "audit:replay": "node --env-file=.env scripts/replay-cloudtrail.js",
+=======
+    "migrate": "node --env-file=.env scripts/migrate.js",
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
     "bootstrap": "node --env-file=.env scripts/bootstrap-root.js",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "@crm/shared": "*",
+<<<<<<< HEAD
     "@aws-sdk/client-cognito-identity-provider": "^3.1148.0",
+=======
+    "@aws-sdk/client-cognito-identity-provider": "^3.600.0",
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
     "@aws-sdk/client-cloudtrail": "^3.600.0",
     "aws-jwt-verify": "^4.0.1",
     "express": "^5.2.1"

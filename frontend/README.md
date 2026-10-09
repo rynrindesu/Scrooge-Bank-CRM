@@ -1,5 +1,6 @@
 # CRM Frontend
 
+<<<<<<< HEAD
 This is the React/Vite frontend for Scrooge Global Bank CRM. Login, session refresh, logout and the **Admin Management** and **Agent Management** screens use the real user-service API. The dashboard and other screens still use the Figma prototype store.
 
 ## User management
@@ -23,6 +24,9 @@ npm run build --workspace frontend
 ```
 
 For a live check, start user-service and frontend, sign in at `http://localhost:5173` as Root Admin, then open Admin Management. Create an Admin using an email you control and confirm its invitation. Sign in as that Admin and create an Agent through Agent Management. Confirm both records persist after refreshing their lists, name edits save, and disabling requires a reason. An Admin can view another Admin’s Agents, but cannot edit or disable them. Verify pending creation/retries, duplicate-email errors and pagination in development. Automated tests use simulated API responses; a real invitation flow must still be checked.
+=======
+This is the React/Vite frontend for Scrooge Global Bank CRM. The current screens retain the Figma export's mock store while backend services are being implemented.
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
 
 ## Local development
 
@@ -65,6 +69,7 @@ aws cloudfront create-invalidation --distribution-id <distribution-id> --paths /
 ```
 
 The S3 bucket is private. CloudFront reads it through Origin Access Control. The CloudFormation stack also maps 403 and 404 responses to `index.html` so client-side routes survive a browser refresh.
+<<<<<<< HEAD
 
 ## Client visibility (10 October permission update)
 
@@ -73,3 +78,5 @@ Agents see only clients whose immutable `createdBy` matches their signed-in user
 Prototype data is preserved across reloads. Legacy saved clients without a recorded creator are hidden from Agents; do not infer their original creator from their current assignment. Admins can still view them.
 
 This is a UI rule for browser-stored prototype client data, not server-side isolation. No client-service backend exists in this repo yet. Its API must set `created_by` from the verified caller, preserve it across reassignment, and enforce this filter on every client/detail/related-record endpoint before real client data is used. The user-service's all-Agent read rule and creator-only edit/disable rule are enforced by the backend now.
+=======
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1

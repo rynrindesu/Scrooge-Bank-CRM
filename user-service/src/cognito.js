@@ -31,12 +31,18 @@ function createIdentity(config) {
       await send('AdminAddUserToGroupCommand', { ...base(username), GroupName: profile.isRootAdmin ? 'RootAdmin' : profile.role });
       return attrs.sub;
     },
+<<<<<<< HEAD
 
     //functions
     disable: username => send('AdminDisableUserCommand', base(username)),
     signOut: username => send('AdminUserGlobalSignOutCommand', base(username)),
     get: accessToken => send('GetUserCommand', { AccessToken: accessToken }),
     authFactors: accessToken => send('GetUserAuthFactorsCommand', { AccessToken: accessToken }),
+=======
+    disable: username => send('AdminDisableUserCommand', base(username)),
+    signOut: username => send('AdminUserGlobalSignOutCommand', base(username)),
+    get: accessToken => send('GetUserCommand', { AccessToken: accessToken }),
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
     changePassword: (accessToken, previous, proposed) => send('ChangePasswordCommand', {
       AccessToken: accessToken, PreviousPassword: previous, ProposedPassword: proposed }),
     forgot: username => send('ForgotPasswordCommand', { ClientId: config.clientId, Username: username }),

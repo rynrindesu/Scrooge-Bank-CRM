@@ -36,6 +36,7 @@ test('self-service rejects mass assignment; email is normalized on creation',()=
   assert.throws(()=>v.createInput({firstName:'A',lastName:'B',email:'bad',role:'Agent'}),{code:'VALIDATION_FAILED'});
   assert.throws(()=>v.page('101','pageSize',20,100),{code:'VALIDATION_FAILED'});
 });
+<<<<<<< HEAD
 
 test('credential event-time cutoff rejects refreshed old authentication but preserves newer login',()=>{
   const row={status:'Active',tokens_valid_after:0,credentials_valid_after:150,role:'Agent',is_root_admin:false};
@@ -45,3 +46,5 @@ test('credential event-time cutoff rejects refreshed old authentication but pres
   assert.equal(accessAllowed(row,claims),false);
   assert.equal(accessAllowed(row,{...claims,auth_time:200}),true);
 });
+=======
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1

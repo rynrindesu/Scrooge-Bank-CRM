@@ -29,6 +29,7 @@ function createAuth(db,identity,users,config) {
     let cognitoUser;
     try { cognitoUser = await identity.get(tokens.access_token); }
     catch(e) { throw identityError(e); }
+<<<<<<< HEAD
     let mfa = (cognitoUser.UserMFASettingList || []).includes('SOFTWARE_TOKEN_MFA');
     // Hosted UI enrollment can leave the preference list empty. Ask Cognito
     // for configured factors; do not infer enrollment from token issuance alone.
@@ -38,10 +39,16 @@ function createAuth(db,identity,users,config) {
       catch(e) { throw identityError(e); }
       mfa = (factors.ConfiguredUserAuthFactors || []).includes('SOFTWARE_TOKEN');
     }
+=======
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
     return db.withTransaction(async tx => {
       const user = (await tx.query('SELECT * FROM "user" WHERE user_id=$1 FOR UPDATE',[claims.sub])).rows[0];
       const pending = (await tx.query("SELECT 1 FROM identity_job WHERE user_id=$1 AND kind IN ('DISABLE','SIGN_OUT') AND state='Pending' LIMIT 1",[claims.sub])).rowCount > 0;
       if (pending || !accessAllowed(user,claims)) throw new AppError('UNAUTHENTICATED','Account unavailable or session revoked');
+<<<<<<< HEAD
+=======
+      const mfa = (cognitoUser.UserMFASettingList || []).includes('SOFTWARE_TOKEN_MFA');
+>>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
       if (!mfa) throw new AppError('UNAUTHENTICATED','MFA setup is required');
       if (!user.mfa_enabled) await tx.query('UPDATE "user" SET mfa_enabled=true WHERE user_id=$1',[claims.sub]);
       user.mfa_enabled = true;
