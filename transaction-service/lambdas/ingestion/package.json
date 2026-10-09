@@ -8,9 +8,14 @@
     "sftp:up": "docker compose -f local/docker-compose.sftp.yml up -d",
     "sftp:down": "docker compose -f local/docker-compose.sftp.yml down",
     "test:integration": "node --test tests/integration/*.test.js",
-    "test:integration:db": "node --test tests/integration-db/*.test.js"
+    "test:integration:db": "node --test tests/integration-db/*.test.js",
+    "s3:up": "docker compose -f local/docker-compose.s3.yml up -d",
+    "s3:down": "docker compose -f local/docker-compose.s3.yml down",
+    "test:integration:s3": "node --test tests/integration-s3/*.test.js",
+    "test:e2e": "node --test tests/integration-e2e/*.test.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1148.0",
     "@crm/shared": "*",
     "csv-parse": "^7.0.3",
     "ssh2-sftp-client": "^12.1.1"
