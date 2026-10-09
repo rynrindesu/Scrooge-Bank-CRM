@@ -1,5 +1,5 @@
 # LOCAL DEVELOPMENT AND TESTING ONLY: a throwaway S3-compatible server (MinIO) for the ingestion Lambda's raw
-# file staging (IDT-66). It is never used in AWS, where the Lambda writes to the real crm-ingestion-raw-<accountId> bucket.
+# file staging. It is never used in AWS, where the Lambda writes to the real crm-ingestion-raw-<accountId> bucket.
 #
 #   npm run s3:up --workspace @crm/ingestion          start it
 #   npm run test:integration:s3 --workspace @crm/ingestion

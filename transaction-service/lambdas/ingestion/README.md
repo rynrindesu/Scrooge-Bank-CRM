@@ -99,7 +99,7 @@ transaction-service/
     ├── package.json                 dependencies, and the test/build scripts
     ├── .env.example                 every setting, with dummy values
     ├── README.md                    this file
-    ├── local/                       docker-compose files: local SFTP server, local S3 (MinIO)
+    ├── local/                       docker-compose files: local SFTP server, local S3 (MinIO), local PostgreSQL
     ├── scripts/
     │   ├── build.js                 bundles the Lambda into dist/ with esbuild
     │   ├── verify-bundle.js         checks that dist/ runs on its own
@@ -132,7 +132,7 @@ transaction-service/
         ├── *.test.js                unit tests, no Docker (npm test)
         ├── fixtures/                accounts.json used by tests
         ├── integration/             SFTP tests against the local container, plus the sample CSV files
-        ├── integration-db/          tests against a temporary real PostgreSQL
+        ├── integration-db/          tests against a disposable real PostgreSQL container
         ├── integration-s3/          tests against local S3 (MinIO)
         ├── integration-e2e/         the whole flow from source
         └── integration-bundle/      runs the packaged dist/ Lambda for real
@@ -147,12 +147,14 @@ Run these from the repository root. The first one needs nothing else installed.
 
 ```bash
 npm test --workspace @crm/ingestion                       # unit tests, no Docker
-npm run test:integration:db --workspace @crm/ingestion    # real PostgreSQL, started and removed by the test
 ```
 
-The next ones need Docker containers:
+The rest need Docker running. The database tests start and remove their own PostgreSQL container, so they need no `up`
+step; the SFTP and S3 tests need those two containers started first:
 
 ```bash
+npm run test:integration:db --workspace @crm/ingestion    # real PostgreSQL 16 container, started and removed by the test
+
 npm run sftp:up --workspace @crm/ingestion                # local SFTP server
 npm run test:integration --workspace @crm/ingestion       # SFTP
 
@@ -173,8 +175,8 @@ npm run test:bundle --workspace @crm/ingestion
 Notes:
 
 - Run the S3, end-to-end and bundle tests one after the other, not together. They share one bucket.
-- The database tests start their own temporary PostgreSQL on a random local port and delete it afterwards.
-  They never touch any PostgreSQL you already have running.
+- Database tests automatically start and remove temporary PostgreSQL containers. No manual database setup is needed.
+- If a test is interrupted before cleanup, run `npm run db:clean-test --workspace @crm/ingestion` to remove leftover test containers.
 - All the containers and passwords here are local-only dummy values.
 
 ## Building and running the packaged Lambda
@@ -193,11 +195,24 @@ Testing the bundle: npm run test:bundle (see Running the tests) automatically bu
 
 The tests simulate SQS events without requiring an actual AWS SQS queue. All ingestion operations use local services, so no AWS deployment is needed.
 
+## Local database for manual runs (optional)
+
+Automated tests create and remove their own PostgreSQL containers, so this setup is not required for testing.
+
+To manually invoke the Lambda with a persistent local database:
+
+- `npm run db:up` — Start PostgreSQL and apply migrations on first setup.
+- `npm run db:down` — Stop PostgreSQL while keeping its data.
+- `npm run db:reset` — Delete the database and recreate it.
+
+The default connection settings are in `.env.example`.
+
 ## Applying the migrations
 
 Run `migrations/001` and then `002` **as the `transactions_svc` database user**, not as the admin.
 The tables must be owned by `transactions_svc`; if an admin creates them, the Lambda gets "permission denied".
 The `audit_log` table already comes from `infrastructure/sql/setup-schemas.sql`.
+(`npm run db:up` does all of this for the local database, in the right order.)
 
 ## Status
 

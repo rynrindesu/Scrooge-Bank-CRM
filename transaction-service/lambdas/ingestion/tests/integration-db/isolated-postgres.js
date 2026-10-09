@@ -1,159 +1,231 @@
 "use strict";
 
 /**
- * A throwaway PostgreSQL server for integration tests. Reusable: later database tests can start their own.
+ * Starts a throwaway PostgreSQL 16 server in a Docker container, for the integration tests.
  *
- * It is isolated from every other PostgreSQL on the machine:
- *  - its data lives in a new directory under the operating system's temp folder, outside the repository;
- *  - it listens on 127.0.0.1 on a free port picked for this run (never 5432), with no Unix socket;
- *  - it is started from the PostgreSQL binaries only. Nothing here connects to, or changes, any server
- *    that is already running.
- * stop() shuts it down and deletes its directory, so every run starts from nothing and leaves nothing behind.
+ *  - A new container each time: random name, label "crm-ingestion-test-db", the official postgres image pinned by digest
+ *    (PostgreSQL 16.15, the same version as the team's Aurora).
+ *  - Only reachable from this computer (127.0.0.1), on a free random port, never 5432.
+ *  - Data is kept in memory, so nothing is written to disk.
+ *  - stop() removes only this container. This file never touches other containers or servers.
  *
- * It needs the PostgreSQL server binaries (initdb, pg_ctl, postgres), e.g. `brew install postgresql@14`.
- * They are found on PATH, in the usual Homebrew and Debian locations, or in PG_BIN_DIR if set. All
- * three are taken from ONE directory: initdb refuses to work unless postgres is next to it, and some
- * packages (Homebrew's libpq, for example) put an initdb on PATH that has no postgres beside it.
+ * Needs Docker running. The first run downloads the image (about 110 MB).
+ * Log in as user "postgres" to database "postgres" with no password. That is fine here: the server is local-only and
+ * lives for one test file.
+ *
+ * If a test run is killed before it cleans up, remove the leftovers with:
+ *   npm run db:clean-test --workspace @crm/ingestion
  */
-const { execFileSync } = require("node:child_process");
-const fs = require("node:fs");
-const net = require("node:net");
+const { execFileSync, spawnSync } = require("node:child_process");
+const crypto = require("node:crypto");
 const os = require("node:os");
-const path = require("node:path");
+const { Client } = require("pg");
 
-const BINARIES = ["initdb", "pg_ctl", "postgres"];
-const DIR_PREFIX = "crm-ingestion-pg-";
+// postgres:16-alpine (PostgreSQL 16.15), pinned by the digest of its multi-architecture index so everyone gets the same image.
+const IMAGE = "postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea";
+const LABEL = "crm-ingestion-test-db";
+const NAME_PREFIX = "crm-ingestion-test-pg-";
+const CONTAINER_PORT = 5432;
 const DEFAULT_POSTGRES_PORT = 5432;
+const READY_TIMEOUT_MS = 90000;
 
-function globDirs(parent, namePrefix, sub) {
-    try {
-        return fs
-            .readdirSync(parent)
-            .filter((name) => name.startsWith(namePrefix))
-            .map((name) => path.join(parent, name, sub));
-    } catch {
-        return [];
+/** Only containers made by this helper may ever be stopped or removed by it. */
+function assertOurContainer(name) {
+    if (typeof name !== "string" || !name.startsWith(NAME_PREFIX)) {
+        throw new Error(`Refusing to touch container "${name}": it is not one this helper created`);
     }
 }
 
-function candidateDirs() {
-    const fromEnv = process.env.PG_BIN_DIR ? [process.env.PG_BIN_DIR] : [];
-    const onPath = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+/** The `docker run` arguments for one throwaway server. */
+function buildRunArgs(name, image = IMAGE) {
+    assertOurContainer(name);
     return [
-        ...fromEnv,
-        ...onPath,
-        ...globDirs("/opt/homebrew/opt", "postgresql@", "bin"),
-        "/opt/homebrew/opt/libpq/bin",
-        ...globDirs("/usr/local/opt", "postgresql@", "bin"),
-        ...globDirs("/usr/lib/postgresql", "", "bin"),
+        "run", "-d", "--rm",
+        "--name", name,
+        "--label", `${LABEL}=true`,
+        "-p", `127.0.0.1::${CONTAINER_PORT}`, // local only, and Docker picks a free host port
+        "-e", "POSTGRES_USER=postgres",
+        "-e", "POSTGRES_DB=postgres",
+        "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
+        "--tmpfs", "/var/lib/postgresql/data",
+        "--security-opt", "no-new-privileges:true",
+        image,
+        // Speed over durability: this data is thrown away.
+        "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
     ];
 }
 
-function isExecutable(file) {
-    try {
-        fs.accessSync(file, fs.constants.X_OK);
-        return true;
-    } catch {
-        return false;
-    }
+/**
+ * Read the host address and port from `docker port <name> 5432/tcp` output such as "127.0.0.1:49153".
+ * Anything that is not local, or is the default PostgreSQL port, is refused.
+ */
+function parseHostPort(output) {
+    const lines = String(output).split("\n").map((line) => line.trim()).filter(Boolean);
+    const match = lines.map((line) => /^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$/.exec(line)).find(Boolean);
+    if (!match) throw new Error(`Cannot read the container's published port from: ${JSON.stringify(String(output).trim())}`);
+    const [, host, portText] = match;
+    const port = Number(portText);
+    if (host !== "127.0.0.1") throw new Error(`The container is published on ${host}, not on 127.0.0.1 only`);
+    if (port === DEFAULT_POSTGRES_PORT) throw new Error("Refusing to use port 5432, the default PostgreSQL port");
+    return { host, port };
 }
+
+/** A clear message for the usual ways `docker run` fails. */
+function explainDockerFailure(err) {
+    if (err && err.code === "ENOENT") {
+        return "Docker was not found. Install Docker (Docker Desktop on Mac and Windows) and make sure the `docker` command works.";
+    }
+    const stderr = String((err && err.stderr) || "").trim();
+    if (/cannot connect to the docker daemon|is the docker daemon running|error during connect/i.test(stderr)) {
+        return "Docker is installed but not running. Start Docker (Docker Desktop) and try again.";
+    }
+    if (/unable to find image|pull access denied|manifest unknown|no matching manifest/i.test(stderr)) {
+        return `The PostgreSQL image could not be downloaded. Check the internet connection, or run: docker pull ${IMAGE}`;
+    }
+    return `docker run failed: ${stderr.split("\n").slice(-3).join(" ") || (err && err.message)}`;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * The first directory that holds initdb, pg_ctl AND postgres. A directory with only some of them
- * (a client-only package) is skipped. `dirs` can be replaced in tests.
+ * Wait until PostgreSQL answers over the published port. The image first starts a temporary server (reachable only by
+ * socket), then the real one, so a working TCP login means the real server. Two answers in a row guard against the switch.
  */
-function findPostgresBinDir(dirs = candidateDirs()) {
-    for (const dir of dirs) {
-        if (BINARIES.every((name) => isExecutable(path.join(dir, name)))) return dir;
+async function waitUntilReady({ host, port }, isStillRunning) {
+    const deadline = Date.now() + READY_TIMEOUT_MS;
+    let answers = 0;
+    let lastError;
+    while (Date.now() < deadline) {
+        if (!isStillRunning()) throw new Error("The PostgreSQL container stopped while starting");
+        const client = new Client({ host, port, user: "postgres", database: "postgres", connectionTimeoutMillis: 2000 });
+        client.on("error", () => {});
+        try {
+            await client.connect();
+            await client.query("SELECT 1");
+            answers += 1;
+            if (answers >= 2) return;
+        } catch (err) {
+            answers = 0;
+            lastError = err;
+        } finally {
+            await client.end().catch(() => {});
+        }
+        await sleep(answers > 0 ? 700 : 300);
     }
-    throw new Error(
-        `Cannot find a folder holding all of the PostgreSQL server programs (${BINARIES.join(", ")}). Install ` +
-            'PostgreSQL (for example "brew install postgresql@14") or set PG_BIN_DIR to the folder that holds them.',
-    );
+    throw new Error(`PostgreSQL did not become ready within ${READY_TIMEOUT_MS / 1000} s${lastError ? ` (last error: ${lastError.code || lastError.message})` : ""}`);
 }
 
-function freePort() {
-    return new Promise((resolve, reject) => {
-        const server = net.createServer();
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", () => {
-            const { port } = server.address();
-            server.close(() => resolve(port));
-        });
-    });
+/** True if the container exists (running or not). */
+function containerExists(name, { docker = "docker" } = {}) {
+    assertOurContainer(name);
+    return spawnSync(docker, ["inspect", "--type", "container", name], { stdio: "ignore" }).status === 0;
 }
 
-/** Delete the server's directory, but only if it really is one this helper made under the temp folder. */
-function removeServerDir(rootDir) {
-    const tmp = fs.realpathSync(os.tmpdir());
-    const isOurs = path.dirname(rootDir) === tmp && path.basename(rootDir).startsWith(DIR_PREFIX);
-    if (!isOurs) throw new Error(`Refusing to delete ${rootDir}: it is not a directory this helper created`);
-    fs.rmSync(rootDir, { recursive: true, force: true });
+/** `docker inspect` of one of our containers, parsed. */
+function inspectContainer(name, { docker = "docker" } = {}) {
+    assertOurContainer(name);
+    return JSON.parse(execFileSync(docker, ["inspect", "--type", "container", name], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }))[0];
 }
 
 /**
  * Start a fresh, isolated PostgreSQL server.
- * @param {{ port?: number }} [options]  a port to use instead of a free one; 5432 is refused
- * @returns {Promise<{ host: string, port: number, dataDir: string, stop: () => void }>}
- *   Connect as user "postgres" (trust authentication, no real password needed) to database "postgres".
+ * @returns {Promise<{ host: string, port: number, containerName: string, stop: () => void }>}
+ *   Connect as user "postgres" (trust authentication) to database "postgres". stop() is synchronous and safe to call twice.
  */
-async function startIsolatedPostgres({ port } = {}) {
-    if (port === DEFAULT_POSTGRES_PORT) {
-        throw new Error("Refusing to use port 5432, the default PostgreSQL port: this helper only starts its own server");
-    }
-    const binDir = findPostgresBinDir();
-    const initdb = path.join(binDir, "initdb");
-    const pgCtl = path.join(binDir, "pg_ctl");
-
-    const chosenPort = port || (await freePort());
-    const rootDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), DIR_PREFIX)));
-    const dataDir = path.join(rootDir, "data");
-    const logFile = path.join(rootDir, "postgres.log");
-    const env = { ...process.env, LC_ALL: "C", PATH: `${binDir}${path.delimiter}${process.env.PATH || ""}` };
-
-    let started = false;
-    const stop = () => {
-        if (started) {
-            try {
-                execFileSync(pgCtl, ["-D", dataDir, "-m", "immediate", "-w", "stop"], { env, stdio: "pipe" });
-            } catch {
-                // already stopped
-            }
-            started = false;
-        }
-        removeServerDir(rootDir);
-    };
+async function startIsolatedPostgres({ docker = "docker", image = IMAGE } = {}) {
+    const containerName = `${NAME_PREFIX}${crypto.randomBytes(6).toString("hex")}`;
 
     try {
-        execFileSync(initdb, ["-D", dataDir, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--locale=C", "--no-sync"], {
-            env,
-            stdio: "pipe",
-        });
-        // -k '' : no Unix socket (macOS temp paths are too long for one), 127.0.0.1 only, speed over durability.
-        const options = `-p ${chosenPort} -k '' -c listen_addresses=127.0.0.1 -c fsync=off -c synchronous_commit=off -c full_page_writes=off`;
-        execFileSync(pgCtl, ["-D", dataDir, "-l", logFile, "-w", "-t", "60", "-o", options, "start"], { env, stdio: "pipe" });
-        started = true;
+        execFileSync(docker, buildRunArgs(containerName, image), { stdio: ["ignore", "pipe", "pipe"] });
     } catch (err) {
-        let log = "";
-        try {
-            log = fs.readFileSync(logFile, "utf8").split("\n").slice(-15).join("\n");
-        } catch {
-            // no log yet
-        }
-        stop();
-        throw new Error(`Could not start the isolated PostgreSQL server: ${err.message}\n${log}`);
+        throw new Error(explainDockerFailure(err));
     }
 
-    // If the test run is killed part-way, still shut the server down and remove its directory.
-    process.once("exit", () => {
+    let removed = false;
+    const stop = () => {
+        if (removed) return;
+        removed = true;
+        try {
+            execFileSync(docker, ["rm", "-f", "-v", containerName], { stdio: ["ignore", "pipe", "pipe"] });
+        } catch (err) {
+            if (!/no such container/i.test(String((err && err.stderr) || ""))) throw err; // already gone is fine
+        }
+    };
+
+    // If the test run is killed part-way, still remove the container.
+    const cleanUp = () => {
         try {
             stop();
         } catch {
             // best effort
         }
-    });
+    };
+    process.once("exit", cleanUp);
+    for (const signal of ["SIGINT", "SIGTERM"]) {
+        process.once(signal, () => {
+            cleanUp();
+            process.exit(128 + os.constants.signals[signal]);
+        });
+    }
 
-    return { host: "127.0.0.1", port: chosenPort, dataDir, stop };
+    try {
+        const location = parseHostPort(execFileSync(docker, ["port", containerName, `${CONTAINER_PORT}/tcp`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+        const isStillRunning = () => spawnSync(docker, ["inspect", "-f", "{{.State.Running}}", containerName], { encoding: "utf8" }).stdout.trim() === "true";
+        await waitUntilReady(location, isStillRunning);
+        return { host: location.host, port: location.port, containerName, stop };
+    } catch (err) {
+        let logs = "";
+        try {
+            logs = spawnSync(docker, ["logs", "--tail", "15", containerName], { encoding: "utf8" }).stderr || "";
+        } catch {
+            // no logs
+        }
+        cleanUp();
+        throw new Error(`Could not start the isolated PostgreSQL container: ${err.message}${logs ? `\n${logs.trim()}` : ""}`);
+    }
 }
 
-module.exports = { startIsolatedPostgres, findPostgresBinDir };
+/** Names of containers this helper made (running or not), found by label AND name prefix. */
+function listTestContainers({ docker = "docker" } = {}) {
+    const out = execFileSync(docker, ["ps", "-a", "--filter", `label=${LABEL}=true`, "--format", "{{.Names}}"], { encoding: "utf8" });
+    return out.split("\n").map((line) => line.trim()).filter((name) => name.startsWith(NAME_PREFIX));
+}
+
+/** Remove leftover test containers: only those with our label and name prefix. Returns their names. */
+function removeLeftoverTestContainers({ docker = "docker" } = {}) {
+    const names = listTestContainers({ docker });
+    for (const name of names) {
+        assertOurContainer(name);
+        execFileSync(docker, ["rm", "-f", "-v", name], { stdio: "pipe" });
+    }
+    return names;
+}
+
+if (require.main === module) {
+    if (process.argv.includes("--clean")) {
+        try {
+            const removed = removeLeftoverTestContainers();
+            console.log(removed.length ? `Removed ${removed.length} leftover test container(s): ${removed.join(", ")}` : "No leftover test containers.");
+        } catch (err) {
+            console.error(explainDockerFailure(err));
+            process.exitCode = 1;
+        }
+    } else {
+        console.error("Usage: node tests/integration-db/isolated-postgres.js --clean");
+        process.exitCode = 2;
+    }
+}
+
+module.exports = {
+    startIsolatedPostgres,
+    containerExists,
+    inspectContainer,
+    removeLeftoverTestContainers,
+    listTestContainers,
+    buildRunArgs,
+    parseHostPort,
+    explainDockerFailure,
+    IMAGE,
+    LABEL,
+    NAME_PREFIX,
+};

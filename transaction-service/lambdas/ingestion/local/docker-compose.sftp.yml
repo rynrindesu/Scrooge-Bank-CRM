@@ -1,4 +1,4 @@
-# LOCAL DEVELOPMENT ONLY: a throwaway SFTP server for developing and testing the ingestion Lambda (IDT-66).
+# LOCAL DEVELOPMENT ONLY: a throwaway SFTP server for developing and testing the ingestion Lambda.
 #
 # It is NOT the team's mock core-banking server (that belongs to the mock-core-banking work) and it is
 # not meant to replace the shared root docker-compose.yml. It only serves the CSV files in
