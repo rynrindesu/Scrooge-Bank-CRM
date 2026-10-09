@@ -6,22 +6,15 @@ services:
       POSTGRES_DB: crm
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${LOCAL_POSTGRES_ADMIN_PASSWORD:?Set LOCAL_POSTGRES_ADMIN_PASSWORD}
-<<<<<<< HEAD
       USERS_SETUP_SQL: /opt/crm/setup-users.sql
       USERS_MIGRATION_DB_PASSWORD: ${USERS_MIGRATION_DB_PASSWORD:?Set USERS_MIGRATION_DB_PASSWORD}
-=======
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
       USERS_DB_PASSWORD: ${USERS_DB_PASSWORD:?Set USERS_DB_PASSWORD}
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
       - users_pgdata:/var/lib/postgresql/data
-<<<<<<< HEAD
       - ./infrastructure/sql/setup-users.sql:/opt/crm/setup-users.sql:ro
       - ./infrastructure/sql/init-users-local.sql:/docker-entrypoint-initdb.d/01-users.sql:ro
-=======
-      - ./infrastructure/sql/init-users-local.sh:/docker-entrypoint-initdb.d/01-users.sh:ro
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
     healthcheck:
       test: [CMD-SHELL, "pg_isready -U postgres -d crm"]
       interval: 5s

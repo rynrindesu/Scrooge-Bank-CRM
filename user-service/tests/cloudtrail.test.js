@@ -18,7 +18,6 @@ test('events from another user pool and malformed event IDs are ignored',()=>{
 test('absence of error is recorded as observed, not proof of completed MFA',()=>{
   assert.equal(normalized({...event,errorCode:undefined},cfg).result,'Observed');
 });
-<<<<<<< HEAD
 
 const fixtures=require('./fixtures/classic-cloudtrail.json');
 const {createImporter,replayWindow}=require('../src/cloudtrail');
@@ -114,5 +113,3 @@ test('replay requires bounded explicit history timestamps and pagination is dedu
     assert.throws(()=>replayWindow(start,end,now),/Replay requires/);
   const f=importerFixture([event],{pages:2});assert.equal((await f.importer(replay)).imported,1);
 });
-=======
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1

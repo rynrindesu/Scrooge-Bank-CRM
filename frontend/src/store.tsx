@@ -1,9 +1,6 @@
 import React, { createContext, useContext, useMemo, useReducer } from 'react'
 import * as auth from './api/users.js'
-<<<<<<< HEAD
 import { canViewClient, scopeClientState } from './client-access.js'
-=======
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
 
 /* ------------------------------------------------------------------ *
  * Types — mirrors the data model in the Feature 1–6 specifications
@@ -27,10 +24,7 @@ export type VerificationStatus = 'Pending' | 'Verified' | 'Rejected'
 export type ClientStatus = 'Active' | 'Deactivated'
 
 export interface Client {
-<<<<<<< HEAD
   createdBy?: string // Immutable creator; absent on legacy records with unknown ownership.
-=======
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
   id: string
   agentId: string
   firstName: string
@@ -244,11 +238,7 @@ export type ClientDocumentSource = 'ManualUpload' | 'AutofillExtraction' | 'Clie
 export type VerifyClientResult = { ok: true; status: 'Verified' } | { ok: false; status: 'Rejected' | 'Pending'; reason: string }
 export const VERIFY_DURATION_MS = 1400
 
-<<<<<<< HEAD
 export type NewClientInput = Omit<Client, 'createdBy' | 'id' | 'createdAt' | 'verificationStatus' | 'status'> & { status?: ClientStatus; verificationStatus?: VerificationStatus }
-=======
-export type NewClientInput = Omit<Client, 'id' | 'createdAt' | 'verificationStatus' | 'status'> & { status?: ClientStatus; verificationStatus?: VerificationStatus }
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
 export interface CreateClientOptions {
   source: ClientDocumentSource
   idempotencyKey?: string // Feature 6 passes one derived from the job; manual entry gets one generated from the submission
@@ -654,11 +644,7 @@ const hoursAgo = (h: number) => new Date(Date.now() - h * 3600 * 1000).toISOStri
 const initialState: State = {
   currentUserId: null,
   users: seedUsers,
-<<<<<<< HEAD
   clients: seedClients.map((client) => ({ ...client, createdBy: client.agentId, ...seedClientDetails[client.id] })),
-=======
-  clients: seedClients.map((client) => ({ ...client, ...seedClientDetails[client.id] })),
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
   accounts: seedAccounts,
   transactions: seedTxns,
   // basedOnAccountCount mirrors each client's active (Open) accounts in the seed data
@@ -820,14 +806,8 @@ const STORAGE_KEY = 'scrooge-crm-state-v6' // bump when seed data changes
 type SavedState = { state: Omit<State, 'currentUserId'>; counter: number }
 function loadSavedState(base: State): State {
   try {
-<<<<<<< HEAD
     // Preserve creator information across reloads. Never infer legacy ownership from assignment.
     const raw = localStorage.getItem(STORAGE_KEY)
-=======
-    // A refresh (⌘R) starts again from the seed data; a new tab picks up the shared saved data
-    const isReload = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload'
-    const raw = isReload ? null : localStorage.getItem(STORAGE_KEY)
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
     const saved = raw ? (JSON.parse(raw) as SavedState) : null
     if (saved) counter = Math.max(counter, saved.counter ?? 0) // keep generated IDs unique after a reload
     const s: State = saved ? { ...base, ...saved.state } : base
@@ -1220,14 +1200,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     // Client service — createClientRecord(): the one place a client is validated and created, whichever path calls it
     const createClientRecord = (c: NewClientInput, options: CreateClientOptions): CreateClientResult => {
-<<<<<<< HEAD
       if (!currentUser) return { ok: false, error: 'Sign in before creating a client.' }
       // Idempotency: the same submission (same key) returns the client it already created instead of inserting again
       const key = `${currentUser.id}:${options.idempotencyKey ?? `client-${hashKey([c.email, c.phone, c.nric, c.firstName, c.lastName].join('|').toLowerCase())}`}`
-=======
-      // Idempotency: the same submission (same key) returns the client it already created instead of inserting again
-      const key = options.idempotencyKey ?? `client-${hashKey([c.email, c.phone, c.nric, c.firstName, c.lastName].join('|').toLowerCase())}`
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
       const replay = clientIdempotency.current.get(key)
       if (replay) return { ok: true, clientId: replay, replayed: true }
 
@@ -1241,11 +1216,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       dispatch({
         t: 'mutate',
         fn: (s) => ({
-<<<<<<< HEAD
           clients: [...s.clients, { ...c, createdBy: currentUser.id, email: c.email.trim(), phone: c.phone.trim(), id, status: c.status ?? 'Active', verificationStatus: 'Pending', createdAt }],
-=======
-          clients: [...s.clients, { ...c, email: c.email.trim(), phone: c.phone.trim(), id, status: c.status ?? 'Active', verificationStatus: 'Pending', createdAt }],
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
           docs: d ? [{ docId: nextId('DOC', 3000 + gen()), clientId: id, docType: d.docType, status: d.status, confidenceScore: d.confidenceScore, extractedData: d.extractedData, uploadedBy: d.uploadedBy, uploadedAt: d.uploadedAt, source: options.source }, ...s.docs] : s.docs,
         }),
       })
@@ -1292,11 +1263,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
 
     return {
-<<<<<<< HEAD
       state: scopeClientState(state, currentUser) as State,
-=======
-      state,
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
       currentUser,
       login: auth.login,
       completeLogin,
@@ -1327,13 +1294,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       createClientRecord,
       updateClient: (id, patch) => {
-<<<<<<< HEAD
         if (Object.prototype.hasOwnProperty.call(patch, 'createdBy')) return { ok: false, error: 'The original creator cannot be changed.' }
         const prev = stateRef.current.clients.find((c) => c.id === id)
         if (!canViewClient(currentUser, prev)) return { ok: false, error: 'Client unavailable.' }
-=======
-        const prev = stateRef.current.clients.find((c) => c.id === id)
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
         if (prev) {
           const merged = { ...prev, ...patch }
           const changedFields = (Object.keys(patch) as ClientFieldKey[]).filter((k) => ['firstName', 'lastName', 'dob', 'gender', 'email', 'phone', 'address', 'city', 'state', 'country', 'postalCode'].includes(k))

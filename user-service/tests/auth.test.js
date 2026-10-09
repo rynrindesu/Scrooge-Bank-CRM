@@ -30,7 +30,6 @@ test('failed code exchange has an audit event without OAuth secrets',async()=>{
   await assert.rejects(auth.exchange({code:'private-code',codeVerifier:'v'.repeat(43)}),{code:'DEPENDENCY_UNAVAILABLE'});
   assert.equal(JSON.stringify(audits).includes('private-code'),false);
 });
-<<<<<<< HEAD
 
 function sessionFixture({mfaList, factors=[], factorError, getError, status='Active'}={}) {
   const audits=[],updates=[],factorTokens=[];
@@ -111,5 +110,3 @@ test('successful direct password change and recovery revoke in a transaction; fa
   await assert.rejects(auth.change({userId:'user-1'},'private-token',{currentPassword:'PrivateOld!123',newPassword:'PrivateNew!123'}));
   assert.equal(queries.filter(q=>q.includes("VALUES('SIGN_OUT'")).length,2);
 });
-=======
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1

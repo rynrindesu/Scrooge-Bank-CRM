@@ -23,7 +23,6 @@ test('remote active check enforces cutoff and pending identity synchronization',
     assert.equal(await check('user',{payload:{iat:200}}),false);
   } finally { http.callService=original; }
 });
-<<<<<<< HEAD
 
 test('credential cutoffs apply to original authentication and cache keys distinguish auth_time',async()=>{
   const http=require('../http-client'),original=http.callService;
@@ -39,5 +38,3 @@ test('credential cutoffs apply to original authentication and cache keys disting
     assert.equal((await call('new')).err,undefined);assert.equal((await call('old')).err.code,'UNAUTHENTICATED');
   } finally {http.callService=original;}
 });
-=======
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1

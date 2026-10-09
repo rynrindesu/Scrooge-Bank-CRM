@@ -93,7 +93,6 @@ test('a rejected exchange never creates an authenticated session', async () => {
     await assert.rejects(api.finishLogin(), /Account disabled/);
     await assert.rejects(api.refreshSession(), /Sign in again/);
 });
-<<<<<<< HEAD
 
 test('Admin requests send the real session, pagination, creation key and disable reason', async () => {
     callbackState(); await api.finishLogin();
@@ -132,5 +131,3 @@ test('Agent management uses the same authenticated API with the Agent role', asy
     assert.equal(calls[2].headers['Idempotency-Key'], 'agent-invitation-key');
     assert.equal(calls[2].headers.Authorization, 'Bearer access-test');
 });
-=======
->>>>>>> c2e5d51c82664822fa6f4f71dff0bf30d29530a1
