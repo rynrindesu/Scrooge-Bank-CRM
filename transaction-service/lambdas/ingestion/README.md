@@ -93,21 +93,49 @@ A malformed message is rejected and ends up in the dead-letter queue.
 
 ```
 transaction-service/
-├── migrations/                 001 ingestion_batch table, 002 transaction table
+├── migrations/                      001 ingestion_batch table, 002 transaction table
 └── lambdas/ingestion/
-    ├── index.js                Lambda entry point (index.handler)
-    ├── .env.example            every setting, with dummy values
-    ├── local/                  docker-compose files for a local SFTP server and S3 (MinIO)
+    ├── index.js                     Lambda entry point (handler = index.handler)
+    ├── package.json                 dependencies, and the test/build scripts
+    ├── .env.example                 every setting, with dummy values
+    ├── README.md                    this file
+    ├── local/                       docker-compose files: local SFTP server, local S3 (MinIO)
+    ├── scripts/
+    │   ├── build.js                 bundles the Lambda into dist/ with esbuild
+    │   ├── verify-bundle.js         checks that dist/ runs on its own
+    │   └── invoke-local.js          calls the handler with an SQS event (used by test:bundle)
+    ├── dist/                        the packaged Lambda (made by `npm run build`, never committed)
     ├── src/
-    │   ├── handler.js          reads the SQS message and checks it
-    │   ├── message.js          what a valid message looks like
-    │   ├── ingest.js           the main flow shown above
-    │   ├── sftp/               connect, list and download files
-    │   ├── transaction-file/   CSV parsing, row checks, checksum
-    │   ├── accounts/           account lookup (stub and api)
-    │   ├── storage/s3.js       saves the raw file to S3
-    │   └── db/                 saves the batch, transactions and audit row
-    └── tests/                  unit tests plus the integration folders below
+    │   ├── handler.js               receives the SQS event, validates each message, runs the ingestion, lets SQS retry on unexpected errors
+    │   ├── message.js               validates the trigger message {triggeredBy, requestedBy, requestId}
+    │   ├── ingest.js                the main flow: each file's checksum, skip check, S3, validation, save; failure handling
+    │   ├── errors.js                the error types (SFTP, invalid file, account lookup, storage)
+    │   ├── logger.js                the shared JSON logger, set up for this Lambda
+    │   ├── sftp/
+    │   │   ├── index.js             credentials, connect, list and download files
+    │   │   └── files.js             keeps transactions_YYYYMMDD.csv names and sorts them oldest first
+    │   ├── transaction-file/
+    │   │   ├── index.js             reads one downloaded file: checksum, parse, row checks
+    │   │   ├── csv.js               parses the CSV and checks the header
+    │   │   ├── validate.js          the per-row rules (format, future date, duplicate in the file)
+    │   │   ├── external-checks.js   rejects rows already in the DB or with an unknown/wrong-client account
+    │   │   └── checksum.js          SHA-256 of the file's exact bytes
+    │   ├── accounts/
+    │   │   ├── index.js             picks stub or api from ACCOUNT_LOOKUP_MODE
+    │   │   ├── stub.js              account lookup from a local JSON file
+    │   │   └── api.js               account lookup from client-service
+    │   ├── storage/s3.js            saves the original file to S3 (raw/transactions/YYYY/MM/DD/)
+    │   └── db/
+    │       ├── ingestion-batch.js   saves batch + transactions + audit row in one transaction; checksum skip lookup
+    │       └── transactions.js      finds which transaction IDs already exist
+    └── tests/
+        ├── *.test.js                unit tests, no Docker (npm test)
+        ├── fixtures/                accounts.json used by tests
+        ├── integration/             SFTP tests against the local container, plus the sample CSV files
+        ├── integration-db/          tests against a temporary real PostgreSQL
+        ├── integration-s3/          tests against local S3 (MinIO)
+        ├── integration-e2e/         the whole flow from source
+        └── integration-bundle/      runs the packaged dist/ Lambda for real
 ```
 
 It reuses `@crm/shared` for configuration, secrets, logging, database transactions and audit logging,
@@ -136,12 +164,34 @@ npm run sftp:down --workspace @crm/ingestion              # stop and remove when
 npm run s3:down --workspace @crm/ingestion
 ```
 
+And one that checks the packaged Lambda (see the next section; it builds `dist/` first and needs both containers):
+
+```bash
+npm run test:bundle --workspace @crm/ingestion
+```
+
 Notes:
 
-- Run the S3 and end-to-end tests one after the other, not together. They share one bucket.
+- Run the S3, end-to-end and bundle tests one after the other, not together. They share one bucket.
 - The database tests start their own temporary PostgreSQL on a random local port and delete it afterwards.
   They never touch any PostgreSQL you already have running.
 - All the containers and passwords here are local-only dummy values.
+
+## Building and running the packaged Lambda
+
+AWS runs one bundled file, not the source folder. `esbuild` packs the Lambda's code, the parts of `@crm/shared`
+it uses, and every npm package it needs into `dist/index.js` (set the Lambda handler to `index.handler`).
+
+```bash
+npm run build --workspace @crm/ingestion           # makes dist/index.js (about 2.7 MB, not minified)
+npm run verify:bundle --workspace @crm/ingestion   # proves dist/ runs on its own (see below)
+```
+
+Three optional native dependencies (*.node, cpu-features and pg-native) are excluded from the bundle because they are not required for the Lambda to run.
+
+Testing the bundle: npm run test:bundle (see Running the tests) automatically builds the Lambda, verifies that it runs independently without the repository's node_modules, and tests the ingestion workflow against local SFTP, MinIO and a temporary PostgreSQL database.
+
+The tests simulate SQS events without requiring an actual AWS SQS queue. All ingestion operations use local services, so no AWS deployment is needed.
 
 ## Applying the migrations
 
@@ -161,11 +211,11 @@ The `audit_log` table already comes from `infrastructure/sql/setup-schemas.sql`.
 - Skipping files already ingested
 - One database transaction for transactions, batch and audit entry, with rollback and Failed batches
 - Migrations, checked against the real `setup-schemas.sql`
+- esbuild bundle in `dist/`, shown to run without `node_modules` and to ingest over a real SFTP connection
+- `scripts/invoke-local.js` for a manual local run, with sample events
 
 **Not done yet**
 
-- Bundling with esbuild into `dist/` (and proving it runs without `node_modules`)
-- `scripts/invoke-local.js` for a manual local run
 - `infrastructure/ingestion.yaml` (Lambda, queue and dead-letter queue, schedule, queue policy, S3 bucket,
   security group, IAM role) and deployment
 

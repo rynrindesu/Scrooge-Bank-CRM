@@ -102,13 +102,17 @@ function createHandler({ processMessage, logger = defaultLogger }) {
 
                 try {
                     // Actual SFTP, CSV, S3 and database operations are delegated to ingest.js.
-                    await processMessage(message); // calls message.js to check the message fields
+                    await processMessage(message); // Run the ingestion workflow for the validated message.
                 } catch (err) {
                     // Rethrow unexpected failures so SQS retries the message.
+                    // Log the error's name and code only: its message and stack can carry database or
+                    // server text, including data values (for example a duplicate key's value).
                     logger.error("Ingestion processing failed", {
                         failureKind: "processing",
                         messageId,
-                        error: err,
+                        errorName: err && err.name,
+                        errorKind: err && err.kind, // set by our own errors (SftpError, StorageError, ...)
+                        errorCode: err && err.code, // e.g. a database SQLSTATE
                     });
                     throw err;
                 }

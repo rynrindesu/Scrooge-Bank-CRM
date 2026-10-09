@@ -186,8 +186,39 @@ test("a processing error is logged as a processing failure and rethrown unchange
     const error = lines.find((l) => l.level === "error");
     assert.equal(error.failureKind, "processing");
     assert.equal(error.requestId, REQUEST_ID);
-    assert.equal(error.error.message, "database is down");
+    assert.equal(error.errorName, "Error");
+    assert.ok(!("error" in error), "the error object is not logged");
+    assert.doesNotMatch(JSON.stringify(lines), /database is down/, "its message is not logged either");
     assert.ok(!lines.some((l) => l.message === "Ingestion message processed"));
+});
+
+test("a processing error logs only its name, kind and code: never its message, stack or data values", async () => {
+    const leaky = Object.assign(
+        new Error('duplicate key value violates unique constraint "transaction_pkey" Detail: Key (transaction_id)=(abcdef01-LEAKY-ID) already exists. password=hunter2'),
+        { name: "error", code: "23505", kind: "save" },
+    );
+    const { handler, lines } = setup(async () => {
+        throw leaky;
+    });
+    await assert.rejects(handler(eventOf(sqsRecord(eventDriven())), lambdaContext), (err) => err === leaky, "still rethrown unchanged, so SQS retries");
+
+    const error = lines.find((l) => l.message === "Ingestion processing failed");
+    assert.equal(error.level, "error");
+    assert.equal(error.failureKind, "processing");
+    assert.deepEqual([error.errorName, error.errorKind, error.errorCode], ["error", "save", "23505"]);
+    assert.doesNotMatch(JSON.stringify(lines), /LEAKY-ID|hunter2|duplicate key|transaction_pkey|handler\.js|at async/, "no message, constraint, value or stack");
+});
+
+test("a thrown value that is not an Error (a string, undefined) is logged safely and rethrown", async () => {
+    for (const thrown of ["boom SECRET-TEXT", undefined, null]) {
+        const { handler, lines } = setup(async () => {
+            throw thrown;
+        });
+        await assert.rejects(handler(eventOf(sqsRecord(eventDriven())), lambdaContext), (err) => err === thrown);
+        const error = lines.find((l) => l.message === "Ingestion processing failed");
+        assert.equal(error.failureKind, "processing");
+        assert.doesNotMatch(JSON.stringify(lines), /SECRET-TEXT/);
+    }
 });
 
 test("a processing error stops the batch before later records run", async () => {
