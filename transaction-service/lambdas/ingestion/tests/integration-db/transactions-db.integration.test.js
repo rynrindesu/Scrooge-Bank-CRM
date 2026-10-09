@@ -2,17 +2,16 @@
 /**
  * Integration test of the database duplicate check against a REAL PostgreSQL, with the real migrations.
  *
- * The server is a throwaway one this test starts and removes itself (see isolated-postgres.js): its own
- * data directory under the temp folder and its own port on 127.0.0.1. It never connects to, or changes,
- * any PostgreSQL that is already running, such as one on port 5432. Nothing is left behind.
+ * The server is a throwaway PostgreSQL 16 container this test starts and removes itself (see isolated-postgres.js): its own
+ * port on 127.0.0.1 and in-memory data. It never connects to, or changes, any PostgreSQL that is already running, such
+ * as one on port 5432. Nothing is left behind.
  *
- * Needs the PostgreSQL server programs installed (initdb, pg_ctl, postgres). It does not need Docker.
+ * Needs Docker running.
  *   npm run test:integration:db --workspace @crm/ingestion
  */
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { resetConfigForTests } = require("@crm/shared/config");
 const { query, closePool } = require("@crm/shared/db");
@@ -20,7 +19,7 @@ const { findExistingTransactionIds } = require("../../src/db/transactions");
 const { createAccountLookup } = require("../../src/accounts");
 const { readTransactionFile } = require("../../src/transaction-file");
 const { applyExternalChecks } = require("../../src/transaction-file/external-checks");
-const { startIsolatedPostgres } = require("./isolated-postgres");
+const { startIsolatedPostgres, containerExists, inspectContainer, LABEL } = require("./isolated-postgres");
 
 const MIGRATIONS = path.resolve(__dirname, "../../../../migrations");
 const ACCOUNTS_FIXTURE = path.join(__dirname, "..", "fixtures", "accounts.json");
@@ -73,21 +72,30 @@ test.after(async () => {
     }
     resetConfigForTests();
     if (server) {
-        const { dataDir } = server;
+        const { containerName } = server;
         server.stop();
-        assert.ok(!fs.existsSync(path.dirname(dataDir)), "the server's directory is gone");
+        assert.equal(containerExists(containerName), false, "the PostgreSQL container is gone");
     }
 });
 
-test("the server really is the isolated one: its own port, its own data directory, in the temp folder", { timeout: 30000 }, async () => {
+test("the server really is the isolated one: a disposable container, published on 127.0.0.1 only, with in-memory data", { timeout: 30000 }, async () => {
     assert.notEqual(server.port, 5432);
-    assert.equal((await query("SHOW port")).rows[0].port, String(server.port));
-    assert.equal((await query("SELECT inet_server_port() AS port")).rows[0].port, server.port);
+    assert.equal(server.host, "127.0.0.1");
 
-    const dataDirectory = (await query("SHOW data_directory")).rows[0].data_directory;
-    assert.equal(fs.realpathSync(dataDirectory), fs.realpathSync(server.dataDir));
-    assert.ok(fs.realpathSync(dataDirectory).startsWith(fs.realpathSync(os.tmpdir())), "under the temp folder");
-    assert.ok(!fs.realpathSync(dataDirectory).startsWith(path.resolve(__dirname, "../../../../..")), "outside the repository");
+    // Published on 127.0.0.1 only, on the port this test connected to (Docker maps it onto PostgreSQL's own 5432 inside).
+    const container = inspectContainer(server.containerName);
+    assert.deepEqual(container.NetworkSettings.Ports["5432/tcp"], [{ HostIp: "127.0.0.1", HostPort: String(server.port) }]);
+    assert.equal((await query("SELECT inet_server_port() AS port")).rows[0].port, 5432);
+
+    // Disposable: removed when it stops, data in memory (tmpfs), no volume or folder shared with the host, labelled as ours.
+    assert.equal(container.HostConfig.AutoRemove, true);
+    assert.deepEqual(Object.keys(container.HostConfig.Tmpfs), ["/var/lib/postgresql/data"]);
+    assert.deepEqual(container.Mounts, [], "no volume or bind mount");
+    assert.equal(container.Config.Labels[LABEL], "true");
+    assert.equal((await query("SHOW data_directory")).rows[0].data_directory, "/var/lib/postgresql/data");
+
+    // The same PostgreSQL version as the team's Aurora cluster (16.15).
+    assert.match((await query("SELECT version()")).rows[0].version, /^PostgreSQL 16\./);
 });
 
 test("the real migrations were applied: both tables exist in the transactions schema", { timeout: 30000 }, async () => {

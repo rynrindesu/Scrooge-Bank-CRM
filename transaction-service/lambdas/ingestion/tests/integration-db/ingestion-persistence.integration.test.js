@@ -3,9 +3,9 @@
  * Integration test of saving a file's outcome against a REAL PostgreSQL, with the real migrations:
  * the accepted transactions, the ingestion_batch summary and the audit entry commit together or not at all.
  *
- * The server is a throwaway one started and removed by this test (see isolated-postgres.js): its own
- * data directory under the temp folder and its own port on 127.0.0.1. It never connects to, or changes,
- * any PostgreSQL that is already running, such as one on port 5432.
+ * The server is a throwaway PostgreSQL 16 container started and removed by this test (see isolated-postgres.js): its own
+ * port on 127.0.0.1 and in-memory data. It never connects to, or changes, any PostgreSQL that is already running, such
+ * as one on port 5432. Needs Docker running.
  *
  *   npm run test:integration:db --workspace @crm/ingestion
  *
@@ -25,7 +25,7 @@ const { createProcessMessage } = require("../../src/ingest");
 const { createAccountLookup } = require("../../src/accounts");
 const { AccountLookupError, StorageError } = require("../../src/errors");
 const { buildRawKey } = require("../../src/storage/s3");
-const { startIsolatedPostgres } = require("./isolated-postgres");
+const { startIsolatedPostgres, containerExists } = require("./isolated-postgres");
 
 const MIGRATIONS = path.resolve(__dirname, "../../../../migrations");
 const ACCOUNTS_FIXTURE = path.join(__dirname, "..", "fixtures", "accounts.json");
@@ -132,9 +132,9 @@ test.after(async () => {
     }
     resetConfigForTests();
     if (server) {
-        const { dataDir } = server;
+        const { containerName } = server;
         server.stop();
-        assert.ok(!fs.existsSync(path.dirname(dataDir)), "the server's directory is gone");
+        assert.equal(containerExists(containerName), false, "the PostgreSQL container is gone");
     }
 });
 

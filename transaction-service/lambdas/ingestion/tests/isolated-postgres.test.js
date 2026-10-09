@@ -1,48 +1,82 @@
 "use strict";
-// Unit test of how the isolated-PostgreSQL helper chooses its server programs. It needs no PostgreSQL:
-// it builds fake program folders in the temp directory.
+// Unit test of the pure parts of the isolated-PostgreSQL helper (tests/integration-db/isolated-postgres.js): the
+// `docker run` arguments, reading the published port, and the error messages. It needs no Docker; the container itself
+// is covered by the database integration tests.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { findPostgresBinDir } = require("./integration-db/isolated-postgres");
+const {
+    startIsolatedPostgres,
+    buildRunArgs,
+    parseHostPort,
+    explainDockerFailure,
+    containerExists,
+    inspectContainer,
+    IMAGE,
+    LABEL,
+    NAME_PREFIX,
+} = require("./integration-db/isolated-postgres");
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "crm-ingestion-bin-test-"));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+const NAME = `${NAME_PREFIX}abc123`;
 
-/** A folder holding empty executable files with these names. */
-function folder(name, programs) {
-    const dir = path.join(root, name);
-    fs.mkdirSync(dir, { recursive: true });
-    for (const program of programs) fs.writeFileSync(path.join(dir, program), "#!/bin/sh\n", { mode: 0o755 });
-    return dir;
-}
-
-test("takes the first folder that holds initdb, pg_ctl and postgres together", () => {
-    const full = folder("full", ["initdb", "pg_ctl", "postgres", "psql"]);
-    assert.equal(findPostgresBinDir([full]), full);
+test("the image is the official PostgreSQL 16 image, pinned by digest", () => {
+    assert.match(IMAGE, /^postgres:16-alpine@sha256:[0-9a-f]{64}$/);
 });
 
-test("skips a client-only folder: an initdb with no postgres beside it is not enough (Homebrew's libpq)", () => {
-    const clientOnly = folder("client-only", ["initdb", "pg_ctl", "psql"]);
-    const full = folder("server", ["initdb", "pg_ctl", "postgres"]);
-    assert.equal(findPostgresBinDir([clientOnly, full]), full, "even though the client-only folder comes first");
+test("the container is published on 127.0.0.1 only, on a port Docker picks: never 5432, never every interface", () => {
+    const args = buildRunArgs(NAME);
+    const published = args[args.indexOf("-p") + 1];
+    assert.equal(published, "127.0.0.1::5432", "an empty host port means Docker picks a free one");
+    assert.equal(args.filter((a) => a === "-p").length, 1, "one published port");
+    assert.doesNotMatch(args.join(" "), /0\.0\.0\.0|5432:5432|--network host|--publish-all|-P\b/);
 });
 
-test("never mixes programs from different folders", () => {
-    const a = folder("only-initdb", ["initdb"]);
-    const b = folder("only-postgres", ["postgres", "pg_ctl"]);
-    assert.throws(() => findPostgresBinDir([a, b]), /Cannot find a folder holding all of the PostgreSQL server programs/);
+test("the container is disposable: removed on exit, in-memory data, labelled, no volumes, no host folders", () => {
+    const args = buildRunArgs(NAME);
+    assert.ok(args.includes("--rm"));
+    assert.equal(args[args.indexOf("--tmpfs") + 1], "/var/lib/postgresql/data");
+    assert.equal(args[args.indexOf("--label") + 1], `${LABEL}=true`);
+    assert.equal(args[args.indexOf("--name") + 1], NAME);
+    assert.ok(args.includes("no-new-privileges:true"));
+    assert.ok(!args.some((a) => a === "-v" || a === "--volume" || a === "--mount" || a === "--privileged"), "no volume, bind mount or privileged mode");
 });
 
-test("a file that is not executable does not count", () => {
-    const dir = folder("not-executable", ["initdb", "pg_ctl"]);
-    fs.writeFileSync(path.join(dir, "postgres"), "x", { mode: 0o644 });
-    assert.throws(() => findPostgresBinDir([dir]), /Cannot find a folder/);
+test("it logs in as postgres to database postgres without a password, like the tests expect", () => {
+    const args = buildRunArgs(NAME);
+    for (const setting of ["POSTGRES_USER=postgres", "POSTGRES_DB=postgres", "POSTGRES_HOST_AUTH_METHOD=trust"]) assert.ok(args.includes(setting), setting);
 });
 
-test("folders that do not exist are skipped, and the error says what to do", () => {
-    assert.throws(() => findPostgresBinDir([path.join(root, "nowhere")]), /brew install postgresql@14.*PG_BIN_DIR/s);
-    assert.throws(() => findPostgresBinDir([]), /PG_BIN_DIR/);
+test("it will not name, stop or inspect a container this helper did not create", () => {
+    for (const name of ["labs-orders-1", "crm-ingestion-local-postgres", "crm-ingestion-local-sftp", "", undefined, null, "postgres"]) {
+        assert.throws(() => buildRunArgs(name), /not one this helper created/, String(name));
+        assert.throws(() => containerExists(name), /not one this helper created/, String(name));
+        assert.throws(() => inspectContainer(name), /not one this helper created/, String(name));
+    }
+});
+
+test("parseHostPort reads the port Docker chose", () => {
+    assert.deepEqual(parseHostPort("127.0.0.1:49153\n"), { host: "127.0.0.1", port: 49153 });
+    assert.deepEqual(parseHostPort("127.0.0.1:50001\n[::1]:50001\n"), { host: "127.0.0.1", port: 50001 }, "an IPv6 line is ignored");
+});
+
+test("parseHostPort refuses anything that is not local-only or is the default PostgreSQL port", () => {
+    assert.throws(() => parseHostPort("0.0.0.0:49153"), /not on 127\.0\.0\.1 only/);
+    assert.throws(() => parseHostPort("192.168.0.3:49153"), /not on 127\.0\.0\.1 only/);
+    assert.throws(() => parseHostPort("127.0.0.1:5432"), /Refusing to use port 5432/);
+});
+
+test("parseHostPort rejects output it cannot read", () => {
+    for (const output of ["", "\n", "no ports", "Error: No such container", undefined]) {
+        assert.throws(() => parseHostPort(output), /Cannot read the container's published port/, String(output));
+    }
+});
+
+test("explainDockerFailure turns the usual Docker problems into instructions", () => {
+    assert.match(explainDockerFailure(Object.assign(new Error("spawn docker ENOENT"), { code: "ENOENT" })), /Docker was not found.*Docker Desktop/);
+    assert.match(explainDockerFailure({ stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" }), /installed but not running/);
+    assert.match(explainDockerFailure({ stderr: "docker: Error response from daemon: pull access denied for postgres" }), /could not be downloaded.*docker pull postgres:16-alpine@sha256:/);
+    assert.match(explainDockerFailure({ stderr: "something odd\nsecond line\nthird line" }), /docker run failed: something odd second line third line/);
+});
+
+test("with no Docker installed, starting a server fails at once with a clear message", async () => {
+    await assert.rejects(startIsolatedPostgres({ docker: "crm-no-such-docker-program" }), /Docker was not found/);
 });

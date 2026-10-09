@@ -1,10 +1,10 @@
 "use strict";
 
 /**
- * Runs the PACKAGED Lambda (dist/index.js) for real, as a separate program, against local services (IDT-66):
+ * Runs the PACKAGED Lambda (dist/index.js) for real, as a separate program, against local services:
  *   - the bundle is copied to a temporary folder outside the repo, so it cannot borrow anything from node_modules;
  *   - it connects over SFTP to the local container (a real SSH connection, which exercises ssh2 without its native
- *     add-ons), stages files in the local S3 (MinIO), and saves to a temporary PostgreSQL that is built from the team's
+ *     add-ons), stages files in the local S3 (MinIO), and saves to a temporary PostgreSQL container that is built from the team's
  *     infrastructure/sql/setup-schemas.sql plus our migrations, with the Lambda logging in as transactions_svc;
  *   - it is started the way a developer would start it: scripts/invoke-local.js --bundle.
  *
@@ -25,7 +25,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { Client } = require("pg");
-const { startIsolatedPostgres } = require("../integration-db/isolated-postgres");
+const { startIsolatedPostgres, containerExists } = require("../integration-db/isolated-postgres");
 const { adminClient, waitForMinio, listKeys, emptyBucket, readObject, ENDPOINT, BUCKET, ACCESS_KEY, SECRET_KEY } = require("../integration-s3/minio");
 const { copyDistToTemp, removeTempCopy } = require("../../scripts/verify-bundle");
 
@@ -149,9 +149,9 @@ test.after(async () => {
     if (bundle) removeTempCopy(bundle.root);
     await emptyBucket(s3).catch(() => {});
     if (server) {
-        const { dataDir } = server;
+        const { containerName } = server;
         server.stop();
-        assert.ok(!fs.existsSync(path.dirname(dataDir)), "the PostgreSQL server's directory is gone");
+        assert.equal(containerExists(containerName), false, "the PostgreSQL container is gone");
     }
 });
 

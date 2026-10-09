@@ -4,7 +4,7 @@
  *
  *   SFTP        the atmoz/sftp container serving tests/integration/fixtures/outbound   (npm run sftp:up)
  *   S3          the local MinIO container, bucket crm-ingestion-raw-local               (npm run s3:up)
- *   PostgreSQL  an isolated server this test starts and removes itself, with the real migrations
+ *   PostgreSQL  an isolated PostgreSQL 16 container this test starts and removes itself (needs Docker), with the real migrations
  *
  * Everything is the production code with its production defaults: credentials from the secret, the real SFTP client,
  * the real checksum and duplicate queries, the real S3 adapter and the real transactional save. Only the clock is
@@ -26,7 +26,7 @@ const { createLogger } = require("@crm/shared/logging");
 const { query, closePool } = require("@crm/shared/db");
 const { createProcessMessage } = require("../../src/ingest");
 const { AccountLookupError } = require("../../src/errors");
-const { startIsolatedPostgres } = require("../integration-db/isolated-postgres");
+const { startIsolatedPostgres, containerExists } = require("../integration-db/isolated-postgres");
 const { adminClient, waitForMinio, listKeys, emptyBucket, readObject, useLocalS3Env } = require("../integration-s3/minio");
 
 const SFTP_HOST = "127.0.0.1";
@@ -151,9 +151,9 @@ test.after(async () => {
     }
     resetConfigForTests();
     if (server) {
-        const { dataDir } = server;
+        const { containerName } = server;
         server.stop();
-        assert.ok(!fs.existsSync(path.dirname(dataDir)), "the PostgreSQL server's directory is gone");
+        assert.equal(containerExists(containerName), false, "the PostgreSQL container is gone");
     }
 });
 
