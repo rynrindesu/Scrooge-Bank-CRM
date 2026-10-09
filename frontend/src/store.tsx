@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useMemo, useReducer } from 'react'
+import * as auth from './api/users.js'
 
 /* ------------------------------------------------------------------ *
  * Types — mirrors the data model in the Feature 1–6 specifications
@@ -699,7 +700,7 @@ const initialState: State = {
 }
 
 type Action =
-  | { t: 'login'; userId: string }
+  | { t: 'login'; user: User }
   | { t: 'logout' }
   | { t: 'log'; entry: Omit<AuditEntry, 'id' | 'timestamp' | 'actorId' | 'actorName'> }
   | { t: 'mutate'; fn: (s: State) => Partial<State> }
@@ -710,7 +711,7 @@ const nextId = (prefix: string, n: number) => `${prefix}-${n}`
 function reducer(state: State, action: Action): State {
   switch (action.t) {
     case 'login':
-      return { ...state, currentUserId: action.userId }
+      return { ...state, currentUserId: action.user.id, users: [action.user, ...state.users.filter((u) => u.id !== action.user.id)] }
     case 'logout':
       return { ...state, currentUserId: null }
     case 'log': {
@@ -740,9 +741,10 @@ function reducer(state: State, action: Action): State {
 interface Store {
   state: State
   currentUser: User | null
-  login: (username: string) => User | null
-  logout: () => void
-  logAuthFailure: (username: string, reason: string) => void
+  login: () => Promise<void>
+  completeLogin: () => Promise<void>
+  logout: () => Promise<void>
+  sessionError: string
   log: (e: Omit<AuditEntry, 'id' | 'timestamp' | 'actorId' | 'actorName'>) => void
 
   createUser: (u: Omit<User, 'id' | 'createdAt' | 'status'>) => void
@@ -797,9 +799,8 @@ if (import.meta.hot) import.meta.hot.data.storeContext = Ctx
 let counter = 500
 const gen = () => ++counter
 
-/* Persistence — data is shared by every tab through localStorage; the signed-in user stays per tab (sessionStorage) */
+/* Prototype data persists; authentication is verified by the API and stays in memory. */
 const STORAGE_KEY = 'scrooge-crm-state-v6' // bump when seed data changes
-const USER_KEY = 'scrooge-crm-user'
 type SavedState = { state: Omit<State, 'currentUserId'>; counter: number }
 function loadSavedState(base: State): State {
   try {
@@ -809,10 +810,9 @@ function loadSavedState(base: State): State {
     const saved = raw ? (JSON.parse(raw) as SavedState) : null
     if (saved) counter = Math.max(counter, saved.counter ?? 0) // keep generated IDs unique after a reload
     const s: State = saved ? { ...base, ...saved.state } : base
-    const userId = sessionStorage.getItem(USER_KEY)
     return {
       ...s,
-      currentUserId: s.users.some((u) => u.id === userId) ? userId : null,
+      currentUserId: null,
       // timers don't survive a reload, so in-flight runs are cleared rather than left spinning
       riskJob: s.riskJob?.status === 'running' ? null : s.riskJob,
       riskRecalcs: Object.fromEntries(Object.entries(s.riskRecalcs).filter(([, r]) => r.status !== 'running')),
@@ -1084,8 +1084,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const { currentUserId, ...rest } = state
       const raw = JSON.stringify({ state: rest, counter } satisfies SavedState)
       if (localStorage.getItem(STORAGE_KEY) !== raw) localStorage.setItem(STORAGE_KEY, raw)
-      if (currentUserId) sessionStorage.setItem(USER_KEY, currentUserId)
-      else sessionStorage.removeItem(USER_KEY)
+      sessionStorage.removeItem('scrooge-crm-user') // discard the old demo login
     } catch { /* storage unavailable — the app still works in memory */ }
   }, [state])
   React.useEffect(() => {
@@ -1100,7 +1099,44 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
   }, [])
-  const currentUser = state.users.find((u) => u.id === state.currentUserId) ?? null
+  // Keep verified identity separate from editable prototype user records.
+  const [currentUser, setCurrentUser] = React.useState<User | null>(null)
+  const [sessionError, setSessionError] = React.useState('')
+  const acceptUser = React.useCallback((user: ReturnType<typeof auth.toExistingUi>) => {
+    setCurrentUser(user)
+    setSessionError('')
+    dispatch({ t: 'login', user })
+  }, [])
+  const completeLogin = React.useCallback(async () => {
+    acceptUser(auth.toExistingUi(await auth.finishLogin()))
+  }, [acceptUser])
+  const logout = React.useCallback(async () => {
+    await auth.logout()
+    setCurrentUser(null)
+    dispatch({ t: 'logout' })
+  }, [])
+  React.useEffect(() => {
+    if (!currentUser) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+    const renew = async () => {
+      try {
+        const user = await auth.refreshSession()
+        if (!cancelled) {
+          acceptUser(auth.toExistingUi(user))
+          timer = setTimeout(renew, auth.sessionRefreshDelay())
+        }
+      } catch {
+        if (!cancelled) {
+          setCurrentUser(null)
+          dispatch({ t: 'logout' })
+          setSessionError('Your session ended. Please sign in again.')
+        }
+      }
+    }
+    timer = setTimeout(renew, auth.sessionRefreshDelay())
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [currentUser?.id, acceptUser])
   // The analysis finishes after a delay, so it reads the latest state rather than a stale closure
   const stateRef = React.useRef(state)
   stateRef.current = state
@@ -1227,20 +1263,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return {
       state,
       currentUser,
-      login: (username) => {
-        const u = state.users.find((x) => x.username === username)
-        if (!u || u.status !== 'active') return null
-        dispatch({ t: 'login', userId: u.id })
-        dispatch({ t: 'log', entry: { action: 'USER_LOGIN', category: 'AUTH', target: u.id, detail: `mfa=${u.mfaEnabled ? 'passed' : 'not-enrolled'}` } })
-        return u
-      },
-      logAuthFailure: (username, reason) => {
-        dispatch({ t: 'log', entry: { action: 'AUTH_LOGIN_FAILED', category: 'AUTH', target: username || '—', detail: `reason=${reason}` } })
-      },
-      logout: () => {
-        dispatch({ t: 'log', entry: { action: 'USER_LOGOUT', category: 'AUTH', target: state.currentUserId ?? '—' } })
-        dispatch({ t: 'logout' })
-      },
+      login: auth.login,
+      completeLogin,
+      logout,
+      sessionError,
       log,
 
       createUser: (u) => {
@@ -1626,7 +1652,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         log({ action: 'ONBOARDING_DISCARDED', category: 'ONBOARDING', target: jobId, detail: `previousStatus=${job.status} discardedBy=${currentUser?.id ?? '—'} — no client created` })
       },
     }
-  }, [state, currentUser])
+  }, [state, currentUser, completeLogin, logout, sessionError])
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>
 }
