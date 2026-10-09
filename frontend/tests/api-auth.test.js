@@ -93,3 +93,41 @@ test('a rejected exchange never creates an authenticated session', async () => {
     await assert.rejects(api.finishLogin(), /Account disabled/);
     await assert.rejects(api.refreshSession(), /Sign in again/);
 });
+
+test('Admin requests send the real session, pagination, creation key and disable reason', async () => {
+    callbackState(); await api.finishLogin();
+    response = { items: [], page: 2, pageSize: 20, totalItems: 0 };
+    await api.listUsers('role=Admin&page=2&pageSize=20&status=Disabled');
+    const input = { firstName: 'New', lastName: 'Admin', email: 'new@example.com', role: 'Admin' };
+    response = { jobId: 'job-1', status: 'Pending' };
+    assert.equal((await api.createUser(input, 'stable-request-key')).status, 'Pending');
+    await api.operation('job-1');
+    await api.updateUser('real-id', { firstName: 'Updated', lastName: 'Admin' });
+    await api.disableUser('real-id', 'Left the team');
+    assert.match(calls[1].url, /role=Admin&page=2&pageSize=20&status=Disabled$/);
+    assert.equal(calls[2].headers['Idempotency-Key'], 'stable-request-key');
+    assert.deepEqual(calls[2].body, input);
+    assert.match(calls[3].url, /operations\/job-1$/);
+    assert.deepEqual(calls[4].body, { firstName: 'Updated', lastName: 'Admin' });
+    assert.deepEqual(calls[5].body, { reason: 'Left the team' });
+    for (const call of calls.slice(1)) assert.equal(call.headers.Authorization, 'Bearer access-test');
+});
+
+test('API errors retain the code and field details needed for safe creation retries', async () => {
+    globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'DUPLICATE', message: 'Email is already registered' } }) });
+    await assert.rejects(api.createUser({}, 'same-key'), { status: 409, code: 'DUPLICATE', message: 'Email is already registered' });
+    globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { code: 'VALIDATION_FAILED', details: [{ field: 'reason', issue: 'required' }] } }) });
+    await assert.rejects(api.disableUser('id', ''), error => error.code === 'VALIDATION_FAILED' && error.details[0].field === 'reason');
+});
+
+test('Agent management uses the same authenticated API with the Agent role', async () => {
+    callbackState(); await api.finishLogin();
+    const input = { firstName: 'New', lastName: 'Agent', email: 'agent@example.com', role: 'Agent' };
+    response = { ...input, userId: 'real-agent' };
+    await api.listUsers('role=Agent&page=1&pageSize=20');
+    await api.createUser(input, 'agent-invitation-key');
+    assert.match(calls[1].url, /role=Agent&page=1&pageSize=20$/);
+    assert.deepEqual(calls[2].body, input);
+    assert.equal(calls[2].headers['Idempotency-Key'], 'agent-invitation-key');
+    assert.equal(calls[2].headers.Authorization, 'Bearer access-test');
+});

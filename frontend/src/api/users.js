@@ -1,4 +1,4 @@
-// Authentication is wired into the store; other page APIs can be connected separately.
+// Authentication, Admin Management and Agent Management use these real API calls.
 // Access/refresh tokens remain in memory; reload requires sign-in again.
 const base = (import.meta.env?.VITE_API_URL || 'http://localhost:3001').replace(/\/$/, '');
 let accessToken = null;
@@ -14,13 +14,18 @@ function saveSession(result) {
 export const sessionRefreshDelay = () => Math.max(1000, expiresAt - Date.now() - 60000);
 async function request(path, method = 'GET', body, extraHeaders = {}) {
     const response = await fetch(`${base}${path}`, {
-        method, headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }),
+        method, signal: AbortSignal.timeout(20000), headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }),
             ...(accessToken && { Authorization: `Bearer ${accessToken}` }), ...extraHeaders },
         ...(body !== undefined && { body: JSON.stringify(body) })
     });
     const result = await response.json();
-    if (!response.ok)
-        throw new Error(result.error?.message || 'Request failed');
+    if (!response.ok) {
+        const error = new Error(result.error?.message || 'Request failed');
+        error.status = response.status;
+        error.code = result.error?.code;
+        error.details = result.error?.details;
+        throw error;
+    }
     return result;
 }
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

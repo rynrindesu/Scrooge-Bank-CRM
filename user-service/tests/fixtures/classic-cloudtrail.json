@@ -1,0 +1,524 @@
+[
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "Token_POST",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000001",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 200
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "refresh_token": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "grant_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ]
+      },
+      "sub": "22222222-2222-4222-8222-222222222222"
+    }
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "Token_POST",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000002",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 400
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "refresh_token": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "grant_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ]
+      }
+    },
+    "errorCode": "400"
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "MfaRegister_POST",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000003",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 302
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "friendlyDeviceName": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "scope": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "response_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "_csrf": [
+          "SYNTHETIC_PRIVATE_VALUE",
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "redirect_uri": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "state": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "code_challenge_method": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ],
+        "code_challenge": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "userCode": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ]
+      },
+      "sub": "22222222-2222-4222-8222-222222222222"
+    }
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "ResetPassword_POST",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000004",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 302
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "password": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "scope": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "reset_password": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "response_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "confirmPassword": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "_csrf": [
+          "SYNTHETIC_PRIVATE_VALUE",
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "cognitoAsfData": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "redirect_uri": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "state": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "code_challenge_method": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ],
+        "code_challenge": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ]
+      }
+    }
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "CognitoAuthentication",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000005",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 302
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "password": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "scope": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "response_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "_csrf": [
+          "SYNTHETIC_PRIVATE_VALUE",
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "cognitoAsfData": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "redirect_uri": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "state": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "code_challenge_method": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ],
+        "code_challenge": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "username": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ]
+      }
+    }
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "Login_GET",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000006",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 200
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "scope": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "response_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "redirect_uri": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "state": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "code_challenge_method": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ],
+        "code_challenge": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ]
+      }
+    }
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "Logout",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000007",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 302
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "logout_uri": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ]
+      }
+    }
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "Mfa_POST",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000008",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 302
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "authentication_code": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "scope": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "response_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "_csrf": [
+          "SYNTHETIC_PRIVATE_VALUE",
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "cognitoAsfData": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "redirect_uri": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "state": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "code_challenge_method": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ],
+        "code_challenge": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ]
+      }
+    }
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "Login_Error_POST",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000009",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 302
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "password": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "scope": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "response_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "_csrf": [
+          "SYNTHETIC_PRIVATE_VALUE",
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "cognitoAsfData": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "redirect_uri": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "state": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "code_challenge_method": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ],
+        "code_challenge": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "username": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ]
+      }
+    }
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "Login_GET",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000010",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 401
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "scope": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "response_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "redirect_uri": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "state": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "code_challenge_method": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ],
+        "code_challenge": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ]
+      }
+    },
+    "errorCode": "401"
+  },
+  {
+    "eventSource": "cognito-idp.amazonaws.com",
+    "eventName": "Mfa_POST",
+    "eventType": "AwsServiceEvent",
+    "eventID": "11111111-1111-4111-8111-000000000099",
+    "eventTime": "2026-10-09T16:00:00Z",
+    "userIdentity": {
+      "type": "Unknown",
+      "accountId": "000000000000"
+    },
+    "requestParameters": null,
+    "responseElements": null,
+    "additionalEventData": {
+      "responseParameters": {
+        "status": 302
+      },
+      "clientId": "web",
+      "userPoolDomain": "crm.auth.ap-southeast-1.amazoncognito.com",
+      "userPoolId": "ap-southeast-1_test",
+      "requestParameters": {
+        "authentication_code": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "scope": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "response_type": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "_csrf": [
+          "SYNTHETIC_PRIVATE_VALUE",
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "cognitoAsfData": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "redirect_uri": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "state": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "code_challenge_method": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ],
+        "client_id": [
+          "web"
+        ],
+        "code_challenge": [
+          "SYNTHETIC_PRIVATE_VALUE"
+        ]
+      }
+    },
+    "errorMessage": "SYNTHETIC_PRIVATE_VALUE"
+  }
+]

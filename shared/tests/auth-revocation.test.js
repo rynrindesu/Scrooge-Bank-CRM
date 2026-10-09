@@ -23,3 +23,18 @@ test('remote active check enforces cutoff and pending identity synchronization',
     assert.equal(await check('user',{payload:{iat:200}}),false);
   } finally { http.callService=original; }
 });
+
+test('credential cutoffs apply to original authentication and cache keys distinguish auth_time',async()=>{
+  const http=require('../http-client'),original=http.callService;
+  http.callService=async()=>({data:{status:'Active',tokensValidAfter:0,credentialsValidAfter:150}});
+  try {
+    const check=remoteUserStatusCheck({baseUrl:'https://internal.example'});
+    assert.equal(await check('user',{payload:{iat:300,auth_time:100}}),false);
+    assert.equal(await check('user',{payload:{iat:300}}),false);
+    assert.equal(await check('user',{payload:{iat:300,auth_time:200}}),true);
+    const verifier={verify:async token=>({sub:'user',iat:300,auth_time:token==='new'?200:100,client_id:'web','cognito:groups':['Agent']})};
+    const mw=authenticate({verifier,serviceClientIds:[],checkActive:check});
+    const call=token=>run(mw,createReq({path:'/x',headers:{Authorization:`Bearer ${token}`}}),createRes());
+    assert.equal((await call('new')).err,undefined);assert.equal((await call('old')).err.code,'UNAUTHENTICATED');
+  } finally {http.callService=original;}
+});

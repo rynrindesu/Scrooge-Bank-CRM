@@ -168,7 +168,7 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
           {view === 'clients' && <ClientsPage initialClientId={clientTarget?.clientId ?? null} initialReturn={clientTarget?.from} initialInteractionId={clientTarget?.interactionId ?? null} initialJobId={onboardingJobTarget} onInitialClientConsumed={() => { setClientTarget(null); setOnboardingJobTarget(null) }} onReturn={(to) => setView(to)} onViewChurnDetails={viewChurnDetails} />}
           {view === 'risk' && <RiskPage initialAgentId={riskAgentTarget} onInitialAgentConsumed={() => setRiskAgentTarget(null)} focusClientId={riskFocusTarget} onFocusConsumed={() => setRiskFocusTarget(null)} onViewClient={(clientId) => { setClientTarget({ clientId, from: 'risk' }); setView('clients') }} />}
           {view === 'tasks' && <TasksPage initialSource={taskSourceTarget} onInitialSourceConsumed={() => setTaskSourceTarget(null)} onViewInteraction={(clientId, interactionId) => { setClientTarget({ clientId, from: 'tasks', interactionId }); setView('clients') }} onViewChurnRisk={(clientId) => { setRiskFocusTarget(clientId); setView('risk') }} />}
-          {view === 'users' && <UsersPage onViewAllRisk={(agentId) => { setRiskAgentTarget(agentId); setView('risk') }} onViewChurnDetails={viewChurnDetails} />}
+          {view === 'users' && <UsersPage />}
           {view === 'admins' && <AdminsPage />}
           {view === 'audit' && !isAgent && <AuditPage />}
         </main>

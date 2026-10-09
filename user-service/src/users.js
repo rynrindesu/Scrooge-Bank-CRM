@@ -1,7 +1,7 @@
 'use strict';
 const { AppError } = require('@crm/shared');
 const v = require('./validation');
-const { canCreate, requireManagement, publicUser } = require('./policy');
+const { canCreate, canRead, requireManagement, publicUser } = require('./policy');
 function createUsers(db) {
   async function row(tx, id, lock = false) {
     const { rows } = await tx.query(`SELECT * FROM "user" WHERE user_id=$1${lock ? ' FOR UPDATE' : ''}`, [id]);
@@ -47,7 +47,7 @@ function createUsers(db) {
     async get(actor, id) {
       return db.withTransaction(async tx => {
         const target = await row(tx,id);
-        if (actor.userId !== id) requireManagement(actor,target);
+        if (!canRead(actor,target)) throw new AppError('NOT_FOUND','User not found');
         await db.writeAudit(tx,{crudAction:'Read',entityId:id,agentId:actor.userId});
         return publicUser(target);
       });
@@ -61,8 +61,8 @@ function createUsers(db) {
       if (filters.status && !['Active','Disabled'].includes(filters.status)) v.invalid('status','must be Active or Disabled');
       return db.withTransaction(async tx => {
         await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-        const scope = actor.isRootAdmin ? "role='Admin' AND NOT is_root_admin" : "role='Agent' AND created_by=$1::uuid";
-        const params = actor.isRootAdmin ? [] : [actor.userId];
+        const scope = actor.isRootAdmin && filters.role !== 'Agent' ? "role='Admin' AND NOT is_root_admin" : "role='Agent'";
+        const params = [];
         let where = scope;
         for (const name of ['role','status']) if (filters[name]) { params.push(filters[name]); where += ` AND ${name}=$${params.length}`; }
         const total = await tx.query(`SELECT count(*)::integer AS count FROM "user" WHERE ${where}`,params);

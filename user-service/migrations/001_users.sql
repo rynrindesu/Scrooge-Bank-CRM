@@ -20,7 +20,8 @@ CREATE TABLE "user" (
 CREATE UNIQUE INDEX user_email_unique ON "user" (lower(email));
 CREATE UNIQUE INDEX user_single_root ON "user" (is_root_admin) WHERE is_root_admin;
 CREATE INDEX user_manager ON "user" (created_by, role, status);
-CREATE TABLE audit_log (
+-- Adopt only the legacy shared-setup audit shape, checked by the migration runner.
+CREATE TABLE IF NOT EXISTS audit_log (
   log_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   crud_action text NOT NULL CHECK (crud_action IN ('Create','Read','Update','Delete')),
   entity_id text NOT NULL,

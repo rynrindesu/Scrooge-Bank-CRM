@@ -85,7 +85,7 @@ function toCaller(payload, serviceClientIds) {
 function cached(check, ttlSeconds) {
     const cache = new Map();
     return async (userId, ctx) => {
-        const key = `${userId}:${ctx?.payload?.iat ?? ""}`;
+        const key = `${userId}:${ctx?.payload?.iat ?? ""}:${ctx?.payload?.auth_time ?? ""}`;
         const hit = cache.get(key);
         if (hit && hit.expiresAt > Date.now()) return hit.active;
         const active = Boolean(await check(userId, ctx));
@@ -117,7 +117,9 @@ function remoteUserStatusCheck({ baseUrl } = {}) {
             const cutoff = Number(data?.tokensValidAfter || 0);
             const issuedAt = ctx?.payload?.iat;
             return Boolean(data && data.status === "Active" && !data.authSyncPending &&
-                Number.isInteger(issuedAt) && issuedAt > cutoff);
+                Number.isInteger(issuedAt) && issuedAt > cutoff &&
+                (!(Number(data.credentialsValidAfter || 0) > 0) ||
+                    (Number.isInteger(ctx?.payload?.auth_time) && ctx.payload.auth_time > Number(data.credentialsValidAfter))));
         } catch (err) {
             if (err instanceof AppError && err.code === "NOT_FOUND")
                 return false;

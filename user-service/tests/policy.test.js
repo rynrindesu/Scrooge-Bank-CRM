@@ -36,3 +36,12 @@ test('self-service rejects mass assignment; email is normalized on creation',()=
   assert.throws(()=>v.createInput({firstName:'A',lastName:'B',email:'bad',role:'Agent'}),{code:'VALIDATION_FAILED'});
   assert.throws(()=>v.page('101','pageSize',20,100),{code:'VALIDATION_FAILED'});
 });
+
+test('credential event-time cutoff rejects refreshed old authentication but preserves newer login',()=>{
+  const row={status:'Active',tokens_valid_after:0,credentials_valid_after:150,role:'Agent',is_root_admin:false};
+  const claims={iat:300,'cognito:groups':['Agent']};
+  assert.equal(accessAllowed(row,{...claims,auth_time:100}),false);
+  assert.equal(accessAllowed(row,{...claims,auth_time:150}),false);
+  assert.equal(accessAllowed(row,claims),false);
+  assert.equal(accessAllowed(row,{...claims,auth_time:200}),true);
+});
