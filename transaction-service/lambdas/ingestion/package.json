@@ -1,0 +1,36 @@
+{
+  "name": "@crm/ingestion",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "sftp:up": "docker compose -f local/docker-compose.sftp.yml up -d",
+    "sftp:down": "docker compose -f local/docker-compose.sftp.yml down",
+    "test:integration": "node --test tests/integration/*.test.js",
+    "test:integration:db": "node --test tests/integration-db/*.test.js",
+    "s3:up": "docker compose -f local/docker-compose.s3.yml up -d",
+    "s3:down": "docker compose -f local/docker-compose.s3.yml down",
+    "db:up": "docker compose -f local/docker-compose.db.yml up -d --wait",
+    "db:down": "docker compose -f local/docker-compose.db.yml down",
+    "db:reset": "docker compose -f local/docker-compose.db.yml down -v && docker compose -f local/docker-compose.db.yml up -d --wait",
+    "db:clean-test": "node tests/integration-db/isolated-postgres.js --clean",
+    "test:integration:s3": "node --test tests/integration-s3/*.test.js",
+    "test:e2e": "node --test tests/integration-e2e/*.test.js",
+    "build": "node scripts/build.js",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "invoke:local": "node scripts/invoke-local.js",
+    "invoke:bundle": "node scripts/invoke-local.js --bundle",
+    "verify:bundle": "node scripts/verify-bundle.js",
+    "test:bundle": "npm run build && npm run verify:bundle && node --test tests/integration-bundle/*.test.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1148.0",
+    "@crm/shared": "*",
+    "csv-parse": "^7.0.3",
+    "ssh2-sftp-client": "^12.1.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
