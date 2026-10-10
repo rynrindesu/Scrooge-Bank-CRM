@@ -6,6 +6,8 @@
   "scripts": {
     "test": "node scripts/run-python-tests.js",
     "generate": "node scripts/run-python.js generate-transactions/generate_transactions.py",
+    "backfill": "node scripts/run-python.js generate-transactions/generate_transactions.py --backfill 90",
+    "generate:errors": "node scripts/run-python.js generate-transactions/generate_transactions.py --include-errors --force",
     "sftp:up": "docker compose -f ../docker-compose.yml up -d sftp",
     "sftp:down": "docker compose -f ../docker-compose.yml rm -sf sftp"
   }

@@ -9,15 +9,14 @@ The file is the contract with the crm-ingestion Lambda (IDT-66):
 Standard library only (Python 3.9+), so it runs on Amazon Linux 2023 with nothing to install.
 
 Usage:
-    python3 generate_transactions.py                      # yesterday (UTC), into ../local-outbound
+    python3 generate_transactions.py                      # today (UTC), into ../local-outbound
     python3 generate_transactions.py --date 2026-10-04
-    python3 generate_transactions.py --backfill 90        # the 90 days up to and including yesterday
+    python3 generate_transactions.py --backfill 90        # the 90 days before today
     python3 generate_transactions.py --include-errors     # add deliberately bad records
     python3 generate_transactions.py --out /home/crmfeed/outbound
 
 Rules this script keeps so ingestion accepts every normal record:
-  - every timestamp falls on the file's own UTC date, and the default date is yesterday
-    (UTC), so a full day is never "in the future" when ingestion runs at 02:00 SGT
+  - every timestamp falls on the file's own UTC date
   - transactions only use Active accounts from fixtures/accounts.json, with their own clientId
   - an existing file is never rewritten (ingestion would see a new checksum and reject every
     row as a duplicate), unless --force is given
@@ -85,8 +84,8 @@ def timestamp(day, seconds):
     )
 
 
-def yesterday_utc():
-    return datetime.now(timezone.utc).date() - timedelta(days=1)
+def today_utc():
+    return datetime.now(timezone.utc).date()
 
 
 def file_name(day):
@@ -233,11 +232,11 @@ def build_file(accounts, day, seed, include_errors):
 
 def parse_args(argv):
     p = argparse.ArgumentParser(description="Generate mock core-banking transaction files.")
-    p.add_argument("--date", type=date.fromisoformat, help="UTC date YYYY-MM-DD (default: yesterday, UTC)")
+    p.add_argument("--date", type=date.fromisoformat, help="UTC date YYYY-MM-DD (default: today, UTC)")
     p.add_argument("--seed", default="crm-mock-core-banking",
                    help="same seed + date gives an identical file (default: a fixed seed)")
     p.add_argument("--include-errors", action="store_true", help="append deliberately bad records")
-    p.add_argument("--backfill", type=int, metavar="N", help="write N daily files ending at --date (default yesterday)")
+    p.add_argument("--backfill", type=int, metavar="N", help="write N daily files ending at --date (default: the day before today)")
     p.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"output folder (default: {DEFAULT_OUT})")
     p.add_argument("--accounts", type=Path, default=DEFAULT_ACCOUNTS, help="accounts fixture")
     p.add_argument("--force", action="store_true", help="overwrite existing files (ingestion will re-read them)")
@@ -249,8 +248,9 @@ def parse_args(argv):
 
 def main(argv=None):
     args = parse_args(argv)
-    today = datetime.now(timezone.utc).date()
-    end = args.date or yesterday_utc()
+    today = today_utc()
+    # A backfill is history, so by default it ends the day before today; a single file defaults to today.
+    end = args.date or (today - timedelta(days=1) if args.backfill else today)
     days = [end - timedelta(days=i) for i in range((args.backfill or 1) - 1, -1, -1)]
     if any(d >= today for d in days) and args.backfill:
         sys.exit(f"--backfill dates must all be in the past; {end} is today or later (UTC)")

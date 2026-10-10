@@ -8,7 +8,7 @@
 #   - crmfeed: SFTP only, read-only, chrooted to /home/crmfeed, sees just /outbound, no shell
 #   - root login off; password login off for everyone except crmfeed
 #   - crmfeed's password = the "password" field of the crm/sftp secret
-#   - 17:00 UTC (01:00 SGT) daily: generate yesterday's (UTC) transaction file
+#   - 17:00 UTC (01:00 SGT) daily: generate the day's (UTC) transaction file
 #   - 16:30 UTC daily: delete files whose modification time is over 30 days old
 # Safe to run again.
 set -euo pipefail
@@ -83,10 +83,10 @@ cat > /etc/cron.d/crm-mock-bank <<EOF
 # Managed by mock-core-banking/setup/setup.sh. Times are UTC (SGT = UTC+8).
 SHELL=/bin/bash
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
-# 16:30 UTC: remove files written more than 30 days ago (by modification time, not the date in the name,
+# 16:30 UTC: remove files written more than 30 days (43200 min) ago (by modification time, not the date in the name,
 # so a backfill's older-dated files survive until ingestion has read them)
-30 16 * * * root find $OUTBOUND -maxdepth 1 -type f -name 'transactions_*.csv' -mtime +30 -print -delete >> $LOG 2>&1
-# 17:00 UTC = 01:00 SGT, an hour before ingestion at 02:00 SGT: yesterday's (UTC) file
+30 16 * * * root find $OUTBOUND -maxdepth 1 -type f -name 'transactions_*.csv' -mmin +43200 -print -delete >> $LOG 2>&1
+# 17:00 UTC = 01:00 SGT, an hour before ingestion at 02:00 SGT: today's (UTC) file
 0 17 * * * root /usr/bin/python3 $APP_DIR/generate-transactions/generate_transactions.py --out $OUTBOUND --accounts $APP_DIR/fixtures/accounts.json >> $LOG 2>&1
 EOF
 chmod 644 /etc/cron.d/crm-mock-bank
