@@ -1,0 +1,2 @@
+transactionId,clientId,accountId,transactionType,value,date,status
+33333333-0000-4000-8000-000000000001,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,250.00,2026-10-02T08:00:00Z,Completed

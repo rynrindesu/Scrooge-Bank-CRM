@@ -1,0 +1,37 @@
+# LOCAL DEVELOPMENT ONLY: a throwaway SFTP server for developing and testing the ingestion Lambda.
+#
+# It is NOT the team's mock core-banking server (that belongs to the mock-core-banking work) and it is
+# not meant to replace the shared root docker-compose.yml. It only serves the CSV files in
+# tests/integration/fixtures/outbound, read-only, so the Lambda's real SFTP code can be exercised.
+#
+#   npm run sftp:up --workspace @crm/ingestion        start it
+#   npm run test:integration --workspace @crm/ingestion
+#   npm run sftp:down --workspace @crm/ingestion      stop and remove it
+#
+# The container is published on port 22 of THIS computer only (127.0.0.1, so nothing else on the network can
+# reach it), the normal SFTP port. If something
+# else already uses 22 here (for example macOS "Remote Login", which is the Mac's own SSH server), set
+# LOCAL_SFTP_PORT to a free port such as 2224, and keep SFTP_SECRET_JSON in your .env in step. The port
+# is not a requirement of the mock core-banking server or of AWS: the Lambda connects to whatever host and
+# port the crm/sftp secret holds.
+#
+# Why /outbound works: atmoz/sftp locks (chroots) the user into /home/crmfeed, so what the client sees as
+# "/" is that folder. The fixtures are mounted at /home/crmfeed/outbound, which the client sees as /outbound,
+
+name: crm-ingestion-local
+
+services:
+  sftp:
+    image: atmoz/sftp:alpine
+    # atmoz/sftp is only published for amd64. On Apple Silicon Docker runs it under emulation, which is
+    # fine for a few CSV files. Stating the platform keeps Docker from warning about the mismatch.
+    platform: linux/amd64
+    container_name: crm-ingestion-local-sftp
+    # user:password. Dummy local credentials, same as .env.example. No extra folders are listed here:
+    # the mounted fixtures folder below is the only one the user needs.
+    command: crmfeed:change-me-local-only
+    ports:
+      - "127.0.0.1:${LOCAL_SFTP_PORT:-22}:22"
+    volumes:
+      - ../tests/integration/fixtures/outbound:/home/crmfeed/outbound:ro
+    restart: "no"

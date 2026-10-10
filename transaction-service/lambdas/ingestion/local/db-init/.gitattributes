@@ -1,0 +1,3 @@
+# Ensure shell scripts use Unix (LF) line endings, even on Windows.
+# This prevents errors when Docker runs them inside its Linux container.
+*.sh text eol=lf
