@@ -1,0 +1,27 @@
+# Local development stack for the whole repo. Services add themselves here as they are built
+# (Postgres, MinIO and each service are still to come; until then, use each package's own compose files).
+#
+#   docker compose up -d sftp        start the mock core-banking SFTP server
+#   docker compose rm -sf sftp       stop and remove it
+
+name: crm
+
+services:
+  # Mock core-banking SFTP server (IDT-105): what the crm-ingestion Lambda downloads from.
+  # Generate files into mock-core-banking/local-outbound first:
+  #   npm run generate --workspace @crm/mock-core-banking -- --backfill 90
+  # Log in as crmfeed / change-me-local-only (the same dummy credentials as the ingestion
+  # Lambda's .env.example). The user is chrooted to its home, so the files show up as /outbound.
+  # Port 22 on this computer only; if it is taken (e.g. macOS Remote Login), set LOCAL_SFTP_PORT
+  # and use the same port in the ingestion Lambda's SFTP_SECRET_JSON. Stop the ingestion
+  # Lambda's own local SFTP container first, since both use the same port.
+  sftp:
+    image: atmoz/sftp:alpine
+    platform: linux/amd64 # only published for amd64; runs under emulation on Apple Silicon
+    container_name: crm-mock-core-banking-sftp
+    command: crmfeed:change-me-local-only
+    ports:
+      - "127.0.0.1:${LOCAL_SFTP_PORT:-22}:22"
+    volumes:
+      - ./mock-core-banking/local-outbound:/home/crmfeed/outbound:ro
+    restart: "no"

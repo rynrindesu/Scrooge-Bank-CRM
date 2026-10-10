@@ -1,0 +1,233 @@
+[
+  {
+    "accountId": "008205da-f39b-4ce8-9bc1-ea75ca6cddbf",
+    "clientId": "94aa3bff-595f-46ff-9761-1f4ee0cb1e6b",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "d98d5724-29ee-4bd0-8af0-99ef55aed055",
+    "clientId": "920a9cfc-c4b0-4f71-8627-45e64fed9189",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "e3a9e9c2-c050-4cab-aa68-1a5d592a63c0",
+    "clientId": "920a9cfc-c4b0-4f71-8627-45e64fed9189",
+    "accountType": "Checking",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "d8c746e9-2b45-434c-ae56-449259ec68e5",
+    "clientId": "6560d8c2-a8c4-44dd-9999-0f5d25c6f5b2",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "d4856e41-62ef-43d2-9d97-01eb6e1c2a8f",
+    "clientId": "6560d8c2-a8c4-44dd-9999-0f5d25c6f5b2",
+    "accountType": "Checking",
+    "accountStatus": "Closed",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "df33dcb1-e191-4433-bf2c-4e0275d9de55",
+    "clientId": "6560d8c2-a8c4-44dd-9999-0f5d25c6f5b2",
+    "accountType": "Business",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "4f92ad35-9cad-4d1a-aedf-e6aefce3789f",
+    "clientId": "b50104ba-3a2c-4e23-ad36-cce4eb9ce3b5",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "0fa82bab-4036-44df-aad4-e2e886988d1a",
+    "clientId": "fd632b3d-d117-4c03-aa2f-2aa2f5b1e0d6",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "d3054337-ffc7-4584-93ca-ff9cededd6c9",
+    "clientId": "fd632b3d-d117-4c03-aa2f-2aa2f5b1e0d6",
+    "accountType": "Checking",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "ac2a9afa-c3e9-47c9-b9c0-833ad2bb6af6",
+    "clientId": "5bb89904-1dcf-48df-b132-550c9ff44811",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "eeb4a615-bc76-47f1-932b-5da9f9cc6810",
+    "clientId": "d6f6a601-f9f0-41ef-af82-fd11e13a6a5c",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "e112383f-883e-4b71-b4d6-cd736477a953",
+    "clientId": "d6f6a601-f9f0-41ef-af82-fd11e13a6a5c",
+    "accountType": "Checking",
+    "accountStatus": "Inactive",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "9ead3c45-d37b-4592-bd84-1eb0a053d2f3",
+    "clientId": "a16f51ad-c2aa-4606-9163-1c8581350679",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "49e29e94-970d-45f6-a0c9-f57583f807cd",
+    "clientId": "a16f51ad-c2aa-4606-9163-1c8581350679",
+    "accountType": "Checking",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "d038393f-cab5-4381-a252-1777f6a99e96",
+    "clientId": "a16f51ad-c2aa-4606-9163-1c8581350679",
+    "accountType": "Business",
+    "accountStatus": "Active",
+    "behaviourType": "active"
+  },
+  {
+    "accountId": "5b9da500-6b40-4df5-9142-a9ff1fcdaf54",
+    "clientId": "e746b7d5-b2e1-43ec-85ed-797aee605654",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "declining"
+  },
+  {
+    "accountId": "8d5a0b23-1c44-439b-abd3-4feb20861886",
+    "clientId": "90bd9d84-433b-40e4-b4c5-8d3b4a69df4d",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "declining"
+  },
+  {
+    "accountId": "64091ad5-c86a-47ba-9a2f-908e7b28c81a",
+    "clientId": "90bd9d84-433b-40e4-b4c5-8d3b4a69df4d",
+    "accountType": "Checking",
+    "accountStatus": "Pending",
+    "behaviourType": "declining"
+  },
+  {
+    "accountId": "8c40b508-03b0-4625-845a-e82994fc3c12",
+    "clientId": "d99feaea-f7b3-4e3c-9b48-5ae6de0b3908",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "declining"
+  },
+  {
+    "accountId": "c24696ae-51e2-4996-af87-29d7de3ccd4a",
+    "clientId": "9c139156-0ea6-4bf3-b41b-c55d30f83088",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "declining"
+  },
+  {
+    "accountId": "c74549ed-7382-44db-acea-36feb93d5cd3",
+    "clientId": "9c139156-0ea6-4bf3-b41b-c55d30f83088",
+    "accountType": "Checking",
+    "accountStatus": "Active",
+    "behaviourType": "declining"
+  },
+  {
+    "accountId": "b2410f07-1327-4bda-884f-e281a8392a12",
+    "clientId": "2abcd3cc-da05-4240-8155-35c295756130",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "dormant"
+  },
+  {
+    "accountId": "a816a827-4488-49de-8e86-3792fa02cad0",
+    "clientId": "92443655-5b0a-4b07-9395-5361a28d5765",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "dormant"
+  },
+  {
+    "accountId": "dd09c61d-1535-4002-8d77-2a4b69fb9412",
+    "clientId": "5d486800-ec25-4ea2-a6a6-fe783def9115",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "dormant"
+  },
+  {
+    "accountId": "1bcf59b9-eb49-4725-9cb2-c118cbd32538",
+    "clientId": "5d486800-ec25-4ea2-a6a6-fe783def9115",
+    "accountType": "Checking",
+    "accountStatus": "Active",
+    "behaviourType": "dormant"
+  },
+  {
+    "accountId": "164b3e78-5706-4270-9f72-cdfbddb97a0d",
+    "clientId": "6fbdc127-2acc-4692-8bf4-8ca57dfc400f",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "dormant"
+  },
+  {
+    "accountId": "c03f3f5b-3c3c-4839-b7f2-c0bee191461b",
+    "clientId": "4948b59d-0b2a-423d-82e6-ba673ee56696",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "failing"
+  },
+  {
+    "accountId": "2fa066c6-5d27-4518-9cb8-eaf71ecc701c",
+    "clientId": "4948b59d-0b2a-423d-82e6-ba673ee56696",
+    "accountType": "Checking",
+    "accountStatus": "Active",
+    "behaviourType": "failing"
+  },
+  {
+    "accountId": "d45a2aa6-9e15-4f16-ada7-cc1b360e061d",
+    "clientId": "84b5535a-ff3a-471e-bea3-0ab1b33fe5c4",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "failing"
+  },
+  {
+    "accountId": "f0fefb52-af04-46a6-9585-66597cc15dbd",
+    "clientId": "1e36c384-dca0-45fe-8715-a79245215b80",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "failing"
+  },
+  {
+    "accountId": "99cadb27-026a-4616-8301-d26b78932d08",
+    "clientId": "e393961e-88ed-4a8a-872e-e9dbd67fb251",
+    "accountType": "Savings",
+    "accountStatus": "Active",
+    "behaviourType": "failing"
+  },
+  {
+    "accountId": "24ae62bf-b13e-4643-b696-66eb2a6dff18",
+    "clientId": "e393961e-88ed-4a8a-872e-e9dbd67fb251",
+    "accountType": "Checking",
+    "accountStatus": "Active",
+    "behaviourType": "failing"
+  },
+  {
+    "accountId": "b1343b96-93e5-4f15-b5c8-5bc5c2c51a68",
+    "clientId": "e393961e-88ed-4a8a-872e-e9dbd67fb251",
+    "accountType": "Business",
+    "accountStatus": "Closed",
+    "behaviourType": "failing"
+  }
+]

@@ -1,0 +1,12 @@
+{
+  "name": "@crm/mock-core-banking",
+  "version": "1.0.0",
+  "description": "Mock core-banking system (external to the CRM): test accounts and daily transaction files over SFTP. Python only; this file just lets the root npm workspace run its tests.",
+  "private": true,
+  "scripts": {
+    "test": "node scripts/run-python-tests.js",
+    "generate": "node scripts/run-python.js generate-transactions/generate_transactions.py",
+    "sftp:up": "docker compose -f ../docker-compose.yml up -d sftp",
+    "sftp:down": "docker compose -f ../docker-compose.yml rm -sf sftp"
+  }
+}
