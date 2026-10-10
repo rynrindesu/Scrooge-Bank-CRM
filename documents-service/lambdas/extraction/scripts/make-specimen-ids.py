@@ -1,0 +1,84 @@
+"""Draws the fake ID images used as test fixtures for the crm-extraction Lambda.
+
+Never use real NRICs or passports in fixtures. These images contain only:
+  - NRIC: placeholder details (TAN AH KOW, S1234567D, the textbook example number)
+  - Passport: ICAO Doc 9303's published specimen (fictional state Utopia, "UTO")
+
+Regenerate (needs Python 3 + Pillow) from this Lambda's folder:
+  python3 scripts/make-specimen-ids.py
+Then capture their Textract responses with scripts/capture-textract-fixture.js.
+"""
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+OUT = Path(__file__).resolve().parent.parent / "fixtures" / "images"
+FONTS = Path("/usr/share/fonts/truetype/dejavu")
+
+
+def font(name, size):
+    return ImageFont.truetype(str(FONTS / name), size)
+
+
+SANS, BOLD, MONO = "DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf"
+GREY, BLACK = (110, 110, 110), (15, 15, 15)
+
+
+def photo_box(draw, x, y, w, h):
+    draw.rectangle([x, y, x + w, y + h], fill=(215, 215, 215), outline=GREY, width=2)
+    draw.text((x + w // 2, y + h // 2), "PHOTO", font=font(SANS, 22), fill=GREY, anchor="mm")
+
+
+def labelled(draw, x, y, label, value, value_size=34):
+    draw.text((x, y), label, font=font(SANS, 20), fill=GREY)
+    draw.text((x, y + 26), value, font=font(BOLD, value_size), fill=BLACK)
+
+
+def nric():
+    img = Image.new("RGB", (1012, 638), (238, 244, 250))
+    d = ImageDraw.Draw(img)
+    d.text((40, 30), "REPUBLIC OF SINGAPORE", font=font(BOLD, 34), fill=(150, 20, 20))
+    d.text((40, 82), "IDENTITY CARD NO.", font=font(SANS, 22), fill=GREY)
+    d.text((290, 76), "S1234567D", font=font(BOLD, 34), fill=BLACK)
+    photo_box(d, 40, 140, 230, 290)
+    labelled(d, 310, 140, "Name", "TAN AH KOW")
+    labelled(d, 310, 220, "Race", "CHINESE")
+    labelled(d, 310, 300, "Date of birth", "01-01-1990")
+    labelled(d, 680, 300, "Sex", "M")
+    labelled(d, 310, 380, "Country/Place of birth", "SINGAPORE")
+    d.text((40, 580), "SPECIMEN - NOT A REAL DOCUMENT", font=font(SANS, 20), fill=GREY)
+    img.save(OUT / "nric-specimen-front.png")
+
+
+# ICAO Doc 9303 Part 4 specimen TD3 machine-readable zone.
+MRZ = (
+    "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<",
+    "L898902C36UTO7408122F1204159ZE184226B<<<<<10",
+)
+
+
+def passport():
+    img = Image.new("RGB", (1250, 880), (246, 242, 232))
+    d = ImageDraw.Draw(img)
+    d.text((40, 30), "UTOPIA", font=font(BOLD, 36), fill=(30, 60, 120))
+    d.text((300, 36), "PASSPORT", font=font(BOLD, 30), fill=(30, 60, 120))
+    photo_box(d, 40, 110, 280, 360)
+    labelled(d, 360, 110, "Type / Code / Passport No.", "P   UTO   L898902C3", 30)
+    labelled(d, 360, 185, "Surname", "ERIKSSON", 30)
+    labelled(d, 360, 260, "Given names", "ANNA MARIA", 30)
+    labelled(d, 360, 335, "Nationality", "UTOPIAN", 30)
+    labelled(d, 360, 410, "Date of birth / Sex", "12 AUG 1974   F", 30)
+    labelled(d, 360, 485, "Date of expiry", "15 APR 2012", 30)
+    d.text((40, 560), "SPECIMEN - NOT A REAL DOCUMENT", font=font(SANS, 20), fill=GREY)
+    mrz_font = font(MONO, 36)
+    d.rectangle([0, 660, 1250, 880], fill=(255, 255, 255))
+    d.text((40, 690), MRZ[0], font=mrz_font, fill=BLACK)
+    d.text((40, 770), MRZ[1], font=mrz_font, fill=BLACK)
+    img.save(OUT / "passport-specimen.png")
+
+
+if __name__ == "__main__":
+    OUT.mkdir(parents=True, exist_ok=True)
+    nric()
+    passport()
+    print(f"Wrote images to {OUT}")

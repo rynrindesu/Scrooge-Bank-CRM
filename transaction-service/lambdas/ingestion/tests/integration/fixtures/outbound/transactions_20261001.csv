@@ -1,0 +1,15 @@
+transactionId,clientId,accountId,transactionType,amount,date,status
+22222222-0000-4000-8000-000000000001,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,100.00,2026-10-01T09:00:00Z,Completed
+22222222-0000-4000-8000-000000000002,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Withdrawal,20.00,2026-10-01T10:30:00Z,Failed
+22222222-0000-4000-8000-000000000003,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Transfer,250.00,2026-10-01T09:00:00Z,Completed
+22222222-0000-4000-8000-000000000004,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,250.00,2026-10-01T09:00:00Z,Done
+22222222-0000-4000-8000-000000000005,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,100.5,2026-10-01T09:00:00Z,Completed
+22222222-0000-4000-8000-000000000006,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,0.00,2026-10-01T09:00:00Z,Completed
+22222222-0000-4000-8000-000000000007,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,250.00,2026-10-01 09:00:00,Completed
+22222222-0000-4000-8000-000000000008,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,250.00,2026-10-02T09:00:00Z,Completed
+22222222-0000-4000-8000-000000000009,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,,Deposit,250.00,2026-10-01T09:00:00Z,Completed
+22222222-0000-4000-8000-000000000001,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,250.00,2026-10-01T09:00:00Z,Completed
+short,row,only
+22222222-0000-4000-8000-000000000012,not-a-uuid,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,250.00,2026-10-01T09:00:00Z,Completed
+not-a-uuid,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,250.00,2026-10-01T09:00:00Z,Completed
+22222222-0000-4000-8000-000000000014,aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa,bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb,Deposit,abc,2026-10-01T09:00:00Z,Nope

@@ -1,0 +1,44 @@
+# LOCAL DEVELOPMENT AND TESTING ONLY: a throwaway S3-compatible server (MinIO) for the ingestion Lambda's raw
+# file staging. It is never used in AWS, where the Lambda writes to the real crm-ingestion-raw-<accountId> bucket.
+#
+#   npm run s3:up --workspace @crm/ingestion          start it
+#   npm run test:integration:s3 --workspace @crm/ingestion
+#   npm run test:e2e --workspace @crm/ingestion       (also needs `npm run sftp:up`; PostgreSQL is started by the test itself)
+#   npm run s3:down --workspace @crm/ingestion        stop and remove it (its data is lost, which is intended)
+#
+# Safe by construction:
+#  - It is published on 127.0.0.1 ONLY, so only this computer can reach it; nothing is exposed to the network.
+#    Port 9100 is just where it appears on THIS computer (override with LOCAL_S3_PORT). It is not a requirement of AWS.
+#    The web console is not published at all.
+#  - The credentials below are dummy values for this local server only. They match .env.example.
+#  - Its own Compose project and network, separate from the SFTP container's and from any future shared compose file.
+#  - Its data lives in memory (tmpfs): nothing is written to the host and no Docker volumes are left behind.
+#  - It runs as a non-root user, with every Linux capability dropped and no privilege escalation.
+#
+# About the image: MinIO's own images are no longer published on Docker Hub or Quay, so this uses Bitnami's frozen
+# archive of MinIO 2025.7.23. It will not receive security fixes, which is acceptable only because it is throwaway,
+# local, and reachable from this computer alone. It is pinned by tag AND by the digest of the multi-architecture
+# image index (it has a native arm64 build for Apple Silicon), so what runs cannot change.
+#
+# MINIO_DEFAULT_BUCKETS makes the image create the bucket when it starts.
+
+name: crm-ingestion-local-s3
+
+services:
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5@sha256:6dabb4a2088c9a79908de3bc05f4586c23ad2182c8908e7e3acbf61c1467fb20
+    container_name: crm-ingestion-local-minio
+    environment:
+      MINIO_ROOT_USER: local-dev-minio
+      MINIO_ROOT_PASSWORD: local-dev-minio-secret
+      MINIO_DEFAULT_BUCKETS: crm-ingestion-raw-local
+    ports:
+      - "127.0.0.1:${LOCAL_S3_PORT:-9100}:9000"
+    tmpfs:
+      - /bitnami/minio/data:mode=0755,uid=1001,gid=1001
+      - /certs:mode=0755,uid=1001,gid=1001
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: "no"
