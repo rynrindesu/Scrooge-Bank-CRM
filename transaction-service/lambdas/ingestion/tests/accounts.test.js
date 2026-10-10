@@ -309,7 +309,7 @@ test("a fixture file that cannot be read is a configuration error that names the
     assert.equal(err.message, "The accounts fixture could not be read");
     assert.equal(err.cause, cause);
     const entry = lines.find((l) => l.message === "Accounts fixture could not be read");
-    assert.equal(entry.fixturePath, "/nowhere/accounts.json");
+    assert.equal(entry.fixturePath, path.resolve("/nowhere/accounts.json")); // resolved for this OS: C:\nowhere\... on Windows
     assert.equal(entry.causeCode, "ENOENT");
 });
 
