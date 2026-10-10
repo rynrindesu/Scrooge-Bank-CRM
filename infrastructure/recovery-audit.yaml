@@ -1,0 +1,180 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Confirmed Cognito password recovery evidence for the existing user pool.
+Parameters:
+  UserPoolId:
+    Type: String
+  WebClientId:
+    Type: String
+  ConsumerRoleName:
+    Type: String
+    Default: ''
+    Description: Existing user-service ECS task role (not its execution role).
+  ConsumerUserName:
+    Type: String
+    Default: ''
+    Description: Optional existing local development IAM user that runs user-service.
+Conditions:
+  HasConsumerRole: !Not [!Equals [!Ref ConsumerRoleName, '']]
+  HasConsumerUser: !Not [!Equals [!Ref ConsumerUserName, '']]
+Resources:
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+  RecoveryQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      VisibilityTimeout: 60
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 5
+  ConfirmationLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+  ConfirmationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: RecordRecoveryConfirmation
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt RecoveryQueue.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt ConfirmationLog.Arn
+  QueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref RecoveryQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: OnlyConfirmationFunctionPublishes
+            Effect: Deny
+            Principal: '*'
+            Action: sqs:SendMessage
+            Resource: !GetAtt RecoveryQueue.Arn
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn: !GetAtt ConfirmationRole.Arn
+          - Sid: RequireTLS
+            Effect: Deny
+            Principal: '*'
+            Action: sqs:*
+            Resource: !GetAtt RecoveryQueue.Arn
+            Condition:
+              Bool: {aws:SecureTransport: 'false'}
+  RecoveryConfirmation:
+    Type: AWS::Lambda::Function
+    DependsOn: QueuePolicy
+    Properties:
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Timeout: 5
+      MemorySize: 128
+      Role: !GetAtt ConfirmationRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref ConfirmationLog
+      Environment:
+        Variables:
+          RECOVERY_QUEUE_URL: !Ref RecoveryQueue
+          EXPECTED_POOL_ID: !Ref UserPoolId
+          EXPECTED_CLIENT_ID: !Ref WebClientId
+      Code:
+        ZipFile: |
+          'use strict';
+          const {SQSClient,SendMessageCommand}=require('@aws-sdk/client-sqs');
+          const client=new SQSClient({maxAttempts:1});
+          const uuid=value=>typeof value==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+          exports.handler=async(event,context)=>{
+            // Admin-created accounts also use ConfirmForgotPassword for recovery.
+            // Sign-up and initial temporary-password replacement are not recovery.
+            if(event.triggerSource!=='PostConfirmation_ConfirmForgotPassword') return event;
+            if(event.userPoolId!==process.env.EXPECTED_POOL_ID ||
+                event.callerContext?.clientId!==process.env.EXPECTED_CLIENT_ID ||
+                !uuid(event.request?.userAttributes?.sub) || !uuid(context.awsRequestId))
+              throw new Error('RecoveryConfirmationScopeMismatch');
+            const record={version:1,eventId:context.awsRequestId,event:'PASSWORD_RESET',
+              userPoolId:event.userPoolId,clientId:event.callerContext.clientId,
+              userId:event.request.userAttributes.sub,occurredAt:new Date().toISOString()};
+            // Minimal backup evidence for a failed queue publish. NEVER log event,
+            // clientMetadata, email, username, password, tokens or recovery code.
+            console.info(JSON.stringify({recoveryConfirmation:record}));
+            try {
+              await client.send(new SendMessageCommand({QueueUrl:process.env.RECOVERY_QUEUE_URL,
+                MessageBody:JSON.stringify(record)}),{abortSignal:AbortSignal.timeout(2500)});
+            } catch {
+              throw new Error('RecoveryConfirmationDeliveryFailed');
+            }
+            return event;
+          };
+  CognitoInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RecoveryConfirmation
+      Action: lambda:InvokeFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}
+  ConsumerPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Receive confirmed recovery evidence; cannot publish or purge the queue.
+      Roles: !If [HasConsumerRole, [!Ref ConsumerRoleName], !Ref AWS::NoValue]
+      Users: !If [HasConsumerUser, [!Ref ConsumerUserName], !Ref AWS::NoValue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+            Resource: !GetAtt RecoveryQueue.Arn
+  FailedDeliveryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Recovery confirmations in DLQ require investigation and redelivery; do not discard them.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{Name: QueueName, Value: !GetAtt DeadLetterQueue.QueueName}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+  TriggerErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Recovery confirmation trigger failed; inspect sanitized confirmation backup in its log group.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref RecoveryConfirmation}]
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+Outputs:
+  RecoveryConfirmationFunctionArn:
+    Value: !GetAtt RecoveryConfirmation.Arn
+  RecoveryAuditQueueUrl:
+    Value: !Ref RecoveryQueue
+  RecoveryAuditDeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue
+  RecoveryAuditConsumerPolicyArn:
+    Value: !Ref ConsumerPolicy
+  RecoveryConfirmationLogGroup:
+    Value: !Ref ConfirmationLog

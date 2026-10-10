@@ -85,10 +85,11 @@ function toCaller(payload, serviceClientIds) {
 function cached(check, ttlSeconds) {
     const cache = new Map();
     return async (userId, ctx) => {
-        const hit = cache.get(userId);
+        const key = `${userId}:${ctx?.payload?.iat ?? ""}:${ctx?.payload?.auth_time ?? ""}`;
+        const hit = cache.get(key);
         if (hit && hit.expiresAt > Date.now()) return hit.active;
         const active = Boolean(await check(userId, ctx));
-        cache.set(userId, {
+        cache.set(key, {
             active,
             expiresAt: Date.now() + ttlSeconds * 1000,
         });
@@ -108,12 +109,17 @@ function remoteUserStatusCheck({ baseUrl } = {}) {
             "USER_SERVICE_URL is not set (needed to check whether users are Active)",
         );
     const { callService } = require("../http-client");
-    return async (userId) => {
+    return async (userId, ctx) => {
         try {
             const { data } = await callService(
                 `${url.replace(/\/+$/, "")}/api/users/${encodeURIComponent(userId)}`,
             );
-            return Boolean(data && data.status === "Active");
+            const cutoff = Number(data?.tokensValidAfter || 0);
+            const issuedAt = ctx?.payload?.iat;
+            return Boolean(data && data.status === "Active" && !data.authSyncPending &&
+                Number.isInteger(issuedAt) && issuedAt > cutoff &&
+                (!(Number(data.credentialsValidAfter || 0) > 0) ||
+                    (Number.isInteger(ctx?.payload?.auth_time) && ctx.payload.auth_time > Number(data.credentialsValidAfter))));
         } catch (err) {
             if (err instanceof AppError && err.code === "NOT_FOUND")
                 return false;
@@ -190,7 +196,7 @@ function authenticate(options = {}) {
 
             if (!caller.role)
                 throw new AppError("FORBIDDEN", "Your account has no CRM role");
-            if (!(await checkActive(caller.userId, { req }))) {
+            if (!(await checkActive(caller.userId, { req, payload }))) {
                 throw new AppError(
                     "UNAUTHENTICATED",
                     "Your account is disabled",
