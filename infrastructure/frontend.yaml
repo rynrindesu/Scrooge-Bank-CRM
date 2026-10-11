@@ -60,6 +60,7 @@ Resources:
         Comment: Scrooge Global Bank CRM frontend
         DefaultRootObject: index.html
         HttpVersion: http2
+        IPV6Enabled: true
         PriceClass: PriceClass_200
         Aliases: !If
           - HasCustomDomain
@@ -130,6 +131,18 @@ Resources:
         HostedZoneId: Z2FDTNDATAQYW2
         EvaluateTargetHealth: false
 
+  FrontendDnsRecordIpv6:
+    Condition: HasCustomDomain
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: AAAA
+      AliasTarget:
+        DNSName: !GetAtt FrontendDistribution.DomainName
+        HostedZoneId: Z2FDTNDATAQYW2
+        EvaluateTargetHealth: false
+
 Outputs:
   BucketName:
     Description: S3 bucket for built frontend files.
@@ -146,3 +159,11 @@ Outputs:
     Value: !GetAtt FrontendDistribution.DomainName
     Export:
       Name: crm-frontend-DistributionDomainName
+  AppUrl:
+    Description: Preferred HTTPS URL for the frontend.
+    Value: !If
+      - HasCustomDomain
+      - !Sub https://${DomainName}
+      - !Sub https://${FrontendDistribution.DomainName}
+    Export:
+      Name: crm-frontend-AppUrl
