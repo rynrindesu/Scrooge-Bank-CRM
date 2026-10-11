@@ -1,0 +1,182 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CRM shared Cognito identity layer. Deploy once with the infrastructure owner.
+Parameters:
+  RecoveryAuditFunctionArn:
+    Type: String
+    Default: ''
+    Description: RecoveryConfirmationFunctionArn output from recovery-audit.yaml; empty leaves the trigger disabled.
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, test, prod]
+  CreateTaskPolicy:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Set false when the deployer cannot create IAM policies; an infrastructure owner can enable it later.
+  DomainPrefix:
+    Type: String
+    Description: Globally unique prefix in this region; lowercase letters, digits and hyphens.
+    AllowedPattern: '[a-z0-9][a-z0-9-]{1,61}[a-z0-9]'
+  CallbackUrl:
+    Type: String
+    Default: http://localhost:5173/auth/callback
+    AllowedPattern: 'https://.+|http://localhost:[0-9]+/.*'
+  LogoutUrl:
+    Type: String
+    Default: http://localhost:5173/
+    AllowedPattern: 'https://.+|http://localhost:[0-9]+/.*'
+  SignInUrl:
+    Type: String
+    Default: http://localhost:5173/
+    Description: CRM entry page linked in invitations. Use the deployed frontend HTTPS URL for remote users.
+    AllowedPattern: '(https://|http://localhost:)[^<>"\s\x27]+'
+Conditions:
+  HasRecoveryAudit: !Not [!Equals [!Ref RecoveryAuditFunctionArn, '']]
+  ShouldCreateTaskPolicy: !Equals [!Ref CreateTaskPolicy, 'true']
+Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub crm-${Environment}-users
+      UserPoolTier: LITE
+      LambdaConfig: !If
+        - HasRecoveryAudit
+        - PostConfirmation: !Ref RecoveryAuditFunctionArn
+        - !Ref AWS::NoValue
+      UsernameConfiguration:
+        CaseSensitive: false
+      AliasAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          # The user service requires email on every account creation. Keeping it
+          # optional here lets the app client exclude email from write access.
+          Required: false
+          Mutable: true
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+        InviteMessageTemplate:
+          EmailSubject: Set up your Scrooge CRM account
+          EmailMessage: !Sub |
+            <p>You have been invited to Scrooge CRM. Your account has already been created.</p>
+            <p><a href="${SignInUrl}">Open Scrooge CRM to set up your account</a><br />
+            If the link does not open, visit: ${SignInUrl}</p>
+            <p><strong>Username:</strong> {username}<br />
+            You can also sign in using the email address that received this invitation.<br />
+            <strong>Temporary password:</strong> {####}</p>
+            <ol>
+              <li>Open the CRM link above and click <strong>Sign in with Cognito</strong>.</li>
+              <li>Enter your username or email and the temporary password above.</li>
+              <li>Choose your own password when prompted.</li>
+              <li>Scan the setup QR code with Microsoft Authenticator or another authenticator app, then enter its six-digit code.</li>
+            </ol>
+            <p>Your temporary password expires after 7 days. If it expires or you cannot open the CRM link, contact the Admin who invited you.</p>
+            <p>Keep this invitation and your authenticator setup details private.</p>
+      MfaConfiguration: 'ON'
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 7
+      UserPoolTags:
+        Project: CS301-CRM
+        Environment: !Ref Environment
+  WebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub crm-${Environment}-web
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, aws.cognito.signin.user.admin]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Ref CallbackUrl]
+      LogoutURLs: [!Ref LogoutUrl]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      AccessTokenValidity: 15
+      IdTokenValidity: 15
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+      ReadAttributes: [email, email_verified]
+      # Prevent browser-side changes to the managed email/profile identity.
+      WriteAttributes: [nickname]
+  Domain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Ref DomainPrefix
+      ManagedLoginVersion: 1
+  RootAdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref UserPool
+      GroupName: RootAdmin
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref UserPool
+      GroupName: Admin
+  AgentGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      UserPoolId: !Ref UserPool
+      GroupName: Agent
+  InternalResourceServer:
+    Type: AWS::Cognito::UserPoolResourceServer
+    Properties:
+      UserPoolId: !Ref UserPool
+      Identifier: crm
+      Name: CRM internal APIs
+      Scopes:
+        - ScopeName: internal
+          ScopeDescription: Service-to-service active-user checks
+  UserServiceCognitoPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Condition: ShouldCreateTaskPolicy
+    Properties:
+      Description: Attach to the user-service ECS task role, not the execution role.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - cognito-idp:AdminCreateUser
+              - cognito-idp:AdminGetUser
+              - cognito-idp:AdminAddUserToGroup
+              - cognito-idp:AdminDisableUser
+              - cognito-idp:AdminUserGlobalSignOut
+            Resource: !GetAtt UserPool.Arn
+          - Effect: Allow
+            Action: cloudtrail:LookupEvents
+            # LookupEvents does not support resource-level permissions.
+            Resource: '*'
+Outputs:
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolArn:
+    Value: !GetAtt UserPool.Arn
+  WebClientId:
+    Value: !Ref WebClient
+  CognitoDomain:
+    Value: !Sub https://${DomainPrefix}.auth.${AWS::Region}.amazoncognito.com
+  TokenUrl:
+    Value: !Sub https://${DomainPrefix}.auth.${AWS::Region}.amazoncognito.com/oauth2/token
+  UserServicePolicyArn:
+    Condition: ShouldCreateTaskPolicy
+    Value: !Ref UserServiceCognitoPolicy

@@ -2,7 +2,7 @@
 -- infrastructure/sql/setup-schemas.sql
 -- Run ONCE as the Aurora admin user, after the crm-database stack is deployed.
 -- Creates, for each service: its schema, its database user (<schema>_svc),
--- its audit_log table, and the grants.
+-- its audit_log table, and the grants (users tables are owned by service migrations).
 --
 -- Contains NO passwords. Roles are created without one; set each password
 -- separately from its Secrets Manager secret (see set-passwords.sql), and
@@ -10,30 +10,15 @@
 --
 -- Rules this enforces:
 --   * each service user can only use its own schema
---   * each service user can create its own tables via migrations
---   * audit_log is owned by the admin; services may only INSERT and SELECT
---     , so audit rows can't be edited or deleted
+--   * users migrations use users_migrator -> users_owner; other services are unchanged
+--   * users.audit_log is owned by users_owner after service migrations;
+--     other audit tables remain administrator-owned. Runtime audit access is INSERT/SELECT.
 -- =====================================================================
 
 -- ---------- users ----------
-CREATE SCHEMA IF NOT EXISTS users;
-CREATE ROLE users_svc LOGIN;
-GRANT USAGE, CREATE ON SCHEMA users TO users_svc;
-ALTER ROLE users_svc SET search_path = users;
-
-CREATE TABLE IF NOT EXISTS users.audit_log (
-  log_id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  crud_action    text NOT NULL CHECK (crud_action IN ('Create', 'Read', 'Update', 'Delete')),
-  entity_id      text NOT NULL,
-  attribute_name text,
-  before_value   text,
-  after_value    text,
-  agent_id       text NOT NULL,
-  date_time      timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS audit_log_entity_idx ON users.audit_log (entity_id);
-CREATE INDEX IF NOT EXISTS audit_log_time_idx ON users.audit_log (date_time);
-GRANT INSERT, SELECT ON users.audit_log TO users_svc;
+-- psql resolves this relative to this file. This creates roles/schema only;
+-- user-service migrations are the sole source of its table definitions.
+\ir setup-users.sql
 
 -- ---------- clients ----------
 CREATE SCHEMA IF NOT EXISTS clients;

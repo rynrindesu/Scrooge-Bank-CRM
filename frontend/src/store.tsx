@@ -1,4 +1,6 @@
 import React, { createContext, useContext, useMemo, useReducer } from 'react'
+import * as auth from './api/users.js'
+import { canViewClient, scopeClientState } from './client-access.js'
 
 /* ------------------------------------------------------------------ *
  * Types — mirrors the data model in the Feature 1–6 specifications
@@ -22,6 +24,7 @@ export type VerificationStatus = 'Pending' | 'Verified' | 'Rejected'
 export type ClientStatus = 'Active' | 'Deactivated'
 
 export interface Client {
+  createdBy?: string // Immutable creator; absent on legacy records with unknown ownership.
   id: string
   agentId: string
   firstName: string
@@ -235,7 +238,7 @@ export type ClientDocumentSource = 'ManualUpload' | 'AutofillExtraction' | 'Clie
 export type VerifyClientResult = { ok: true; status: 'Verified' } | { ok: false; status: 'Rejected' | 'Pending'; reason: string }
 export const VERIFY_DURATION_MS = 1400
 
-export type NewClientInput = Omit<Client, 'id' | 'createdAt' | 'verificationStatus' | 'status'> & { status?: ClientStatus; verificationStatus?: VerificationStatus }
+export type NewClientInput = Omit<Client, 'createdBy' | 'id' | 'createdAt' | 'verificationStatus' | 'status'> & { status?: ClientStatus; verificationStatus?: VerificationStatus }
 export interface CreateClientOptions {
   source: ClientDocumentSource
   idempotencyKey?: string // Feature 6 passes one derived from the job; manual entry gets one generated from the submission
@@ -641,7 +644,7 @@ const hoursAgo = (h: number) => new Date(Date.now() - h * 3600 * 1000).toISOStri
 const initialState: State = {
   currentUserId: null,
   users: seedUsers,
-  clients: seedClients.map((client) => ({ ...client, ...seedClientDetails[client.id] })),
+  clients: seedClients.map((client) => ({ ...client, createdBy: client.agentId, ...seedClientDetails[client.id] })),
   accounts: seedAccounts,
   transactions: seedTxns,
   // basedOnAccountCount mirrors each client's active (Open) accounts in the seed data
@@ -699,7 +702,7 @@ const initialState: State = {
 }
 
 type Action =
-  | { t: 'login'; userId: string }
+  | { t: 'login'; user: User }
   | { t: 'logout' }
   | { t: 'log'; entry: Omit<AuditEntry, 'id' | 'timestamp' | 'actorId' | 'actorName'> }
   | { t: 'mutate'; fn: (s: State) => Partial<State> }
@@ -710,7 +713,7 @@ const nextId = (prefix: string, n: number) => `${prefix}-${n}`
 function reducer(state: State, action: Action): State {
   switch (action.t) {
     case 'login':
-      return { ...state, currentUserId: action.userId }
+      return { ...state, currentUserId: action.user.id, users: [action.user, ...state.users.filter((u) => u.id !== action.user.id)] }
     case 'logout':
       return { ...state, currentUserId: null }
     case 'log': {
@@ -740,9 +743,13 @@ function reducer(state: State, action: Action): State {
 interface Store {
   state: State
   currentUser: User | null
-  login: (username: string) => User | null
-  logout: () => void
-  logAuthFailure: (username: string, reason: string) => void
+  login: () => Promise<void>
+  completeLogin: () => Promise<void>
+  logout: () => Promise<void>
+  updateMyProfile: (input: { firstName: string; lastName: string }) => Promise<{ firstName: string; lastName: string }>
+  changeMyPassword: (currentPassword: string, newPassword: string) => Promise<void>
+  sessionError: string
+  sessionNotice: string
   log: (e: Omit<AuditEntry, 'id' | 'timestamp' | 'actorId' | 'actorName'>) => void
 
   createUser: (u: Omit<User, 'id' | 'createdAt' | 'status'>) => void
@@ -797,22 +804,19 @@ if (import.meta.hot) import.meta.hot.data.storeContext = Ctx
 let counter = 500
 const gen = () => ++counter
 
-/* Persistence — data is shared by every tab through localStorage; the signed-in user stays per tab (sessionStorage) */
+/* Prototype data persists; authentication is verified by the API and stays in memory. */
 const STORAGE_KEY = 'scrooge-crm-state-v6' // bump when seed data changes
-const USER_KEY = 'scrooge-crm-user'
 type SavedState = { state: Omit<State, 'currentUserId'>; counter: number }
 function loadSavedState(base: State): State {
   try {
-    // A refresh (⌘R) starts again from the seed data; a new tab picks up the shared saved data
-    const isReload = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload'
-    const raw = isReload ? null : localStorage.getItem(STORAGE_KEY)
+    // Preserve creator information across reloads. Never infer legacy ownership from assignment.
+    const raw = localStorage.getItem(STORAGE_KEY)
     const saved = raw ? (JSON.parse(raw) as SavedState) : null
     if (saved) counter = Math.max(counter, saved.counter ?? 0) // keep generated IDs unique after a reload
     const s: State = saved ? { ...base, ...saved.state } : base
-    const userId = sessionStorage.getItem(USER_KEY)
     return {
       ...s,
-      currentUserId: s.users.some((u) => u.id === userId) ? userId : null,
+      currentUserId: null,
       // timers don't survive a reload, so in-flight runs are cleared rather than left spinning
       riskJob: s.riskJob?.status === 'running' ? null : s.riskJob,
       riskRecalcs: Object.fromEntries(Object.entries(s.riskRecalcs).filter(([, r]) => r.status !== 'running')),
@@ -1084,8 +1088,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const { currentUserId, ...rest } = state
       const raw = JSON.stringify({ state: rest, counter } satisfies SavedState)
       if (localStorage.getItem(STORAGE_KEY) !== raw) localStorage.setItem(STORAGE_KEY, raw)
-      if (currentUserId) sessionStorage.setItem(USER_KEY, currentUserId)
-      else sessionStorage.removeItem(USER_KEY)
+      sessionStorage.removeItem('scrooge-crm-user') // discard the old demo login
     } catch { /* storage unavailable — the app still works in memory */ }
   }, [state])
   React.useEffect(() => {
@@ -1100,7 +1103,86 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
   }, [])
-  const currentUser = state.users.find((u) => u.id === state.currentUserId) ?? null
+  // Keep verified identity separate from editable prototype user records.
+  const [currentUser, setCurrentUser] = React.useState<User | null>(null)
+  const [sessionError, setSessionError] = React.useState('')
+  const [sessionNotice, setSessionNotice] = React.useState(() => {
+    try {
+      const notice = sessionStorage.getItem('crm.authNotice')
+      return notice === 'password-changed' ? 'Password changed. Sign in again with your new password.' : ''
+    } catch { return '' }
+  })
+  React.useEffect(() => { try { sessionStorage.removeItem('crm.authNotice') } catch { /* optional notice only */ } }, [])
+  const sessionGeneration = React.useRef(0)
+  const acceptUser = React.useCallback((user: ReturnType<typeof auth.toExistingUi>) => {
+    setCurrentUser(user)
+    setSessionError('')
+    setSessionNotice('')
+    dispatch({ t: 'login', user })
+  }, [])
+  const completeLogin = React.useCallback(async () => {
+    acceptUser(auth.toExistingUi(await auth.finishLogin()))
+  }, [acceptUser])
+  const logout = React.useCallback(async () => {
+    await auth.logout()
+    sessionGeneration.current += 1
+    setCurrentUser(null)
+    dispatch({ t: 'logout' })
+  }, [])
+  const updateMyProfile = React.useCallback(async (input: { firstName: string; lastName: string }) => {
+    const generation = sessionGeneration.current
+    const user = await auth.updateMe({ firstName: input.firstName, lastName: input.lastName })
+    if (generation !== sessionGeneration.current) throw new Error('Your session ended. Sign in again.')
+    acceptUser(auth.toExistingUi(user))
+    return { firstName: user.firstName, lastName: user.lastName }
+  }, [acceptUser])
+  const changeMyPassword = React.useCallback(async (currentPassword: string, newPassword: string) => {
+    try {
+      const result = await auth.changePassword(currentPassword, newPassword)
+      sessionGeneration.current += 1
+      setCurrentUser(null)
+      dispatch({ t: 'logout' })
+      setSessionError('')
+      setSessionNotice('Password changed. Sign in again with your new password.')
+      // Only a fixed message marker is persisted; never passwords or tokens.
+      try { sessionStorage.setItem('crm.authNotice', 'password-changed') } catch { /* local notice still works */ }
+      if (result.logoutUrl) location.assign(result.logoutUrl)
+    } catch (error) {
+      const status = (error as { status?: number }).status
+      if (!status || status >= 500) {
+        auth.clearSession()
+        sessionGeneration.current += 1
+        setCurrentUser(null)
+        dispatch({ t: 'logout' })
+        setSessionError('The password change could not be confirmed. Try signing in with your new password, or use password recovery.')
+      }
+      throw error
+    }
+  }, [])
+  React.useEffect(() => {
+    if (!currentUser) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+    const renew = async () => {
+      const generation = sessionGeneration.current
+      try {
+        const user = await auth.refreshSession()
+        if (!cancelled && generation === sessionGeneration.current) {
+          acceptUser(auth.toExistingUi(user))
+          timer = setTimeout(renew, auth.sessionRefreshDelay())
+        }
+      } catch {
+        if (!cancelled && generation === sessionGeneration.current) {
+          sessionGeneration.current += 1
+          setCurrentUser(null)
+          dispatch({ t: 'logout' })
+          setSessionError('Your session ended. Please sign in again.')
+        }
+      }
+    }
+    timer = setTimeout(renew, auth.sessionRefreshDelay())
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [currentUser?.id, acceptUser])
   // The analysis finishes after a delay, so it reads the latest state rather than a stale closure
   const stateRef = React.useRef(state)
   stateRef.current = state
@@ -1163,8 +1245,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     // Client service — createClientRecord(): the one place a client is validated and created, whichever path calls it
     const createClientRecord = (c: NewClientInput, options: CreateClientOptions): CreateClientResult => {
+      if (!currentUser) return { ok: false, error: 'Sign in before creating a client.' }
       // Idempotency: the same submission (same key) returns the client it already created instead of inserting again
-      const key = options.idempotencyKey ?? `client-${hashKey([c.email, c.phone, c.nric, c.firstName, c.lastName].join('|').toLowerCase())}`
+      const key = `${currentUser.id}:${options.idempotencyKey ?? `client-${hashKey([c.email, c.phone, c.nric, c.firstName, c.lastName].join('|').toLowerCase())}`}`
       const replay = clientIdempotency.current.get(key)
       if (replay) return { ok: true, clientId: replay, replayed: true }
 
@@ -1178,7 +1261,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       dispatch({
         t: 'mutate',
         fn: (s) => ({
-          clients: [...s.clients, { ...c, email: c.email.trim(), phone: c.phone.trim(), id, status: c.status ?? 'Active', verificationStatus: 'Pending', createdAt }],
+          clients: [...s.clients, { ...c, createdBy: currentUser.id, email: c.email.trim(), phone: c.phone.trim(), id, status: c.status ?? 'Active', verificationStatus: 'Pending', createdAt }],
           docs: d ? [{ docId: nextId('DOC', 3000 + gen()), clientId: id, docType: d.docType, status: d.status, confidenceScore: d.confidenceScore, extractedData: d.extractedData, uploadedBy: d.uploadedBy, uploadedAt: d.uploadedAt, source: options.source }, ...s.docs] : s.docs,
         }),
       })
@@ -1225,22 +1308,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
 
     return {
-      state,
+      state: scopeClientState(state, currentUser) as State,
       currentUser,
-      login: (username) => {
-        const u = state.users.find((x) => x.username === username)
-        if (!u || u.status !== 'active') return null
-        dispatch({ t: 'login', userId: u.id })
-        dispatch({ t: 'log', entry: { action: 'USER_LOGIN', category: 'AUTH', target: u.id, detail: `mfa=${u.mfaEnabled ? 'passed' : 'not-enrolled'}` } })
-        return u
-      },
-      logAuthFailure: (username, reason) => {
-        dispatch({ t: 'log', entry: { action: 'AUTH_LOGIN_FAILED', category: 'AUTH', target: username || '—', detail: `reason=${reason}` } })
-      },
-      logout: () => {
-        dispatch({ t: 'log', entry: { action: 'USER_LOGOUT', category: 'AUTH', target: state.currentUserId ?? '—' } })
-        dispatch({ t: 'logout' })
-      },
+      login: auth.login,
+      completeLogin,
+      logout,
+      updateMyProfile,
+      changeMyPassword,
+      sessionError,
+      sessionNotice,
       log,
 
       createUser: (u) => {
@@ -1266,7 +1342,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       createClientRecord,
       updateClient: (id, patch) => {
+        if (Object.prototype.hasOwnProperty.call(patch, 'createdBy')) return { ok: false, error: 'The original creator cannot be changed.' }
         const prev = stateRef.current.clients.find((c) => c.id === id)
+        if (!canViewClient(currentUser, prev)) return { ok: false, error: 'Client unavailable.' }
         if (prev) {
           const merged = { ...prev, ...patch }
           const changedFields = (Object.keys(patch) as ClientFieldKey[]).filter((k) => ['firstName', 'lastName', 'dob', 'gender', 'email', 'phone', 'address', 'city', 'state', 'country', 'postalCode'].includes(k))
@@ -1626,7 +1704,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         log({ action: 'ONBOARDING_DISCARDED', category: 'ONBOARDING', target: jobId, detail: `previousStatus=${job.status} discardedBy=${currentUser?.id ?? '—'} — no client created` })
       },
     }
-  }, [state, currentUser])
+  }, [state, currentUser, completeLogin, logout, updateMyProfile, changeMyPassword, sessionError, sessionNotice])
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>
 }

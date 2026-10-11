@@ -1,0 +1,37 @@
+# Local-only test environment for the crm-extraction Lambda (IDT-104).
+# Temporary until the team has a shared docker-compose.yml.
+#
+#   npm run test-env:up --workspace crm-extraction     (start; used by test:integration)
+#   npm run test-env:down --workspace crm-extraction   (stop and wipe)
+#
+# - postgres: the team's infrastructure/sql/setup-schemas.sql + local-passwords.sql,
+#   then documents-service/migrations applied as documents_svc. Fresh on every start.
+# - s3: Adobe S3Mock as the local stand-in for S3 (the ticket's MinIO no longer
+#   publishes Docker images). Creates the crm-client-documents-local bucket on start.
+# Passwords here are local dummies, never used in AWS.
+name: crm-extraction-test
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: localdev
+    ports:
+      - "5432:5432"
+    volumes:
+      - ../../../../infrastructure/sql/setup-schemas.sql:/docker-entrypoint-initdb.d/01-setup.sql:ro
+      - ../../../../infrastructure/sql/local-passwords.sql:/docker-entrypoint-initdb.d/02-passwords.sql:ro
+      - ./03-migrate-documents.sh:/docker-entrypoint-initdb.d/03-migrate-documents.sh:ro
+      - ../../../migrations:/migrations/documents:ro
+    healthcheck:
+      # 127.0.0.1, not the socket: during init the server only listens on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      retries: 30
+
+  s3:
+    image: adobe/s3mock:5.2.3
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: crm-client-documents-local
+    ports:
+      - "9090:9090"

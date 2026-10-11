@@ -1,0 +1,283 @@
+"use strict";
+/**
+ * runExtraction() with an in-memory job store instead of Postgres. The store
+ * applies the same status conditions as src/jobs.js and rolls back on errors like
+ * a transaction; audit rows are written by @crm/shared's real auditChanges().
+ * The real-database versions of these checks are in tests/integration/.
+ */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { auditChanges } = require("@crm/shared");
+const { runExtraction } = require("../../src/extraction");
+const { detectDocumentText } = require("../../src/textract");
+
+const IMAGES = path.join(__dirname, "..", "..", "fixtures", "images");
+const JOB_ID = "0a7c2f10-5d3e-4b8a-9c61-2e4f7a9b1c3d";
+const NRIC_PERSONAL_DATA = ["TAN", "KOW", "S1234567D", "1990-01-01", "01-01-1990"];
+
+function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front.png", bytes, textract, threshold = 90 } = {}) {
+    const key = `onboarding/${JOB_ID}/front.png`;
+    const db = {
+        job: {
+            job_id: JOB_ID,
+            doc_type: docType,
+            s3_object_key: key,
+            status,
+            extracted_fields: null,
+            overall_confidence: null,
+            extraction_error: null,
+        },
+        audit: [],
+    };
+    const update = (from, changes) => {
+        if (!db.job || db.job.status !== from) return false;
+        Object.assign(db.job, changes);
+        return true;
+    };
+    const jobs = {
+        findJob: async () => (db.job ? { ...db.job } : null),
+        markPending: async () => update("Open", { status: "ExtractionPending" }),
+        saveDraft: async (tx, id, { extractedFields, overallConfidence, status: s }) =>
+            update("ExtractionPending", {
+                extracted_fields: extractedFields,
+                overall_confidence: overallConfidence,
+                status: s,
+                extraction_error: null,
+            }),
+        markManualReview: async (tx, id, reason) =>
+            update("ExtractionPending", { status: "ManualReview", extraction_error: reason }),
+    };
+    const tx = {
+        query: async (sql, params) => {
+            assert.match(sql, /INSERT INTO .*audit_log/);
+            const [crud_action, entity_id, attribute_name, before_value, after_value, agent_id] = params;
+            db.audit.push({ crud_action, entity_id, attribute_name, before_value, after_value, agent_id });
+            return { rows: [{ log_id: String(db.audit.length) }], rowCount: 1 };
+        },
+    };
+    const deps = {
+        jobs,
+        query: async () => assert.fail("runExtraction should query through deps.jobs"),
+        withTransaction: async (fn) => {
+            const snapshot = structuredClone({ job: db.job, audit: db.audit });
+            try {
+                return await fn(tx);
+            } catch (err) {
+                db.job = snapshot.job;
+                db.audit = snapshot.audit;
+                throw err;
+            }
+        },
+        auditChanges,
+        getObjectBytes: async () => bytes ?? fs.readFileSync(path.join(IMAGES, image)),
+        detectDocumentText: textract ?? ((b) => detectDocumentText(b, { mode: "fixture" })),
+        settings: { confidenceThreshold: threshold },
+    };
+    return { db, deps, key };
+}
+
+const run = (w, receiveCount) =>
+    runExtraction("crm-client-documents-local", w.key, { deps: w.deps, receiveCount });
+const auditSummary = (db) => db.audit.map((a) => `${a.attribute_name}: ${a.before_value} -> ${a.after_value}`);
+const awsError = (name) => Object.assign(new Error(`${name} (simulated)`), { name });
+
+// ---------- Happy paths ----------
+
+test("NRIC: Open -> ExtractionPending -> ExtractionReady, with the draft and audit entries", async () => {
+    const w = world();
+    const result = await run(w);
+
+    assert.deepEqual(result, { outcome: "ExtractionReady", jobId: JOB_ID });
+    assert.equal(w.db.job.status, "ExtractionReady");
+    assert.equal(w.db.job.overall_confidence, 94.03);
+    assert.equal(w.db.job.extracted_fields.idNumber.value, "S1234567D");
+    assert.equal(w.db.job.extraction_error, null);
+    assert.deepEqual(auditSummary(w.db), [
+        "status: Open -> ExtractionPending",
+        "status: ExtractionPending -> ExtractionReady",
+        "overall_confidence: null -> 94.03",
+    ]);
+    for (const a of w.db.audit) {
+        assert.equal(a.crud_action, "Update");
+        assert.equal(a.entity_id, JOB_ID);
+        assert.equal(a.agent_id, "system:extraction");
+    }
+});
+
+test("Passport: below the threshold ends in ManualReview with the draft kept", async () => {
+    const w = world({ docType: "Passport", image: "passport-specimen.png" });
+    const result = await run(w);
+
+    assert.equal(result.outcome, "ManualReview");
+    assert.equal(w.db.job.overall_confidence, 82.55);
+    assert.equal(w.db.job.extracted_fields.passportNumber.value, "L898902C3");
+    assert.equal(w.db.job.extraction_error, null);
+});
+
+test("the threshold comes from settings (EXTRACTION_CONFIDENCE_THRESHOLD)", async () => {
+    const w = world({ docType: "Passport", image: "passport-specimen.png", threshold: 80 });
+    assert.equal((await run(w)).outcome, "ExtractionReady");
+});
+
+test("an ExtractionPending job (an SQS retry) continues without a second pending audit entry", async () => {
+    const w = world({ status: "ExtractionPending" });
+    assert.equal((await run(w)).outcome, "ExtractionReady");
+    assert.deepEqual(auditSummary(w.db), [
+        "status: ExtractionPending -> ExtractionReady",
+        "overall_confidence: null -> 94.03",
+    ]);
+});
+
+// ---------- Skips ----------
+
+test("a Discarded job is skipped and left unchanged", async () => {
+    const w = world({ status: "Discarded" });
+    const before = structuredClone(w.db.job);
+
+    const result = await run(w);
+
+    assert.equal(result.outcome, "skipped");
+    assert.deepEqual(w.db.job, before);
+    assert.equal(w.db.audit.length, 0);
+});
+
+test("the same event twice: second run is skipped, no errors, no duplicate audit entries", async () => {
+    const w = world();
+    await run(w);
+    const auditAfterFirst = w.db.audit.length;
+
+    const second = await run(w);
+
+    assert.equal(second.outcome, "skipped");
+    assert.equal(w.db.audit.length, auditAfterFirst);
+});
+
+test("a missing job is skipped", async () => {
+    const w = world();
+    w.db.job = null;
+    assert.equal((await run(w)).outcome, "skipped");
+});
+
+test("an object outside onboarding/{jobId}/ is ignored", async () => {
+    const w = world();
+    const result = await runExtraction("b", "manual/abc/front.png", { deps: w.deps });
+    assert.equal(result.outcome, "ignored");
+    assert.equal(w.db.job.status, "Open");
+});
+
+test("an upload that isn't the job's own document is skipped", async () => {
+    const w = world();
+    const result = await runExtraction("b", `onboarding/${JOB_ID}/other.png`, { deps: w.deps });
+    assert.equal(result.reason, "key mismatch");
+    assert.equal(w.db.job.status, "Open");
+});
+
+test("a job discarded while Textract was running keeps Discarded and gets no draft", async () => {
+    const w = world();
+    w.deps.detectDocumentText = async (b) => {
+        w.db.job.status = "Discarded"; // the agent discards mid-extraction
+        return detectDocumentText(b, { mode: "fixture" });
+    };
+
+    const result = await run(w);
+
+    assert.equal(result.outcome, "skipped");
+    assert.equal(w.db.job.status, "Discarded");
+    assert.equal(w.db.job.extracted_fields, null);
+});
+
+// ---------- Errors ----------
+
+test("an unsupported file type ends in ManualReview with extraction_error set", async () => {
+    const w = world({ bytes: Buffer.from("just some text, not an image") });
+    const result = await run(w);
+
+    assert.equal(result.outcome, "ManualReview");
+    assert.equal(w.db.job.status, "ManualReview");
+    assert.match(w.db.job.extraction_error, /Unsupported file type/);
+    assert.deepEqual(auditSummary(w.db).slice(1), [
+        "status: ExtractionPending -> ManualReview",
+        `extraction_error: null -> ${w.db.job.extraction_error}`,
+    ]);
+});
+
+test("a file over 5 MB is an extraction error", async () => {
+    const big = Buffer.alloc(5 * 1024 * 1024 + 1);
+    big.set([0xff, 0xd8, 0xff]);
+    const w = world({ bytes: big });
+    await run(w);
+    assert.equal(w.db.job.extraction_error, "File is larger than 5 MB");
+});
+
+test("a multi-page PDF is an extraction error", async () => {
+    const pdf = Buffer.from("%PDF-1.4\n1 0 obj << /Type /Page >>\n2 0 obj << /Type /Page >>\n/Type /Pages");
+    const w = world({ bytes: pdf });
+    await run(w);
+    assert.equal(w.db.job.extraction_error, "PDF must have exactly one page");
+});
+
+test("a document Textract can't read ends in ManualReview without retrying", async () => {
+    const w = world({ textract: async () => { throw awsError("BadDocumentException"); } });
+    const result = await run(w, 1);
+    assert.equal(result.outcome, "ManualReview");
+    assert.equal(w.db.job.extraction_error, "Textract could not read the document");
+});
+
+test("a temporary error is thrown for SQS to retry, then falls back on the third attempt", async () => {
+    const w = world({ textract: async () => { throw awsError("ThrottlingException"); } });
+
+    await assert.rejects(run(w, 1), { name: "ThrottlingException" });
+    assert.equal(w.db.job.status, "ExtractionPending");
+    await assert.rejects(run(w, 2), { name: "ThrottlingException" });
+    assert.equal(w.db.job.status, "ExtractionPending");
+
+    const third = await run(w, 3);
+
+    assert.equal(third.outcome, "ManualReview");
+    assert.equal(w.db.job.status, "ManualReview");
+    assert.equal(w.db.job.extraction_error, "Extraction failed after 3 attempts (ThrottlingException)");
+});
+
+// ---------- Transactions, audit and logging ----------
+
+test("draft, status and audit entries commit together: a failed audit write rolls back the draft", async () => {
+    const w = world();
+    let calls = 0;
+    w.deps.auditChanges = async (tx, entry) => {
+        calls += 1;
+        if (calls === 2) throw new Error("audit insert failed");
+        return auditChanges(tx, entry);
+    };
+
+    await assert.rejects(run(w, 1), /audit insert failed/);
+
+    assert.equal(w.db.job.status, "ExtractionPending");
+    assert.equal(w.db.job.extracted_fields, null);
+    assert.equal(w.db.job.overall_confidence, null);
+    assert.deepEqual(auditSummary(w.db), ["status: Open -> ExtractionPending"]);
+});
+
+test("audit entries never contain the extracted personal data", async () => {
+    const w = world();
+    await run(w);
+    const audited = JSON.stringify(w.db.audit);
+    for (const value of NRIC_PERSONAL_DATA) assert.ok(!audited.includes(value), `audit contains ${value}`);
+});
+
+test("logs contain the jobId but no ID numbers, names or dates of birth", async (t) => {
+    const lines = [];
+    const write = process.stdout.write.bind(process.stdout);
+    t.mock.method(process.stdout, "write", (chunk, ...rest) => {
+        lines.push(String(chunk));
+        return write(chunk, ...rest);
+    });
+
+    await run(world());
+    t.mock.restoreAll();
+
+    const logged = lines.join("");
+    assert.match(logged, new RegExp(JOB_ID));
+    for (const value of NRIC_PERSONAL_DATA) assert.ok(!logged.includes(value), `logs contain ${value}`);
+});
