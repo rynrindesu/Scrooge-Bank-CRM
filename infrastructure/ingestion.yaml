@@ -79,6 +79,12 @@ Parameters:
     Description: >
       api mode only: ARN of the secret holding the Cognito service client {"clientId","clientSecret"}
       (an output of cognito-service-client.yaml). When set, the Lambda may read it.
+  AlarmTopicArn:
+    Type: String
+    Default: ''
+    Description: >
+      Optional ARN of an SNS topic to notify when a message lands in crm-ingestion-dlq. Leave empty
+      and the alarm still changes state in CloudWatch, but nobody is told.
   LogRetentionDays:
     Type: Number
     Default: 14
@@ -91,12 +97,17 @@ Conditions:
   HasClientServiceUrl: !Not [!Equals [!Ref ClientServiceUrl, '']]
   HasCognitoTokenUrl: !Not [!Equals [!Ref CognitoTokenUrl, '']]
   HasServiceClientSecret: !Not [!Equals [!Ref ServiceClientSecretArn, '']]
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
 
 # Tells CloudFormation which AWS resources to create and how to configure them
 Resources:
   # ---------- Raw transaction files bucket ----------
+  # Retain the KMS key if the stack is deleted or the key is replaced.
+  # Deleting the key would make the encrypted raw files unreadable.
   RawBucketKey:
     Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       Description: Encrypts the raw transaction files in crm-ingestion-raw-<accountId>.
       EnableKeyRotation: true
@@ -120,10 +131,12 @@ Resources:
       TargetKeyId: !Ref RawBucketKey
 
   # Creates S3 bucket:
-  # Deleting the stack fails while the bucket still holds files, so the raw audit copies can't
-  # be lost by accident; empty the bucket first if you mean it.
+  # Retain the raw transaction files if the stack is deleted or the bucket is replaced.
+  # A retained bucket must be managed separately before recreating the stack with the same name.
   RawBucket:
     Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Sub 'crm-ingestion-raw-${AWS::AccountId}'
       BucketEncryption:
@@ -205,6 +218,25 @@ Resources:
         maxReceiveCount: 3
       Tags:
         - { Key: project, Value: crm }
+
+  # Alert when an ingestion message reaches the DLQ.
+  # Optionally notify the team through SNS when AlarmTopicArn is configured.
+  IngestionDeadLetterQueueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A message is in crm-ingestion-dlq. A run did not complete; check the Lambda logs, fix the cause, then re-trigger.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt IngestionDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 60 # seconds: the alarm looks at the highest queue depth in each 1-minute window
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching # an idle queue reports no data; that is not a problem
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
 
   # Provides EventBridge with permission to send messages to SQS queue.
   # The rule's ARN is built from its fixed name, which avoids a circular dependency.
@@ -394,6 +426,9 @@ Resources:
             Fn::ImportValue: !Sub '${DatabaseStackName}-TransactionsDbSecretArn'
           DB_POOL_MAX: '1'
           DB_SSL: 'true'
+          # This holds the secret's NAME, not its ARN, despite the variable name. The code passes it
+          # straight to Secrets Manager as the SecretId, which accepts a name or an ARN. The variable
+          # name is kept because the Lambda use it. Local runs use local:<ENV_VAR>.
           SFTP_SECRET_ARN: !Ref SftpSecretId
           RAW_BUCKET: !Ref RawBucket
           ACCOUNT_LOOKUP_MODE: !Ref AccountLookupMode
@@ -405,6 +440,11 @@ Resources:
       Tags:
         - { Key: project, Value: crm }
 
+  # Limitation: SQS cannot be capped below 2 concurrent invocations, but the function's reserved
+  # concurrency is 1 (so two runs never overlap). If a second message arrives during a run, that
+  # attempt is throttled and the message comes back after the 30-minute visibility timeout. It is
+  # delayed, not lost, but every throttled receive counts toward maxReceiveCount. The cap of 2
+  # only limits how many attempts SQS makes; it does not remove throttling.
   IngestionEventSourceMapping:
     Type: AWS::Lambda::EventSourceMapping
     Properties:
@@ -412,6 +452,8 @@ Resources:
       FunctionName: !Ref IngestionFunction
       BatchSize: 1
       Enabled: true
+      ScalingConfig:
+        MaximumConcurrency: 2
 
 # Exports the SQS queue URL for the Admin re-trigger endpoint.
 # Transaction Service uses INGESTION_QUEUE_URL and sqs:SendMessage
