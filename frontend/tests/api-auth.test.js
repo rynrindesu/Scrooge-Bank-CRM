@@ -32,7 +32,7 @@ test('login creates a matching PKCE challenge and redirects to the server-provid
     response = { authorizationUrl: 'https://login.example.com/oauth2/authorize' };
     await api.login();
     const saved = JSON.parse(storage.get('crm.oauth'));
-    assert.equal(calls[0].url, 'http://localhost:3001/api/auth/login');
+    assert.equal(calls[0].url, '/api/auth/login');
     assert.equal(calls[0].body.state, saved.state);
     assert.equal(calls[0].body.codeChallenge, createHash('sha256').update(saved.verifier).digest('base64url'));
     assert.equal(saved.verifier.length, 43);
@@ -79,7 +79,7 @@ test('refresh shares token rotation, and logout revokes using the fresh bearer t
     assert.ok(api.sessionRefreshDelay() > 800000);
     response = { logoutUrl: 'https://login.example.com/logout' };
     await api.logout();
-    assert.equal(calls[2].url, 'http://localhost:3001/api/auth/logout');
+    assert.equal(calls[2].url, '/api/auth/logout');
     assert.equal(calls[2].headers.Authorization, 'Bearer new-access');
     assert.deepEqual(redirects, [response.logoutUrl]);
     await assert.rejects(api.refreshSession(), /Sign in again/);
@@ -136,7 +136,7 @@ test('audit requests use the real session and preserve server filters and cursor
     callbackState(); await api.finishLogin();
     response = { items: [], pageSize: 25, nextCursor: null };
     assert.deepEqual(await api.listAudit('action=Update&cursor=abc'), response);
-    assert.equal(calls[1].url, 'http://localhost:3001/api/audit?action=Update&cursor=abc');
+    assert.equal(calls[1].url, '/api/audit?action=Update&cursor=abc');
     assert.equal(calls[1].headers.Authorization, 'Bearer access-test');
 });
 
@@ -144,7 +144,7 @@ test('self profile updates use the authenticated /me endpoint', async () => {
     callbackState(); await api.finishLogin();
     response = { ...user, firstName: 'Updated' };
     assert.equal((await api.updateMe({ firstName: 'Updated', lastName: 'User' })).firstName, 'Updated');
-    assert.equal(calls[1].url, 'http://localhost:3001/api/users/me');
+    assert.equal(calls[1].url, '/api/users/me');
     assert.equal(calls[1].method, 'PUT');
     assert.equal(calls[1].headers.Authorization, 'Bearer access-test');
     assert.deepEqual(calls[1].body, { firstName: 'Updated', lastName: 'User' });

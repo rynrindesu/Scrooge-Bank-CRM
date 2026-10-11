@@ -20,6 +20,11 @@ function useTheme() {
 
 type View = 'dashboard' | 'clients' | 'risk' | 'tasks' | 'users' | 'admins' | 'audit' | 'profile'
 
+function getClientRouteId() {
+  const match = window.location.pathname.match(/^\/clients\/([^/]+)$/)
+  return match ? decodeURIComponent(match[1]) : null
+}
+
 const NAV: { id: View; label: string; code: string; roles: ('root_admin' | 'admin' | 'agent')[] }[] = [
   { id: 'dashboard', label: 'Overview', code: '00', roles: ['root_admin', 'admin', 'agent'] },
   { id: 'clients', label: 'Clients & Accounts', code: '02', roles: ['root_admin', 'admin', 'agent'] },
@@ -38,7 +43,10 @@ function Login({ theme, toggle, pending = false, error = '', notice = '' }: { th
   const startLogin = async () => {
     setBusy(true)
     setErr('')
-    try { await login() }
+    try {
+      if (location.pathname !== '/') sessionStorage.setItem('crm.returnPath', location.pathname)
+      await login()
+    }
     catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to start sign-in. Please try again.')
       setBusy(false)
@@ -113,8 +121,9 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
       setSigningOut(false)
     }
   }
-  const [view, setView] = useState<View>('dashboard')
-  const [clientTarget, setClientTarget] = useState<{ clientId: string; from: 'risk' | 'tasks'; interactionId?: string } | null>(null)
+  const initialClientId = getClientRouteId()
+  const [view, setView] = useState<View>(() => initialClientId ? 'clients' : 'dashboard')
+  const [clientTarget, setClientTarget] = useState<{ clientId: string; from?: 'risk' | 'tasks'; interactionId?: string } | null>(() => initialClientId ? { clientId: initialClientId } : null)
   const [riskAgentTarget, setRiskAgentTarget] = useState<string | null>(null)
   const [riskFocusTarget, setRiskFocusTarget] = useState<string | null>(null)
   const viewChurnDetails = (clientId: string) => { setRiskFocusTarget(clientId); setView('risk') }
@@ -196,7 +205,9 @@ function Gate() {
     let cancelled = false
     completeLogin().then(() => {
       if (!cancelled) {
-        history.replaceState({}, '', '/')
+        const returnPath = sessionStorage.getItem('crm.returnPath') || '/'
+        sessionStorage.removeItem('crm.returnPath')
+        history.replaceState({}, '', returnPath)
         setPending(false)
       }
     }).catch((e) => {

@@ -1,6 +1,6 @@
 // Authentication, Admin Management and Agent Management use these real API calls.
 // Access/refresh tokens remain in memory; reload requires sign-in again.
-const base = (import.meta.env?.VITE_API_URL || 'http://localhost:3001').replace(/\/$/, '');
+const base = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '');
 let accessToken = null;
 let refreshToken = null;
 let expiresAt = 0;

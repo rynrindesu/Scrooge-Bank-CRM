@@ -10,11 +10,16 @@ Parameters:
     Type: String
     Default: ''
     Description: Optional ACM certificate ARN. The certificate must be in us-east-1.
+  HostedZoneId:
+    Type: String
+    Default: ''
+    Description: Optional Route 53 hosted zone ID for the frontend domain.
 
 Conditions:
   HasCustomDomain: !And
     - !Not [!Equals [!Ref DomainName, '']]
     - !Not [!Equals [!Ref CertificateArn, '']]
+    - !Not [!Equals [!Ref HostedZoneId, '']]
 
 Resources:
   FrontendBucket:
@@ -55,7 +60,7 @@ Resources:
         Comment: Scrooge Global Bank CRM frontend
         DefaultRootObject: index.html
         HttpVersion: http2
-        PriceClass: PriceClass_100
+        PriceClass: PriceClass_200
         Aliases: !If
           - HasCustomDomain
           - - !Ref DomainName
@@ -78,10 +83,8 @@ Resources:
             - GET
             - HEAD
             - OPTIONS
-          ForwardedValues:
-            QueryString: false
-            Cookies:
-              Forward: none
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
         CustomErrorResponses:
           - ErrorCode: 403
             ResponseCode: 200
@@ -115,19 +118,31 @@ Resources:
               StringEquals:
                 AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}
 
+  FrontendDnsRecord:
+    Condition: HasCustomDomain
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt FrontendDistribution.DomainName
+        HostedZoneId: Z2FDTNDATAQYW2
+        EvaluateTargetHealth: false
+
 Outputs:
-  FrontendBucketName:
+  BucketName:
     Description: S3 bucket for built frontend files.
     Value: !Ref FrontendBucket
     Export:
       Name: crm-frontend-BucketName
-  CloudFrontDistributionId:
+  DistributionId:
     Description: CloudFront distribution ID for cache invalidation.
     Value: !Ref FrontendDistribution
     Export:
       Name: crm-frontend-DistributionId
-  CloudFrontDomainName:
+  DistributionDomainName:
     Description: CloudFront URL for the deployed frontend.
     Value: !GetAtt FrontendDistribution.DomainName
     Export:
-      Name: crm-frontend-DomainName
+      Name: crm-frontend-DistributionDomainName

@@ -71,16 +71,17 @@ aws cloudformation deploy `
   --region ap-southeast-1
 ```
 
-Get the stack outputs, build the app, upload the files, and invalidate the CloudFront shell:
+Build and deploy the app using the stack outputs:
 
 ```powershell
-aws cloudformation describe-stacks --stack-name crm-frontend --query "Stacks[0].Outputs"
-npm run build --workspace frontend
-aws s3 sync frontend/dist s3://<frontend-bucket-name> --delete
-aws cloudfront create-invalidation --distribution-id <distribution-id> --paths /index.html
+bash frontend/scripts/deploy.sh
 ```
 
-The S3 bucket is private. CloudFront reads it through Origin Access Control. The CloudFormation stack also maps 403 and 404 responses to `index.html` so client-side routes survive a browser refresh.
+The script reads `BucketName` and `DistributionId` from the `crm-frontend` stack. Hashed assets receive one-year immutable caching; `index.html` receives `no-cache` and is invalidated after upload.
+
+The S3 bucket is private. CloudFront reads it through Origin Access Control. The CloudFormation stack also maps 403 and 404 responses to `index.html` so client-side routes such as `/clients/123` survive a browser refresh.
+
+The default deployment uses CloudFront's generated HTTPS domain. A custom domain can be enabled later by redeploying `infrastructure/frontend.yaml` with `DomainName`, `CertificateArn` from `us-east-1`, and `HostedZoneId` supplied.
 
 ## Client visibility (10 October permission update)
 
