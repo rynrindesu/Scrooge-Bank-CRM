@@ -1,0 +1,164 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  crm-iam: lets teammates deploy CloudFormation stacks that create IAM roles,
+  without giving any person IAM permissions. Stacks are deployed through the
+  crm-cfn-deploy service role, and every role a stack creates must be named
+  crm-* and carry the crm-boundary permissions boundary, so no stack can
+  create a role with more power than PowerUser (no IAM, no privilege escalation).
+  Deploy once, by someone with IAM admin rights, with CAPABILITY_NAMED_IAM.
+
+Parameters:
+  TeamGroupName:
+    Type: String
+    Default: TeamReadOnly
+    Description: IAM group every teammate is in; it receives permission to pass the deploy role to CloudFormation.
+
+Resources:
+  # Maximum permissions any role created by a CRM stack can ever have.
+  CrmBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: crm-boundary
+      Description: Permissions boundary for every role created by a CRM stack.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEverythingExceptIam
+            Effect: Allow
+            NotAction:
+              - 'iam:*'
+              - 'organizations:*'
+              - 'account:*'
+            Resource: '*'
+          - Sid: AllowPassingCrmRoles
+            Effect: Allow
+            Action:
+              - iam:PassRole
+              - iam:GetRole
+            Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/crm-*'
+          - Sid: AllowServiceLinkedRoles
+            Effect: Allow
+            Action: iam:CreateServiceLinkedRole
+            Resource: '*'
+
+  # The role CloudFormation assumes when teammates deploy with --role-arn.
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: crm-cfn-deploy
+      Description: CloudFormation service role for all CRM stacks.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                'aws:SourceAccount': !Ref AWS::AccountId
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/PowerUserAccess'
+      Policies:
+        - PolicyName: crm-cfn-deploy-iam
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: CreateAndChangeOnlyBoundedCrmRoles
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:PutRolePermissionsBoundary
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:PutRolePolicy
+                  - iam:DeleteRolePolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/crm-*'
+                Condition:
+                  StringEquals:
+                    'iam:PermissionsBoundary': !Ref CrmBoundary
+              - Sid: ManageCrmRoles
+                Effect: Allow
+                Action:
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListInstanceProfilesForRole
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:UpdateRole
+                  - iam:UpdateRoleDescription
+                  - iam:UpdateAssumeRolePolicy
+                  - iam:PassRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/crm-*'
+              - Sid: ManageCrmInstanceProfiles
+                Effect: Allow
+                Action:
+                  - iam:CreateInstanceProfile
+                  - iam:DeleteInstanceProfile
+                  - iam:GetInstanceProfile
+                  - iam:AddRoleToInstanceProfile
+                  - iam:RemoveRoleFromInstanceProfile
+                  - iam:TagInstanceProfile
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:instance-profile/crm-*'
+              - Sid: ManageCrmManagedPolicies
+                Effect: Allow
+                Action:
+                  - iam:CreatePolicy
+                  - iam:DeletePolicy
+                  - iam:CreatePolicyVersion
+                  - iam:DeletePolicyVersion
+                  - iam:GetPolicy
+                  - iam:GetPolicyVersion
+                  - iam:ListPolicyVersions
+                  - iam:ListEntitiesForPolicy
+                  - iam:TagPolicy
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/crm-*'
+              - Sid: NeverRemoveABoundary
+                Effect: Deny
+                Action: iam:DeleteRolePermissionsBoundary
+                Resource: '*'
+              - Sid: ProtectTheseGuardrails
+                Effect: Deny
+                Action: 'iam:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/crm-cfn-deploy'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/crm-boundary'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/crm-pass-deploy-role'
+
+  # Lets every teammate hand the deploy role to CloudFormation, and nothing else.
+  PassDeployRolePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: crm-pass-deploy-role
+      Description: Allows passing crm-cfn-deploy to CloudFormation only.
+      Groups:
+        - !Ref TeamGroupName
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PassDeployRoleToCloudFormationOnly
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !GetAtt DeployRole.Arn
+            Condition:
+              StringEquals:
+                'iam:PassedToService': cloudformation.amazonaws.com
+          - Sid: SeeDeployRole
+            Effect: Allow
+            Action: iam:GetRole
+            Resource: !GetAtt DeployRole.Arn
+
+Outputs:
+  DeployRoleArn:
+    Description: Pass this as --role-arn on every stack deploy.
+    Value: !GetAtt DeployRole.Arn
+    Export:
+      Name: crm-iam-DeployRoleArn
+  BoundaryArn:
+    Description: Every AWS::IAM::Role in a CRM stack must set PermissionsBoundary to this.
+    Value: !Ref CrmBoundary
+    Export:
+      Name: crm-iam-BoundaryArn
