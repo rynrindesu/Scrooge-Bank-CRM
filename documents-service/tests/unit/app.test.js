@@ -28,7 +28,8 @@ const checkActive = async (userId) => userId !== DISABLED_ID;
 let server;
 let base;
 test.before(async () => {
-  server = createApp({ verifier, checkActive }).listen(0);
+  // jobs: {} because these tests never reach a route handler.
+  server = createApp({ verifier, checkActive, jobs: {} }).listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
