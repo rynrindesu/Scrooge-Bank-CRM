@@ -65,6 +65,10 @@ Resources:
                 Effect: Allow
                 Action: kms:Decrypt
                 Resource: !ImportValue crm-database-KmsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub secretsmanager.${AWS::Region}.${AWS::URLSuffix}
+                    kms:EncryptionContext:SecretARN: !ImportValue crm-database-UsersDbSecretArn
               - Sid: ManageUsersInExistingPool
                 Effect: Allow
                 Action:
@@ -188,5 +192,8 @@ Outputs:
     Value: !Ref TaskDefinition
   TaskRoleArn:
     Value: !GetAtt TaskRole.Arn
+  TaskRoleName:
+    Description: Generated runtime role name for operational lookups.
+    Value: !Ref TaskRole
   LogGroupName:
     Value: !Ref LogGroup
