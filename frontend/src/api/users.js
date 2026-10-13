@@ -26,6 +26,14 @@ async function request(path, method = 'GET', body, extraHeaders = {}) {
             ...(accessToken && { Authorization: `Bearer ${accessToken}` }), ...extraHeaders },
         ...(body !== undefined && { body: JSON.stringify(body) })
     });
+    const contentType = response.headers?.get?.('content-type') || '';
+    if (contentType && !contentType.toLowerCase().includes('application/json')) {
+        const error = new Error(response.ok
+            ? 'The API URL is not configured or returned the frontend page. Set VITE_API_URL to the backend URL and rebuild.'
+            : `The API returned an unexpected ${response.status} response.`);
+        error.status = response.status;
+        throw error;
+    }
     const result = await response.json();
     if (!response.ok) {
         const error = new Error(result.error?.message || 'Request failed');

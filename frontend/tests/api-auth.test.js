@@ -39,6 +39,15 @@ test('login creates a matching PKCE challenge and redirects to the server-provid
     assert.deepEqual(redirects, [response.authorizationUrl]);
 });
 
+test('non-JSON API responses produce a configuration error instead of a JSON parse error', async () => {
+    globalThis.fetch = async () => ({
+        ok: true,
+        headers: { get: () => 'text/html; charset=utf-8' },
+        json: async () => ({})
+    });
+    await assert.rejects(api.login(), /API URL is not configured/);
+});
+
 test('duplicate callback effects exchange the code once and return the real user', async () => {
     callbackState();
     const first = api.finishLogin(), second = api.finishLogin();
