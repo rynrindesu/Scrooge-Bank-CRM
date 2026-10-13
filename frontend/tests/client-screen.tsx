@@ -22,14 +22,31 @@ function Fixture() {
   const [scenario, setScenario] = useState('normal')
   const [version, setVersion] = useState(0)
   const [calls, setCalls] = useState<string[]>([])
-  const api = useMemo(() => ({
+  const api = useMemo(() => {
+    const created = new Map<string, any>()
+    const completed = new Map<string, any>()
+    return {
+    async createClient(input: Record<string, any>, _file: File | null, key: string) {
+      setCalls(previous => [...previous, `CREATE key=${key}`])
+      await delay(300)
+      if (scenario === 'creation error') throw Object.assign(new Error('Upload unavailable. Retry the same submission.'), { status: 503 })
+      if (scenario === 'validation error') throw Object.assign(new Error('Check the highlighted fields.'), { status: 400, details: [{ field: 'email', issue: 'Enter a valid email address.' }] })
+      if (completed.has(key)) return completed.get(key)
+      const clientId = crypto.randomUUID()
+      const result = { clientId, documentId: _file ? crypto.randomUUID() : null, verificationStatus: _file ? 'Verified' : 'Pending' }
+      created.set(clientId, { ...input, clientId, assignedAgentId: agent.id, status: 'Active', verificationStatus: result.verificationStatus, createdAt: new Date().toISOString() })
+      completed.set(key, result)
+      if (scenario === 'lost create response') throw new Error('Response lost. Retry the same submission.')
+      return result
+    },
     async listClients({ offset = 0, limit = 20 } = {}) {
       setCalls(previous => [...previous, `LIST offset=${offset}`])
       await delay(scenario === 'slow' ? 1800 : 120)
       if (scenario === 'list error') throw new Error('fixture failure')
       if (scenario === 'expired') throw Object.assign(new Error('expired'), { status: 401 })
       if (scenario === 'empty') return { items: [], hasMore: false }
-      return { items: clients.slice(offset, offset + limit), hasMore: offset + limit < clients.length }
+      const all = [...created.values(), ...clients]
+      return { items: all.slice(offset, offset + limit), hasMore: offset + limit < all.length }
     },
     async getClient(clientId: string) {
       setCalls(previous => [...previous, `PROFILE ${clientId}`])
@@ -37,20 +54,21 @@ function Fixture() {
       await delay(scenario === 'slow' ? 1800 : 120)
       if (scenario === 'profile error') throw new Error('fixture audit failure')
       if (scenario === 'reassigned') throw Object.assign(new Error('not found'), { status: 404 })
+      if (created.has(clientId)) return created.get(clientId)
       return { ...clients.find(client => client.clientId === clientId), firstName: null, lastName: null,
         dateOfBirth: '1990-01-02', gender: 'Prefer not to say', countryOfBirth: null, nationality: null,
         address: '123 Example Road', city: 'Singapore', state: 'Singapore', country: 'Singapore', postalCode: '123456',
         employmentStatus: 'Student', occupation: null, employerName: null, sourceOfIncome: 'Family Support',
         annualIncomeBracket: 'Below SGD 30,000', identityType: 'NRIC', identityNumber: 'TEST-ONLY' }
     }
-  }), [scenario])
+  } }, [scenario])
 
   return <div className="min-h-screen bg-ink text-fg">
     <style>{offlineStyles}</style>
     <div className="border-b border-amber p-3 text-xs space-y-2">
       <p>SCREEN TEST · Synthetic fixtures only · No backend or AWS calls</p>
       <label>Scenario <select aria-label="Scenario" value={scenario} className="bg-panel border border-line p-1" onChange={event => { setScenario(event.target.value); setVersion(value => value + 1); setCalls([]) }}>
-        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin'].map(value => <option key={value}>{value}</option>)}
+        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response'].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <button className="ml-4 underline" onClick={() => { setVersion(value => value + 1); setCalls([]) }}>Reset screen</button>
       <output className="block" aria-label="Request trace">{calls.join(' | ') || 'No requests'}</output>

@@ -1,4 +1,4 @@
--- SQL integration checks for a disposable database after setup + migration 001.
+-- SQL integration checks for a disposable database after setup + migrations 001 and 002.
 -- Run with psql -X -v ON_ERROR_STOP=1 -f this-file.sql as its test administrator.
 -- Test data and helper functions are rolled back. Never target shared/live data.
 \set ON_ERROR_STOP on
@@ -49,6 +49,30 @@ BEGIN
     INSERT INTO clients.client
         SELECT (jsonb_populate_record(NULL::clients.client, payload)).*
         RETURNING client_id INTO inserted_id;
+    RETURN inserted_id;
+END;
+$$;
+
+CREATE FUNCTION pg_temp.new_document(target_client UUID, overrides JSONB DEFAULT '{}'::JSONB)
+RETURNS UUID LANGUAGE plpgsql AS $$
+DECLARE inserted_id UUID;
+DECLARE payload JSONB;
+BEGIN
+    payload := jsonb_build_object(
+        'client_id', target_client, 'document_type', 'NRIC',
+        'bucket_name', 'test-documents', 'object_key', 'test/nric-front.jpg',
+        'source', 'ManualUpload',
+        'uploaded_by', '11111111-1111-4111-8111-111111111111'
+    ) || overrides;
+    -- Omit document_id to exercise the database-generated default.
+    INSERT INTO clients.client_document (
+        client_id, document_type, bucket_name, object_key, object_version_id,
+        content_type, size_bytes, sha256, source, uploaded_by, uploaded_at, expiry_date
+    ) SELECT
+        d.client_id, d.document_type, d.bucket_name, d.object_key, d.object_version_id,
+        d.content_type, d.size_bytes, d.sha256, d.source, d.uploaded_by, d.uploaded_at, d.expiry_date
+      FROM jsonb_populate_record(NULL::clients.client_document, payload) AS d
+      RETURNING document_id INTO inserted_id;
     RETURN inserted_id;
 END;
 $$;
@@ -158,5 +182,97 @@ BEGIN
     RAISE NOTICE 'Client SQL integration checks passed';
 END;
 $tests$;
+
+DO $document_tests$
+DECLARE target_client UUID;
+DECLARE first_document UUID;
+DECLARE required_field TEXT;
+DECLARE invalid_payload JSONB;
+DECLARE rollback_client UUID;
+BEGIN
+    target_client := pg_temp.new_client('{"email":"documents@example.invalid"}');
+    first_document := pg_temp.new_document(target_client);
+    IF first_document IS NULL OR NOT EXISTS (
+        SELECT FROM clients.client_document
+        WHERE document_id = first_document AND client_id = target_client
+            AND object_version_id IS NULL AND content_type IS NULL
+            AND size_bytes IS NULL AND sha256 IS NULL
+            AND uploaded_at IS NULL AND expiry_date IS NULL
+    ) THEN
+        RAISE EXCEPTION 'Document ID/defaults/optional fields contract failed';
+    END IF;
+
+    -- A client can have multiple files of the same type (for example, front/back).
+    PERFORM pg_temp.new_document(target_client,
+        '{"object_key":"test/nric-back.png","content_type":"image/png","source":"ClientSubmission"}');
+    PERFORM pg_temp.new_document(target_client,
+        '{"document_type":"Passport","expiry_date":"2030-01-01","content_type":"application/pdf",
+          "object_key":"test/passport.pdf","source":"AutofillExtraction","object_version_id":"test-version"}');
+    IF (SELECT count(*) FROM clients.client_document WHERE client_id = target_client) <> 3 THEN
+        RAISE EXCEPTION 'Multiple documents per client were not retained';
+    END IF;
+
+    UPDATE clients.client_document SET content_type = 'image/jpeg', size_bytes = 2048,
+        sha256 = repeat('A1', 32), uploaded_at = '2026-01-01T12:00:00Z'
+        WHERE document_id = first_document;
+    IF NOT EXISTS (SELECT FROM clients.client_document
+        WHERE document_id = first_document AND content_type = 'image/jpeg'
+            AND size_bytes = 2048 AND sha256 = repeat('A1', 32)
+            AND uploaded_at = '2026-01-01T12:00:00Z'::timestamptz) THEN
+        RAISE EXCEPTION 'Runtime document update/read failed';
+    END IF;
+
+    FOREACH required_field IN ARRAY ARRAY[
+        'client_id', 'document_type', 'bucket_name', 'object_key', 'source', 'uploaded_by'
+    ] LOOP
+        PERFORM pg_temp.expect_error(format(
+            'SELECT pg_temp.new_document(%L, %L::jsonb)', target_client,
+            jsonb_build_object(required_field, NULL)), '23502');
+    END LOOP;
+    PERFORM pg_temp.expect_error(format(
+        'SELECT pg_temp.new_document(%L)', gen_random_uuid()), '23503');
+
+    FOR invalid_payload IN SELECT value FROM jsonb_array_elements('[
+        {"document_type":"Passport"},
+        {"document_type":"DrivingLicence"},
+        {"source":"Unknown"},
+        {"bucket_name":" "},
+        {"object_key":" "},
+        {"object_version_id":" "},
+        {"content_type":"text/plain"},
+        {"size_bytes":0},
+        {"size_bytes":-1},
+        {"sha256":"abc"},
+        {"uploaded_at":"infinity"},
+        {"expiry_date":"infinity"}
+    ]'::jsonb) LOOP
+        PERFORM pg_temp.expect_error(format(
+            'SELECT pg_temp.new_document(%L, %L::jsonb)', target_client, invalid_payload), '23514');
+    END LOOP;
+    PERFORM pg_temp.expect_error(format(
+        'SELECT pg_temp.new_document(%L, %L::jsonb)', target_client,
+        jsonb_build_object('sha256', repeat('z', 64))), '23514');
+    PERFORM pg_temp.expect_error('DELETE FROM clients.client_document', '42501');
+    PERFORM pg_temp.expect_error('TRUNCATE clients.client_document', '42501');
+
+    -- Invalid later document rolls back the client and an earlier valid document.
+    BEGIN
+        rollback_client := pg_temp.new_client('{"email":"document-rollback@example.invalid"}');
+        PERFORM pg_temp.new_document(rollback_client);
+        PERFORM pg_temp.new_document(rollback_client, '{"document_type":"Passport"}');
+        RAISE EXCEPTION 'Passport without expiry was accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    IF EXISTS (SELECT FROM clients.client WHERE email = 'document-rollback@example.invalid')
+        OR EXISTS (SELECT FROM clients.client_document WHERE client_id = rollback_client) THEN
+        RAISE EXCEPTION 'Client or document survived failed document transaction';
+    END IF;
+    RAISE NOTICE 'Document SQL integration checks passed';
+END;
+$document_tests$;
 RESET ROLE;
+
+-- Even the administrator cannot delete a client that still has documents.
+SELECT pg_temp.expect_error(
+    $$DELETE FROM clients.client WHERE email = 'documents@example.invalid'$$, '23503');
 ROLLBACK;

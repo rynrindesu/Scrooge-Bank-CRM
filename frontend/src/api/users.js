@@ -155,6 +155,34 @@ export async function authenticatedGet(
     return result;
 }
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// File requests use FormData; preserve the existing JSON request() helper above.
+export async function authenticatedUpload(baseUrl, path, form, key, { signal } = {}) {
+    const version = sessionVersion;
+    signal?.throwIfAborted();
+    if (refreshPromise) await refreshPromise;
+    if (!accessToken) throw Object.assign(new Error('Sign in again to create a client.'), { status: 401 });
+    if (Date.now() >= expiresAt) await refreshSession();
+    signal?.throwIfAborted();
+    if (version !== sessionVersion) throw Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 });
+
+    const timeout = AbortSignal.timeout(20000);
+    const response = await fetch(`${baseUrl}${path}`, {
+        method: 'POST',
+        // The browser supplies the multipart Content-Type and boundary.
+        headers: { Authorization: `Bearer ${accessToken}`, 'Idempotency-Key': key },
+        body: form,
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+    });
+    const result = await response.json();
+    if (version !== sessionVersion) throw Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 });
+    if (!response.ok) {
+        throw Object.assign(new Error(result.error?.message || 'Client creation failed.'), {
+            status: response.status, code: result.error?.code, details: result.error?.details
+        });
+    }
+    return result;
+}
+
 export async function login() {
     callbackPromise = null;
     const verifier = b64(crypto.getRandomValues(new Uint8Array(32)));

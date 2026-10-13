@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
-import { listClients, getClient } from '../src/api/clients.js';
+import { listClients, getClient, createClient } from '../src/api/clients.js';
 
 let calls;
 const tokens = { accessToken: 'agent-token', refreshToken: 'refresh-token', expiresIn: 900, user: { userId: 'agent-a' } };
@@ -90,4 +90,69 @@ test('backend errors retain their status and details', async () => {
     const details = [{ field: 'clientId', issue: 'invalid' }];
     globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { code: 'VALIDATION_FAILED', message: 'Invalid ID', details } }) });
     await assert.rejects(getClient('id'), { status: 400, code: 'VALIDATION_FAILED', message: 'Invalid ID', details });
+});
+
+const created = { clientId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', documentId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', verificationStatus: 'Verified' };
+const file = new File(['specimen'], 'specimen.png', { type: 'image/png' });
+test('creation sends multipart using the Agent token and the caller submission key', async () => {
+    await signIn();
+    stubFetch(created);
+    const input = { fullName: 'Example', reviewed: true };
+    assert.deepEqual(await createClient(input, file, 'test-key'), created);
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
+    assert.equal(calls[0].headers['Idempotency-Key'], 'test-key');
+    assert.equal(calls[0].headers['Content-Type'], undefined);
+    assert.ok(calls[0].body instanceof FormData);
+    assert.deepEqual(JSON.parse(calls[0].body.get('payload')), input);
+    assert.equal(calls[0].body.get('document').name, 'specimen.png');
+});
+
+test('creation rejects anonymous/cancelled requests without network access', async () => {
+    stubFetch(created);
+    await assert.rejects(createClient({}, file, 'key'), { status: 401 });
+    assert.equal(calls.length, 0);
+    await signIn();
+    const controller = new AbortController(); controller.abort();
+    await assert.rejects(createClient({}, file, 'key', { signal: controller.signal }), { name: 'AbortError' });
+    assert.equal(calls.length, 0);
+});
+
+test('creation refreshes an expired token and rejects a late response after logout', async () => {
+    await signIn({ ...tokens, expiresIn: -1 });
+    globalThis.fetch = async (url, options) => {
+        calls.push({ url, ...options });
+        return { ok: true, json: async () => url.endsWith('/refresh') ? { ...tokens, accessToken: 'new-token' } : created };
+    };
+    await createClient({}, file, 'key');
+    assert.equal(calls[1].headers.Authorization, 'Bearer new-token');
+    let resolveFetch;
+    globalThis.fetch = () => new Promise(resolve => { resolveFetch = resolve; });
+    const pending = createClient({}, file, 'key');
+    auth.clearSession();
+    resolveFetch({ ok: true, json: async () => created });
+    await assert.rejects(pending, { status: 401 });
+});
+
+test('creation preserves validation errors and does not accept malformed success responses', async () => {
+    await signIn();
+    const details = [{ field: 'expiryDate', issue: 'required' }];
+    globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { code: 'VALIDATION_FAILED', message: 'Invalid', details } }) });
+    await assert.rejects(createClient({}, file, 'key'), { status: 400, code: 'VALIDATION_FAILED', details });
+    stubFetch({});
+    await assert.rejects(createClient({}, file, 'key'), /could not be confirmed/);
+});
+
+
+test('creation without a file sends only payload and accepts a Pending result', async () => {
+    await signIn();
+    const pending = { ...created, documentId: null, verificationStatus: 'Pending' };
+    stubFetch(pending);
+    assert.deepEqual(await createClient({ reviewed: true }, null, 'key'), pending);
+    assert.equal(calls[0].body.has('document'), false);
+    assert.deepEqual([...calls[0].body.keys()], ['payload']);
+    stubFetch(created);
+    await assert.rejects(createClient({}, null, 'key'), /could not be confirmed/);
+    stubFetch(pending);
+    await assert.rejects(createClient({}, file, 'key'), /could not be confirmed/);
 });

@@ -35,6 +35,12 @@ test('authentication and input errors are rejected before touching client data',
     assert.equal(result.body.error.code, 'VALIDATION_FAILED');
   }
   assert.equal((await call('/api/clients/not-a-uuid')).status, 400);
-  assert.equal((await call('/api/clients', 'agentA', 'POST')).status, 404);
+  assert.equal((await call('/api/clients', 'agentA', 'POST')).status, 400);
+  for (const token of [null, 'tampered', 'disabled']) {
+    assert.equal((await call('/api/clients', token, 'POST')).status, 401);
+  }
+  for (const token of ['admin', 'service']) {
+    assert.equal((await call('/api/clients', token, 'POST')).status, 403);
+  }
   assert.equal(accesses, 0);
 });

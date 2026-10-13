@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useStore } from './store'
 import { Panel, Button, Field, Input, Badge, Modal, Empty, KeyVal } from './ui'
 import * as clientApi from './api/clients.js'
+import { NewClientForm } from './NewClientForm'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -68,6 +69,7 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [returnTo] = useState(initialClientId ? initialReturn : null)
   const [offset, setOffset] = useState(0)
   const [revision, setRevision] = useState(0)
+  const [creating, setCreating] = useState(false)
   useEffect(() => {
     if (initialClientId || initialJobId) onInitialClientConsumed?.()
   }, [initialClientId, initialJobId, onInitialClientConsumed])
@@ -86,10 +88,12 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   }
   if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
 
-  return <ClientList key={`${offset}:${revision}`} api={api} offset={offset} onOffset={setOffset} onSelect={setSelected} onRetry={() => setRevision(value => value + 1)} />
+  if (creating) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setOffset(0); setRevision(value => value + 1); setSelected(clientId) }} />
+
+  return <ClientList key={`${offset}:${revision}`} api={api} offset={offset} onOffset={setOffset} onSelect={setSelected} onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)} />
 }
 
-function ClientList({ api, offset, onOffset, onSelect, onRetry }: { api: typeof clientApi; offset: number; onOffset: (offset: number) => void; onSelect: (id: string) => void; onRetry: () => void }) {
+function ClientList({ api, offset, onOffset, onSelect, onRetry, onCreate }: { api: typeof clientApi; offset: number; onOffset: (offset: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void }) {
   const [query, setQuery] = useState('')
   const load = useCallback((signal: AbortSignal) => api.listClients({ limit: PAGE_SIZE, offset, signal }), [api, offset])
   const { data, error, loading } = useClientResource<ClientPage>(load)
@@ -97,11 +101,11 @@ function ClientList({ api, offset, onOffset, onSelect, onRetry }: { api: typeof 
   const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
 
   return <div className="enter">
-    <Panel title="Clients" right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button><Button size="sm" variant="primary" disabled>+ New Client</Button></div>}>
+    <Panel title="Clients" right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button><Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button></div>}>
       <div className="border-b border-line bg-panel-2 px-3 py-3">
         <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs</div>
         <div className="flex justify-between items-center gap-3 border border-line px-3 py-2">
-          <p className="text-xs text-fg-dim">Client creation and onboarding are not available yet.</p><Button size="sm" disabled>Review</Button>
+          <p className="text-xs text-fg-dim">Automated onboarding is not available yet. Use New Client for manual entry.</p><Button size="sm" disabled>Review</Button>
         </div>
       </div>
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">

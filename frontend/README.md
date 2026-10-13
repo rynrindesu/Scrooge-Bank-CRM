@@ -99,9 +99,12 @@ the current backend only accepts Agents.
   the Read audit before responding; the UI does not add a prototype audit entry.
 - Full name is authoritative. Optional first/last names, nationality and country
   of birth display a dash when absent. Birth dates retain their calendar day.
-- Accounts, onboarding, goals, interactions, tasks, transactions, case summaries
-  and churn risk retain placeholders. New Client, Review, Edit and Delete remain
-  visible but disabled. Unavailable counts are dashes, not fabricated zeroes.
+- New Client opens `src/NewClientForm.tsx` for manual entry with an optional identity file.
+  It uses `POST /api/clients` and opens the saved profile only after a confirmed
+  response. The Agent must review the details and any attached document before submitting.
+- Accounts, automated onboarding, document viewing, goals, interactions, tasks,
+  transactions, case summaries and churn risk retain placeholders. Review, Edit
+  and Delete remain disabled. Unavailable counts are dashes, not fabricated zeroes.
 - Empty, loading, retry, inaccessible-profile and expired-session states are
   explicit. Navigation cancels requests and ignores late responses. Returning
   to the list reloads current assignment rather than reusing a cached profile.
@@ -153,3 +156,38 @@ client 404, expired session 401, Admin placeholder with no API call, and leaving
 a slow profile request without displaying its late result. Existing API/auth
 tests verify token reuse, refresh, cancellation and late-session rejection.
 Live Cognito-to-local-backend operation still requires a configured environment.
+
+### Manual client creation
+
+`NewClientForm.tsx` groups personal, contact/address, employment/income and identity
+fields. Full name is required; split names remain optional. Passport nationality
+and employed/self-employed occupation and employer are conditionally required.
+Document upload is optional: no file saves a Pending client without calling S3.
+With a reviewed file the client is Verified. Expiry appears only when a file is
+selected and is required for passports. Files are JPEG, PNG or PDF up to 5 MiB. The backend independently validates
+every field and derives the Agent identity, file metadata and storage address.
+
+`src/api/clients.js` builds FormData with `payload` JSON and an optional `document` file.
+`authenticatedUpload` in `src/api/users.js` uses the current in-memory token and
+refresh/session checks. The existing JSON `request()` helper remains unchanged.
+
+`src/api/client-creation.js` saves only a request fingerprint and submission UUID
+in tab session storage, scoped to the Agent. It never saves form values, file
+contents/names or tokens. An uncertain response retains that key for an exact
+retry. Changing the details/file is blocked while that submission is unresolved;
+the Agent can explicitly clear its reference after checking the client list.
+Reloading requires re-entering the original details and selecting the same file, if one was attached.
+Closing the tab loses the retry reference; check the list before starting again.
+Definitive validation/duplicate errors allow corrections, and confirmed success
+clears the retry record. The button is disabled while submitting.
+
+Only creation with an attached file requires the backend's `CLIENT_DOCUMENTS_BUCKET` and AWS permissions;
+see `../client-service/README.md`. Without them, the form displays the storage
+error and does not claim that the client was created. No AWS secrets belong in
+frontend environment variables.
+
+The synthetic screen fixture also provides `creation error`, `validation error`
+and `lost create response` scenarios. For the latter, submit with or without a specimen document,
+then retry: the request trace should show the same submission key twice and the
+screen should open one created client. Fixture data is in memory and resets on
+page reload; it does not prove real Cognito/S3 connectivity.

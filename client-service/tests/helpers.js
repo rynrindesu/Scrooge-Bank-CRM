@@ -24,10 +24,11 @@ async function serve(t, app) {
     listener.once('error', reject);
   });
   t.after(() => new Promise(resolve => server.close(resolve)));
-  return async (path, token = 'agentA', method = 'GET') => {
+  return async (path, token = 'agentA', method = 'GET', { body, headers = {} } = {}) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
       method,
-      headers: token ? { Authorization: `Bearer ${token}` } : {}
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
+      body
     });
     return { status: response.status, headers: response.headers, body: await response.json() };
   };

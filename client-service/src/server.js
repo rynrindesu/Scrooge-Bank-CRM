@@ -13,6 +13,8 @@ async function main() {
   }
   await shared.query('SELECT client_id FROM clients.client LIMIT 0');
   await shared.query('SELECT log_id FROM clients.audit_log LIMIT 0');
+  await shared.query('SELECT document_id FROM clients.client_document LIMIT 0');
+  await shared.query('SELECT key_value FROM clients.command_result LIMIT 0');
 
   const app = createApp();
   const server = await new Promise((resolve, reject) => {
@@ -44,8 +46,19 @@ async function main() {
   process.on('SIGINT', shutdown);
 }
 
-main().catch(async () => {
-  shared.logger.error('Client service startup failed; check database and authentication configuration');
+// main().catch(async () => {
+//   shared.logger.error('Client service startup failed; check database and authentication configuration');
+//   process.exitCode = 1;
+//   await shared.closePool().catch(() => {});
+// });
+
+main().catch(async (err) => {
+  shared.logger.error('Client service startup failed', {
+    errorName: err.name,
+    errorCode: err.code,
+    errorMessage: err.message,
+  });
+
   process.exitCode = 1;
   await shared.closePool().catch(() => {});
 });
