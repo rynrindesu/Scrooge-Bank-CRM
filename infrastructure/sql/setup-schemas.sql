@@ -10,7 +10,8 @@
 --
 -- Rules this enforces:
 --   * each service user can only use its own schema
---   * users migrations use users_migrator -> users_owner; other services are unchanged
+--   * users migrations use users_migrator -> users_owner
+--   * clients migrations use the approved admin/migration identity, not clients_svc
 --   * users.audit_log is owned by users_owner after service migrations;
 --     other audit tables remain administrator-owned. Runtime audit access is INSERT/SELECT.
 -- =====================================================================
@@ -21,24 +22,8 @@
 \ir setup-users.sql
 
 -- ---------- clients ----------
-CREATE SCHEMA IF NOT EXISTS clients;
-CREATE ROLE clients_svc LOGIN;
-GRANT USAGE, CREATE ON SCHEMA clients TO clients_svc;
-ALTER ROLE clients_svc SET search_path = clients;
-
-CREATE TABLE IF NOT EXISTS clients.audit_log (
-  log_id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  crud_action    text NOT NULL CHECK (crud_action IN ('Create', 'Read', 'Update', 'Delete')),
-  entity_id      text NOT NULL,
-  attribute_name text,
-  before_value   text,
-  after_value    text,
-  agent_id       text NOT NULL,
-  date_time      timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS audit_log_entity_idx ON clients.audit_log (entity_id);
-CREATE INDEX IF NOT EXISTS audit_log_time_idx ON clients.audit_log (date_time);
-GRANT INSERT, SELECT ON clients.audit_log TO clients_svc;
+-- Can also be run separately when only client-service needs preparing.
+\ir setup-clients.sql
 
 -- ---------- transactions ----------
 CREATE SCHEMA IF NOT EXISTS transactions;
