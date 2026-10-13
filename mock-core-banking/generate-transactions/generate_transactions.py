@@ -138,7 +138,8 @@ def account_day(rng, account, day, is_primary):
     if is_primary and day.day == profile["payday"] and behaviour != "dormant":
         if not (behaviour == "declining" and progress > 0.6):  # declining clients stop being paid in here
             salary = profile["salary"] * rng.uniform(0.98, 1.02)
-            rows.append((rng.randrange(3600, 4 * 3600), "Deposit", money(salary), status_for(rng, behaviour)))
+            # Always Completed: churn scoring counts only Completed deposits toward net flow.
+            rows.append((rng.randrange(3600, 4 * 3600), "Deposit", money(salary), "Completed"))
 
     for _ in range(poisson(rng, BASE_DAILY_DEPOSITS[kind] * count_factor)):
         rows.append((rng.randrange(6 * 3600, 22 * 3600), "Deposit", money(rng.uniform(20, 900)), status_for(rng, behaviour)))
@@ -252,7 +253,9 @@ def main(argv=None):
     # A backfill is history, so by default it ends the day before today; a single file defaults to today.
     end = args.date or (today - timedelta(days=1) if args.backfill else today)
     days = [end - timedelta(days=i) for i in range((args.backfill or 1) - 1, -1, -1)]
-    if any(d >= today for d in days) and args.backfill:
+    if any(d > today for d in days):
+        sys.exit(f"--date must not be in the future; {end} is later than today (UTC)")
+    if args.backfill and end >= today:
         sys.exit(f"--backfill dates must all be in the past; {end} is today or later (UTC)")
 
     accounts = load_accounts(args.accounts)

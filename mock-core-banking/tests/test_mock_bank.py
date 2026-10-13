@@ -178,6 +178,26 @@ class GeneratorTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
             gen.main(["--backfill", "3", "--date", future, "--out", tmp])
 
+    def test_future_date_is_refused_but_today_is_allowed(self):
+        today = datetime.now(timezone.utc).date()
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            gen.main(["--date", (today + timedelta(days=1)).isoformat(), "--out", tmp])
+        with tempfile.TemporaryDirectory() as tmp:
+            gen.main(["--date", today.isoformat(), "--out", tmp])
+            self.assertEqual(len(list(Path(tmp).glob("transactions_*.csv"))), 1)
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            gen.main(["--backfill", "3", "--date", today.isoformat(), "--out", tmp])
+
+    def test_salary_deposits_are_always_completed(self):
+        salaries = 0
+        for i in range(62):
+            _, rows = read(gen.build_file(ACCOUNTS, date(2026, 7, 1) + timedelta(days=i), "s1", False)[0])
+            for r in rows:
+                if r["transactionType"] == "Deposit" and float(r["amount"]) >= 3000:
+                    salaries += 1
+                    self.assertEqual(r["status"], "Completed", r)
+        self.assertGreater(salaries, 10)
+
     def test_behaviours_show_their_patterns(self):
         stats = defaultdict(Counter)
         behaviour = {a["accountId"]: a["behaviourType"] for a in ACCOUNTS}
