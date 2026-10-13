@@ -1,0 +1,503 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  crm-ingestion: the scheduled transaction ingestion Lambda, its
+  SQS queue and dead-letter queue, the daily EventBridge schedule and the
+  crm-ingestion-raw bucket. A daily schedule (or an Admin re-trigger) puts a message
+  on crm-ingestion-queue -> crm-ingestion Lambda -> SFTP (mock core-banking) -> raw
+  file in S3 -> validated rows, ingestion batch and audit entry in Aurora.
+
+  Needs crm-network, crm-database and crm-iam deployed first. The schedule is created
+  DISABLED. Deploy commands are at the bottom of this file.
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Default: crm-network
+    Description: Its exports are read as <NetworkStackName>-VpcId, -PrivateSubnetA and -PrivateSubnetB.
+  DatabaseStackName:
+    Type: String
+    Default: crm-database
+    Description: Its exports are read as <DatabaseStackName>-ClusterEndpoint, -Port, -DbName, -DbSecurityGroupId and -TransactionsDbSecretArn.
+  ScheduleState:
+    Type: String
+    Default: DISABLED # will update to ENABLED after the SFTP server is up
+    AllowedValues: [DISABLED, ENABLED]
+    Description: >
+      State of the daily 02:00 SGT schedule. DISABLED until the mock core-banking server,
+      the crm/sftp secret and the account lookup are ready. Change to ENABLED with a stack update.
+  SftpSecretId:
+    Type: String
+    Default: crm/sftp
+    AllowedPattern: '^[A-Za-z0-9/_+=.@-]+$'
+    Description: >
+      NAME (not the ARN) of the Secrets Manager secret that holds the SFTP host, port, username and
+      password. It is created by the crm-mock-core-banking stack. The Lambda is allowed to
+      read this secret and nothing else that starts with a different name.
+  SftpPort:
+    Type: Number
+    Default: 22
+    MinValue: 1
+    MaxValue: 65535
+    Description: Port of the SFTP server. Must match the "port" in the crm/sftp secret.
+  SftpEgressCidr:
+    Type: String
+    Default: 0.0.0.0/0 # will change after SFTP server is up
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
+    Description: >
+      Where the Lambda may open the SFTP connection. 0.0.0.0/0 until the server's public address is
+      confirmed; then narrow it to that address, e.g. 203.0.113.10/32. Traffic leaves through the NAT
+      gateways, whose addresses (crm-network-NatEipA and -NatEipB) the server must allow on this port.
+  AccountLookupMode:
+    Type: String
+    Default: stub # update to api after client-service is up
+    AllowedValues: [stub, api]
+    Description: >
+      stub reads an accounts JSON file; api calls client-service POST /api/accounts/lookup.
+      Switching needs only this parameter (plus the three api settings below), not a code change.
+  AccountsFixturePath:
+    Type: String
+    Default: ''
+    Description: >
+      Stub mode only: path of the accounts JSON file, relative to the Lambda's code folder. The file is NOT
+      part of the bundle yet, so a run in stub mode fails at the account lookup until it is, or until
+      AccountLookupMode is api. Leave empty for the Lambda's built-in default path.
+  ClientServiceUrl:
+    Type: String
+    Default: ''
+    Description: api mode only, e.g. https://api.itsag3t1.com
+  CognitoTokenUrl:
+    Type: String
+    Default: ''
+    Description: api mode only, the Cognito token endpoint used to get a service token.
+  CognitoServiceScope:
+    Type: String
+    Default: crm/internal
+    Description: api mode only, the OAuth scope of the service token.
+  ServiceClientSecretArn:
+    Type: String
+    Default: ''
+    Description: >
+      api mode only: ARN of the secret holding the Cognito service client {"clientId","clientSecret"}
+      (an output of cognito-service-client.yaml). When set, the Lambda may read it.
+  AlarmTopicArn:
+    Type: String
+    Default: ''
+    Description: >
+      Optional ARN of an SNS topic to notify when a message lands in crm-ingestion-dlq. Leave empty
+      and the alarm still changes state in CloudWatch, but nobody is told.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30, 60, 90]
+
+# Conditions check which optional configurations 
+# are provided so CloudFormation knows what to include or omit.
+Conditions:
+  HasAccountsFixturePath: !Not [!Equals [!Ref AccountsFixturePath, '']]
+  HasClientServiceUrl: !Not [!Equals [!Ref ClientServiceUrl, '']]
+  HasCognitoTokenUrl: !Not [!Equals [!Ref CognitoTokenUrl, '']]
+  HasServiceClientSecret: !Not [!Equals [!Ref ServiceClientSecretArn, '']]
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
+
+# Tells CloudFormation which AWS resources to create and how to configure them
+Resources:
+  # ---------- Raw transaction files bucket ----------
+  # Retain the KMS key if the stack is deleted or the key is replaced.
+  # Deleting the key would make the encrypted raw files unreadable.
+  RawBucketKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Encrypts the raw transaction files in crm-ingestion-raw-<accountId>.
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowAccountToManageKeyViaIam
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Give the KMS key a readable name for referencing the key
+  RawBucketKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/crm-ingestion-raw
+      TargetKeyId: !Ref RawBucketKey
+
+  # Creates S3 bucket:
+  # Retain the raw transaction files if the stack is deleted or the bucket is replaced.
+  # A retained bucket must be managed separately before recreating the stack with the same name.
+  RawBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub 'crm-ingestion-raw-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms # Server-side encryption
+              KMSMasterKeyID: !GetAtt RawBucketKey.Arn
+            BucketKeyEnabled: true
+      VersioningConfiguration: # Keep previous version of files
+        Status: Enabled
+      PublicAccessBlockConfiguration: # Prevent public access
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls: # Who owns uploaded objects: the bucket owner
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      # Files move to Glacier after 90 days. A file uploaded again under the same key (a Failed file is
+      # retried each run) leaves an older version behind; those move after 90 days too.
+      LifecycleConfiguration:
+        Rules:
+          - Id: MoveRawFilesToGlacierAfter90Days
+            Status: Enabled
+            Transitions:
+              - { StorageClass: GLACIER, TransitionInDays: 90 }
+            NoncurrentVersionTransitions:
+              - { StorageClass: GLACIER, TransitionInDays: 90 }
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Enforcing secure access to S3
+  # Deny any S3 request made without secure transport,
+  # even if the requester otherwise has permission to access it.
+  RawBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref RawBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt RawBucket.Arn
+              - !Sub '${RawBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  # ---------- Queues ----------
+  # Two SQS queues: crm-ingestion-queue and crm-ingestion-dlq
+
+  # A separate queue that holds messages that 
+  # couldn't be processed successfully after repeated attempts.
+  IngestionDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: crm-ingestion-dlq
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600 # 14 days, the maximum, to investigate failures
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Visibility timeout is 6x the Lambda timeout.
+  # After 3 failed receives, messages go to the DLQ.
+  # Lambda concurrency is 1, but SQS minimum is 2, so overlapping
+  # ingestion requests may be throttled and exhaust retries.
+  IngestionQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: crm-ingestion-queue
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 1800
+      RedrivePolicy: # A message gets move to the DLQ after 3 failed receives
+        deadLetterTargetArn: !GetAtt IngestionDeadLetterQueue.Arn
+        maxReceiveCount: 3
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Alert when an ingestion message reaches the DLQ.
+  # Optionally notify the team through SNS when AlarmTopicArn is configured.
+  IngestionDeadLetterQueueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A message is in crm-ingestion-dlq. A run did not complete; check the Lambda logs, fix the cause, then re-trigger.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt IngestionDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 60 # seconds: the alarm looks at the highest queue depth in each 1-minute window
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching # an idle queue reports no data; that is not a problem
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+
+  # Provides EventBridge with permission to send messages to SQS queue.
+  # The rule's ARN is built from its fixed name, which avoids a circular dependency.
+  IngestionQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref IngestionQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowScheduleRuleToSend
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt IngestionQueue.Arn # The specific queue that EventBridge may send messages to
+            Condition: # Permission only applies when the request comes from your specific ingestion schedule rule
+              ArnEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/crm-ingestion-schedule'
+
+  # ---------- Schedule ----------
+  # Runs ingestion daily at 2 AM SGT (18:00 UTC).
+  # Disabled by default until the SFTP and database dependencies are ready.
+  # Sends a trigger message to SQS, which invokes the ingestion Lambda.
+  IngestionScheduleRule:
+    Type: AWS::Events::Rule
+    DependsOn: IngestionQueuePolicy
+    Properties:
+      Name: crm-ingestion-schedule
+      Description: Daily 02:00 SGT transaction ingestion run.
+      ScheduleExpression: 'cron(0 18 * * ? *)'
+      State: !Ref ScheduleState
+      Targets:
+        - Id: IngestionQueue
+          Arn: !GetAtt IngestionQueue.Arn
+          Input: '{"triggeredBy":"EventDriven","requestedBy":null}'
+
+  # ---------- Network access ----------
+  # Outbound only, no inbound rules. The egress list below is a least-privilege
+  # choice, not a requirement: once egress is listed, nothing else can leave, so a new destination needs
+  # a new rule. Replies to these connections come back automatically.
+  IngestionFunctionSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: crm-ingestion
+      GroupDescription: crm-ingestion Lambda. Outbound only; no inbound rules.
+      VpcId:
+        Fn::ImportValue: !Sub '${NetworkStackName}-VpcId'
+      SecurityGroupEgress:
+        - Description: HTTPS to Secrets Manager (via NAT) and S3 (via the S3 gateway endpoint); later client-service and Cognito
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - Description: SFTP to the mock core-banking server (via NAT). Narrow SftpEgressCidr once its address is confirmed
+          IpProtocol: tcp
+          FromPort: !Ref SftpPort
+          ToPort: !Ref SftpPort
+          CidrIp: !Ref SftpEgressCidr
+        - Description: PostgreSQL to the Aurora cluster
+          IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          DestinationSecurityGroupId:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-DbSecurityGroupId'
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Lets this Lambda reach Aurora. Lives in this stack, as crm-database asks.
+  DbIngressFromIngestion:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId:
+        Fn::ImportValue: !Sub '${DatabaseStackName}-DbSecurityGroupId'
+      Description: crm-ingestion Lambda
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref IngestionFunctionSecurityGroup
+
+  # ---------- Lambda ----------
+  # Creates the IAM role used by the ingestion Lambda to access AWS services.
+  # CloudFormation generates the role name automatically (no RoleName specified).
+  # The team's permissions boundary limits the role's maximum permissions.
+  # Both settings are required for crm-cfn-deploy to create the role.
+  IngestionFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies: # Grants the ingestion Lambda access to its required AWS resources
+        - PolicyName: ingestion-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: PutRawFilesOnly
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub '${RawBucket.Arn}/raw/transactions/*'
+              # Decrypt is included because S3 can need it when it uses the bucket key for an upload.
+              - Sid: UseRawBucketKey
+                Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: !GetAtt RawBucketKey.Arn
+              - Sid: ReadTransactionsDbSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  Fn::ImportValue: !Sub '${DatabaseStackName}-TransactionsDbSecretArn'
+              - Sid: ReadSftpSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                # A secret's ARN ends in -<6 random characters>, so -?????? matches exactly 6 characters after
+                # the name. Longer names such as crm/sftp-archive do not match.
+                Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SftpSecretId}-??????'
+              - Sid: ConsumeIngestionQueue
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt IngestionQueue.Arn
+              - !If
+                - HasServiceClientSecret
+                - Sid: ReadServiceClientSecret
+                  Effect: Allow
+                  Action: secretsmanager:GetSecretValue
+                  Resource: !Ref ServiceClientSecretArn
+                - !Ref AWS::NoValue
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Defines a CloudWatch log group for the ingestion Lambda
+  IngestionFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/crm-ingestion
+      RetentionInDays: !Ref LogRetentionDays
+
+  IngestionFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: IngestionFunctionLogGroup
+    Metadata:
+      cfn-lint:
+        config:
+          # W3002: a local Code path needs `aws cloudformation package`, which is how we deploy.
+          ignore_checks: [W3002]
+    Properties:
+      FunctionName: crm-ingestion
+      Description: Pulls transaction files from SFTP, stages them in S3 and ingests them into Aurora.
+      Runtime: nodejs22.x
+      Handler: index.handler
+      # Built by `npm run build --workspace @crm/ingestion`; uploaded by `aws cloudformation package`.
+      Code: ../transaction-service/lambdas/ingestion/dist/
+      Role: !GetAtt IngestionFunctionRole.Arn
+      MemorySize: 512
+      Timeout: 300
+      ReservedConcurrentExecutions: 1 # two runs can never overlap
+      VpcConfig:
+        SubnetIds:
+          - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetA'
+          - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetB'
+        SecurityGroupIds:
+          - !Ref IngestionFunctionSecurityGroup
+      Environment:
+        Variables:
+          SERVICE_NAME: transaction-service
+          LOG_LEVEL: info
+          DB_HOST:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-ClusterEndpoint'
+          DB_PORT:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-Port'
+          DB_NAME:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-DbName'
+          DB_SCHEMA: transactions
+          DB_SECRET_ARN:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-TransactionsDbSecretArn'
+          DB_POOL_MAX: '1'
+          DB_SSL: 'true'
+          # This holds the secret's NAME, not its ARN, despite the variable name. The code passes it
+          # straight to Secrets Manager as the SecretId, which accepts a name or an ARN. The variable
+          # name is kept because the Lambda use it. Local runs use local:<ENV_VAR>.
+          SFTP_SECRET_ARN: !Ref SftpSecretId
+          RAW_BUCKET: !Ref RawBucket
+          ACCOUNT_LOOKUP_MODE: !Ref AccountLookupMode
+          ACCOUNTS_FIXTURE_PATH: !If [HasAccountsFixturePath, !Ref AccountsFixturePath, !Ref 'AWS::NoValue']
+          CLIENT_SERVICE_URL: !If [HasClientServiceUrl, !Ref ClientServiceUrl, !Ref 'AWS::NoValue']
+          COGNITO_TOKEN_URL: !If [HasCognitoTokenUrl, !Ref CognitoTokenUrl, !Ref 'AWS::NoValue']
+          COGNITO_SERVICE_SCOPE: !Ref CognitoServiceScope
+          SERVICE_CLIENT_SECRET_ARN: !If [HasServiceClientSecret, !Ref ServiceClientSecretArn, !Ref 'AWS::NoValue']
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Limitation: SQS cannot be capped below 2 concurrent invocations, but the function's reserved
+  # concurrency is 1 (so two runs never overlap). If a second message arrives during a run, that
+  # attempt is throttled and the message comes back after the 30-minute visibility timeout. It is
+  # delayed, not lost, but every throttled receive counts toward maxReceiveCount. The cap of 2
+  # only limits how many attempts SQS makes; it does not remove throttling.
+  IngestionEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt IngestionQueue.Arn
+      FunctionName: !Ref IngestionFunction
+      BatchSize: 1
+      Enabled: true
+      ScalingConfig:
+        MaximumConcurrency: 2
+
+# Exports the SQS queue URL for the Admin re-trigger endpoint.
+# Transaction Service uses INGESTION_QUEUE_URL and sqs:SendMessage
+# permission to submit ingestion requests.
+Outputs:
+  QueueUrl:
+    Value: !Ref IngestionQueue
+    Export: { Name: !Sub '${AWS::StackName}-QueueUrl' }
+  QueueArn:
+    Value: !GetAtt IngestionQueue.Arn
+    Export: { Name: !Sub '${AWS::StackName}-QueueArn' }
+  DeadLetterQueueUrl:
+    Description: Messages that failed 3 times. Check here when a run did not happen.
+    Value: !Ref IngestionDeadLetterQueue
+  RawBucketName:
+    Value: !Ref RawBucket
+    Export: { Name: !Sub '${AWS::StackName}-RawBucketName' }
+  RawBucketArn:
+    Value: !GetAtt RawBucket.Arn
+    Export: { Name: !Sub '${AWS::StackName}-RawBucketArn' }
+  RawBucketKeyArn:
+    Description: Readers of the raw files (replay or audit) need kms:Decrypt on this key.
+    Value: !GetAtt RawBucketKey.Arn
+    Export: { Name: !Sub '${AWS::StackName}-RawBucketKeyArn' }
+  FunctionSecurityGroupId:
+    Description: The Lambda's security group. The SFTP server's stack may allow port 22 from it if it is reached by its private address.
+    Value: !Ref IngestionFunctionSecurityGroup
+    Export: { Name: !Sub '${AWS::StackName}-FunctionSecurityGroupId' }
+  ScheduleRuleName:
+    Value: !Ref IngestionScheduleRule
+
+# ---------------------------------------------------------------------------
+# Deploy (after crm-network, crm-database and crm-iam exist), from the repo root:
+#   npm run build --workspace @crm/ingestion
+#   aws cloudformation package --template-file infrastructure/ingestion.yaml \
+#     --s3-bucket crm-deploy-<accountId> --output-template-file packaged.yaml
+#   aws cloudformation deploy --template-file packaged.yaml --stack-name crm-ingestion \
+#     --capabilities CAPABILITY_IAM \
+#     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy
+# The --role-arn is required: our IAM users can't create IAM roles, so CloudFormation
+# creates them through crm-cfn-deploy. Updates and deletes keep using that role.
+# The schedule is created DISABLED. To turn it on once SFTP and the account lookup work, add
+#   --parameter-overrides ScheduleState=ENABLED
+# to the deploy command. To switch the account lookup to client-service, pass AccountLookupMode=api
+# together with ClientServiceUrl, CognitoTokenUrl and ServiceClientSecretArn.
+# Then apply transaction-service/migrations/*.sql as transactions_svc (RDS Query Editor).
+# ---------------------------------------------------------------------------
