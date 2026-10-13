@@ -20,20 +20,138 @@ function saveSession(result) {
     expiresAt = Date.now() + result.expiresIn * 1000;
 }
 export const sessionRefreshDelay = () => Math.max(1000, expiresAt - Date.now() - 60000);
-async function request(path, method = 'GET', body, extraHeaders = {}) {
-    const response = await fetch(`${base}${path}`, {
-        method, signal: AbortSignal.timeout(20000), headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }),
-            ...(accessToken && { Authorization: `Bearer ${accessToken}` }), ...extraHeaders },
-        ...(body !== undefined && { body: JSON.stringify(body) })
-    });
+async function request(
+    path,
+    method = 'GET',
+    body,
+    extraHeaders = {},
+    options = {}
+) {
+    // 1. Choose the backend address.
+    let baseUrl = base;
+
+    if (options.baseUrl !== undefined) {
+        baseUrl = options.baseUrl;
+    }
+
+    const url = `${baseUrl}${path}`;
+
+    // 2. Set up cancellation.
+    const timeout = AbortSignal.timeout(20000);
+    let requestSignal = timeout;
+
+    if (options.signal) {
+        requestSignal = AbortSignal.any([
+            options.signal,
+            timeout
+        ]);
+    }
+
+    // 3. Prepare the default headers.
+    const defaultHeaders = {};
+
+    if (body !== undefined) {
+        defaultHeaders['Content-Type'] = 'application/json';
+    }
+
+    if (accessToken) {
+        defaultHeaders.Authorization = `Bearer ${accessToken}`;
+    }
+
+    // Extra headers can override the defaults.
+    const headers = {
+        ...defaultHeaders,
+        ...extraHeaders
+    };
+
+    // 4. Prepare the request.
+    const requestOptions = {
+        method: method,
+        headers: headers,
+        signal: requestSignal
+    };
+
+    if (body !== undefined) {
+        requestOptions.body = JSON.stringify(body);
+    }
+
+    // 5. Send the request and read the response.
+    const response = await fetch(url, requestOptions);
     const result = await response.json();
+
+    // 6. Throw an error if the backend rejected the request.
     if (!response.ok) {
-        const error = new Error(result.error?.message || 'Request failed');
+        let message = 'Request failed';
+
+        if (result.error && result.error.message) {
+            message = result.error.message;
+        }
+
+        const error = new Error(message);
         error.status = response.status;
-        error.code = result.error?.code;
-        error.details = result.error?.details;
+
+        if (result.error) {
+            error.code = result.error.code;
+            error.details = result.error.details;
+        }
+
         throw error;
     }
+
+    return result;
+}
+
+export async function authenticatedGet(
+    baseUrl,
+    path,
+    { signal } = {}
+) {
+    const version = sessionVersion;
+
+    signal?.throwIfAborted();
+
+    // Wait if another part of the app is already refreshing the token.
+    if (refreshPromise) {
+        await refreshPromise;
+    }
+
+    if (!accessToken) {
+        throw Object.assign(
+            new Error('Sign in again to view clients.'),
+            { status: 401 }
+        );
+    }
+
+    // Reuse the existing refresh flow when the token has expired.
+    if (Date.now() >= expiresAt) {
+        await refreshSession();
+    }
+
+    signal?.throwIfAborted();
+
+    if (version !== sessionVersion) {
+        throw Object.assign(
+            new Error('Your session has ended. Sign in again.'),
+            { status: 401 }
+        );
+    }
+
+    const result = await request(
+        path,
+        'GET',
+        undefined,
+        {},
+        { baseUrl, signal }
+    );
+
+    // Discard a response that arrives after the session was cleared.
+    if (version !== sessionVersion) {
+        throw Object.assign(
+            new Error('Your session has ended. Sign in again.'),
+            { status: 401 }
+        );
+    }
+
     return result;
 }
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

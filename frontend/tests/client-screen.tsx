@@ -1,0 +1,64 @@
+// Manual browser checks with synthetic fixtures. No login bypass in the app,
+// no real tokens, no network requests, and no production entry point imports this.
+import React, { useMemo, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { AssignedClients } from '../src/ClientsPage'
+import styles from '../src/index.css?inline'
+
+// Keep preview checks independent of external font/CDN availability.
+const offlineStyles = styles.replace(/@import\s+url\([^)]*\);/g, '')
+
+const agent = { id: '11111111-1111-4111-8111-111111111111', name: 'Example Agent', role: 'agent' }
+const clients = Array.from({ length: 21 }, (_, index) => ({
+  clientId: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index + 1).padStart(12, '0')}`,
+  fullName: index === 0 ? 'Single Name' : `Example Client ${String(index + 1).padStart(2, '0')}`,
+  assignedAgentId: agent.id, email: `example${index + 1}@example.test`, phoneNumber: '+6512345678',
+  status: index === 2 ? 'Deactivated' : 'Active', verificationStatus: index === 1 ? 'Pending' : 'Verified',
+  createdAt: '2026-01-22T00:00:00Z'
+}))
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+function Fixture() {
+  const [scenario, setScenario] = useState('normal')
+  const [version, setVersion] = useState(0)
+  const [calls, setCalls] = useState<string[]>([])
+  const api = useMemo(() => ({
+    async listClients({ offset = 0, limit = 20 } = {}) {
+      setCalls(previous => [...previous, `LIST offset=${offset}`])
+      await delay(scenario === 'slow' ? 1800 : 120)
+      if (scenario === 'list error') throw new Error('fixture failure')
+      if (scenario === 'expired') throw Object.assign(new Error('expired'), { status: 401 })
+      if (scenario === 'empty') return { items: [], hasMore: false }
+      return { items: clients.slice(offset, offset + limit), hasMore: offset + limit < clients.length }
+    },
+    async getClient(clientId: string) {
+      setCalls(previous => [...previous, `PROFILE ${clientId}`])
+      // Intentionally ignores AbortSignal to exercise the component's late-response guard.
+      await delay(scenario === 'slow' ? 1800 : 120)
+      if (scenario === 'profile error') throw new Error('fixture audit failure')
+      if (scenario === 'reassigned') throw Object.assign(new Error('not found'), { status: 404 })
+      return { ...clients.find(client => client.clientId === clientId), firstName: null, lastName: null,
+        dateOfBirth: '1990-01-02', gender: 'Prefer not to say', countryOfBirth: null, nationality: null,
+        address: '123 Example Road', city: 'Singapore', state: 'Singapore', country: 'Singapore', postalCode: '123456',
+        employmentStatus: 'Student', occupation: null, employerName: null, sourceOfIncome: 'Family Support',
+        annualIncomeBracket: 'Below SGD 30,000', identityType: 'NRIC', identityNumber: 'TEST-ONLY' }
+    }
+  }), [scenario])
+
+  return <div className="min-h-screen bg-ink text-fg">
+    <style>{offlineStyles}</style>
+    <div className="border-b border-amber p-3 text-xs space-y-2">
+      <p>SCREEN TEST · Synthetic fixtures only · No backend or AWS calls</p>
+      <label>Scenario <select aria-label="Scenario" value={scenario} className="bg-panel border border-line p-1" onChange={event => { setScenario(event.target.value); setVersion(value => value + 1); setCalls([]) }}>
+        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin'].map(value => <option key={value}>{value}</option>)}
+      </select></label>
+      <button className="ml-4 underline" onClick={() => { setVersion(value => value + 1); setCalls([]) }}>Reset screen</button>
+      <output className="block" aria-label="Request trace">{calls.join(' | ') || 'No requests'}</output>
+    </div>
+    <header className="h-14 border-b border-line px-6 flex justify-between items-center font-mono text-xs"><span>▪ SCROOGE CRM</span><span>Example Agent · AGENT</span></header>
+    <div className="md:flex"><aside className="hidden md:block w-60 shrink-0 border-r border-line min-h-screen p-5 font-mono text-xs text-fg-dim space-y-6"><div>Overview</div><div className="text-signal">Clients &amp; Accounts</div><div>Churn Risk</div><div>Tasks</div></aside>
+      <main className="p-4 md:p-6 min-w-0 flex-1"><h1 className="font-mono uppercase text-sm text-fg-dim mb-5">Clients &amp; Accounts</h1><AssignedClients key={`${scenario}:${version}`} agent={scenario === 'admin' ? { ...agent, role: 'admin' } : agent} api={api} /></main>
+    </div>
+  </div>
+}
+createRoot(document.getElementById('root')!).render(<Fixture />)
