@@ -1,0 +1,119 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Optional per-service M2M client. Deploy AFTER cognito.yaml, once per calling service.
+Parameters:
+  UserPoolId:
+    Type: String
+  ServiceName:
+    Type: String
+    AllowedPattern: '[a-z][a-z0-9-]+'
+Resources:
+  Client:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPoolId
+      ClientName: !Ref ServiceName
+      GenerateSecret: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [client_credentials]
+      AllowedOAuthScopes: [crm/internal]
+      AccessTokenValidity: 5
+      TokenValidityUnits:
+        AccessToken: minutes
+  ClientSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub Cognito client credentials for ${ServiceName}
+  SyncRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SyncClientSecret
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: cognito-idp:DescribeUserPoolClient
+                Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}
+              - Effect: Allow
+                Action: secretsmanager:PutSecretValue
+                Resource: !Ref ClientSecret
+  SyncFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Timeout: 30
+      Role: !GetAtt SyncRole.Arn
+      Code:
+        ZipFile: |
+          const https = require('node:https');
+          const { CognitoIdentityProviderClient, DescribeUserPoolClientCommand } = require('@aws-sdk/client-cognito-identity-provider');
+          const { SecretsManagerClient, PutSecretValueCommand } = require('@aws-sdk/client-secrets-manager');
+          const cognito = new CognitoIdentityProviderClient({ maxAttempts: 2 });
+          const secrets = new SecretsManagerClient({ maxAttempts: 2 });
+
+          async function respond(event, status, physicalId) {
+            const body = JSON.stringify({
+              Status: status,
+              Reason: status === 'SUCCESS' ? 'Client credentials synchronized' : 'Client credential synchronization failed',
+              PhysicalResourceId: physicalId,
+              StackId: event.StackId,
+              RequestId: event.RequestId,
+              LogicalResourceId: event.LogicalResourceId,
+              NoEcho: true,
+              Data: {}
+            });
+            await new Promise((resolve, reject) => {
+              const req = https.request(event.ResponseURL, {
+                method: 'PUT',
+                headers: { 'content-type': '', 'content-length': Buffer.byteLength(body) }
+              }, res => {
+                res.resume();
+                res.on('end', () => res.statusCode >= 200 && res.statusCode < 300
+                  ? resolve() : reject(new Error('CloudFormation response delivery failed')));
+                res.on('error', reject);
+              });
+              req.setTimeout(5000, () => req.destroy(new Error('CloudFormation response timed out')));
+              req.on('error', reject);
+              req.end(body);
+            });
+          }
+
+          exports.handler = async event => {
+            const props = event.ResourceProperties;
+            const physicalId = event.PhysicalResourceId || `client-secret-${props.ClientId}`;
+            let status = 'SUCCESS';
+            try {
+              if (event.RequestType !== 'Delete') {
+                const { UserPoolClient: client } = await cognito.send(new DescribeUserPoolClientCommand({
+                  UserPoolId: props.UserPoolId, ClientId: props.ClientId
+                }), { abortSignal: AbortSignal.timeout(8000) });
+                await secrets.send(new PutSecretValueCommand({
+                  SecretId: props.SecretArn,
+                  SecretString: JSON.stringify({ clientId: client.ClientId, clientSecret: client.ClientSecret })
+                }), { abortSignal: AbortSignal.timeout(8000) });
+              }
+            } catch {
+              // Never return or log generated credentials or raw SDK errors.
+              status = 'FAILED';
+            }
+            await respond(event, status, physicalId);
+          };
+  SecretSync:
+    Type: Custom::CognitoClientSecret
+    Properties:
+      ServiceToken: !GetAtt SyncFunction.Arn
+      UserPoolId: !Ref UserPoolId
+      ClientId: !Ref Client
+      SecretArn: !Ref ClientSecret
+Outputs:
+  ClientId:
+    Value: !Ref Client
+  ClientSecretArn:
+    Value: !Ref ClientSecret

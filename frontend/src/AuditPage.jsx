@@ -1,0 +1,106 @@
+import React, { useEffect, useState } from 'react';
+import { useStore } from './store';
+import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui';
+import { listAudit } from './api/users.js';
+import { parsedValue, displayValue, auditSummary, auditOutcome, auditQuery } from './api/audit-view.js';
+
+const blankFilters = { action: '', actorId: '', targetId: '', from: '', to: '' };
+const time = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+const actorLabel = entry => entry.actorName || (entry.actorId.startsWith('unknown:') ? 'Unknown actor' : entry.actorId.startsWith('system:') ? 'System' : 'Unmapped actor');
+const targetLabel = entry => entry.targetName || (entry.targetId === 'audit:list' ? 'Audit trail' : entry.targetId === 'users:list' ? 'User directory' : entry.targetId.startsWith('auth:') ? 'Authentication event' : 'User record');
+const errorMessage = error => error.status === 401 ? 'Your session ended. Sign in again to view audit records.' :
+    error.status === 403 ? 'You do not have permission to view these audit records.' :
+    error.details?.length ? error.details.map(item => `${item.field}: ${item.issue}`).join('. ') :
+    'Unable to load audit records. Please retry.';
+
+export function AuditPage() {
+    const { currentUser } = useStore();
+    if (!currentUser || !['admin', 'root_admin'].includes(currentUser.role)) return <Empty label="Audit records are available to administrators only." />;
+    return <AuditDirectory key={`${currentUser.id}:${currentUser.role}`} root={currentUser.role === 'root_admin'} />;
+}
+
+function AuditDirectory({ root }) {
+    const [draft, setDraft] = useState(blankFilters);
+    const [filters, setFilters] = useState(blankFilters);
+    const [cursors, setCursors] = useState([null]);
+    const [page, setPage] = useState(0);
+    const [reload, setReload] = useState(0);
+    const [response, setResponse] = useState(null);
+    const [error, setError] = useState('');
+    const [selected, setSelected] = useState(null);
+    const query = auditQuery(filters, cursors[page]);
+    const requestKey = `${query}:${reload}`;
+    const data = response?.key === requestKey ? response.data : null;
+    const [finishedKey, setFinishedKey] = useState(null);
+    const loading = finishedKey !== requestKey;
+    useEffect(() => {
+        let cancelled = false;
+        setError(''); setSelected(null);
+        listAudit(query).then(data => { if (!cancelled) setResponse({ key: requestKey, data }); })
+            .catch(error => { if (!cancelled) { setResponse(null); setError(errorMessage(error)); } })
+            .finally(() => { if (!cancelled) setFinishedKey(requestKey); });
+        return () => { cancelled = true; };
+    }, [query, requestKey]);
+    function restart(nextFilters = filters) {
+        setFilters(nextFilters); setCursors([null]); setPage(0); setSelected(null);
+        setReload(value => value + 1);
+    }
+    function change(field, value) { setDraft(previous => ({ ...previous, [field]: value })); }
+    return <div className="enter space-y-4">
+        <p className="text-sm text-fg-dim">User-account and authentication records. {root ? 'You can view all user-service records.' : 'You can view your own activity and records involving Agents.'} Other services’ audit records are not connected here yet.</p>
+        <Panel title="Audit Trail" right={<Button size="sm" disabled={loading} onClick={() => restart()}>Refresh</Button>}>
+            <form className="p-4 flex flex-wrap items-end gap-3 border-b border-line" onSubmit={event => { event.preventDefault(); restart({ ...draft }); }}>
+                <Field label="Action"><Select value={draft.action} onChange={event => change('action', event.target.value)}>
+                    <option value="">All actions</option>{['Create', 'Read', 'Update', 'Delete'].map(action => <option key={action}>{action}</option>)}
+                </Select></Field>
+                <Field label="Actor ID"><Input value={draft.actorId} maxLength={160} onChange={event => change('actorId', event.target.value)} placeholder="Exact actor ID" /></Field>
+                <Field label="Target ID"><Input value={draft.targetId} maxLength={160} onChange={event => change('targetId', event.target.value)} placeholder="Exact target ID" /></Field>
+                <Field label="From"><Input type="date" value={draft.from} max={draft.to || undefined} onChange={event => change('from', event.target.value)} /></Field>
+                <Field label="Through"><Input type="date" value={draft.to} min={draft.from || undefined} onChange={event => change('to', event.target.value)} /></Field>
+                <Button type="submit" disabled={loading}>Apply filters</Button>
+                <Button type="button" variant="ghost" onClick={() => { setDraft(blankFilters); restart(blankFilters); }}>Clear</Button>
+            </form>
+            {!loading && error && <div role="alert" className="p-4 text-danger flex items-center justify-between gap-3">{error}<Button size="sm" onClick={() => restart()}>Retry</Button></div>}
+            {loading ? <div role="status" className="p-6 text-fg-dim">Loading audit records…</div> : data && <>
+                <div className="overflow-x-auto">
+                    <table className="w-full text-[13px]">
+                        <thead><tr className="text-left font-mono text-[10px] uppercase text-fg-faint border-b border-line">
+                            {['Timestamp', 'Actor', 'Action / Event', 'Target', 'Details'].map(label => <th key={label} className="px-4 py-3 font-normal">{label}</th>)}
+                        </tr></thead>
+                        <tbody>{data.items.length === 0 ? <tr><td colSpan={5}><Empty label="No audit records match these filters." /></td></tr> : data.items.map(entry => <tr key={entry.logId} className="border-b border-line-soft align-top">
+                            <td className="px-4 py-3 whitespace-nowrap text-fg-dim"><time dateTime={entry.timestamp}>{time(entry.timestamp)}</time></td>
+                            <td className="px-4 py-3"><div>{actorLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.actorId}</div></td>
+                            <td className="px-4 py-3"><Badge tone="cyan">{entry.action}</Badge><div className="mt-1">{auditSummary(entry)}</div>{auditOutcome(entry) && <div className={auditOutcome(entry) === 'Failure' ? 'text-danger' : 'text-fg-dim'}>{auditOutcome(entry)}</div>}</td>
+                            <td className="px-4 py-3"><div>{targetLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.targetId}</div></td>
+                            <td className="px-4 py-3"><Button size="sm" onClick={() => setSelected(entry)} aria-label={`View audit record ${entry.logId}`}>View record</Button></td>
+                        </tr>)}</tbody>
+                    </table>
+                </div>
+                <div className="p-4 flex items-center justify-between gap-3">
+                    <span className="text-xs text-fg-dim">Page {page + 1} · {data.items.length} records · newest first</span>
+                    <div className="flex gap-2"><Button size="sm" disabled={page === 0} onClick={() => { setSelected(null); setPage(value => value - 1); }}>Previous</Button>
+                        <Button size="sm" disabled={!data.nextCursor} onClick={() => { setSelected(null); setCursors(previous => [...previous.slice(0, page + 1), data.nextCursor]); setPage(value => value + 1); }}>Next</Button></div>
+                </div>
+            </>}
+        </Panel>
+        <p className="text-xs text-fg-faint">Times use your local timezone. Names reflect current user details. Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>
+        {selected && <Modal title="Audit Record" onClose={() => setSelected(null)} wide centered>
+            <div className="grid sm:grid-cols-2 gap-x-6">
+                <KeyVal k="Record ID" v={selected.logId} /><KeyVal k="Recorded time (UTC)" v={selected.timestamp} />
+                <KeyVal k="Actor" v={`${actorLabel(selected)} · ${selected.actorId}`} /><KeyVal k="Target" v={`${targetLabel(selected)} · ${selected.targetId}`} />
+                <KeyVal k="Action" v={selected.action} /><KeyVal k="Event" v={auditSummary(selected)} />
+            </div>
+            {selected.attributeName ? <div className="mt-4">
+                <h3 className="text-sm mb-2">Changed field: {selected.attributeName}</h3>
+                <div className="grid sm:grid-cols-2 gap-4"><RecordedValue label="Before" value={selected.beforeValue} /><RecordedValue label="After" value={selected.afterValue} /></div>
+            </div> : <div className="mt-4 grid sm:grid-cols-2 gap-4"><RecordedValue label="Before" value={selected.beforeValue} /><RecordedValue label="Recorded details" value={selected.afterValue} /></div>}
+        </Modal>}
+    </div>;
+}
+
+function RecordedValue({ label, value }) {
+    const parsed = parsedValue(value);
+    return <section><h3 className="text-xs uppercase text-fg-dim mb-2">{label}</h3>
+        <pre className="text-xs text-fg whitespace-pre-wrap break-words border border-line bg-ink p-3 max-h-80 overflow-auto">{displayValue(parsed)}</pre>
+    </section>;
+}

@@ -1,0 +1,17 @@
+version: 0.2
+
+phases:
+  install:
+    commands:
+      - npm ci
+  build:
+    commands:
+      - npm run build --workspace frontend
+  post_build:
+    commands:
+      - aws s3 sync frontend/dist s3://${FRONTEND_BUCKET} --delete
+      - aws cloudfront create-invalidation --distribution-id ${CLOUDFRONT_DISTRIBUTION_ID} --paths /index.html
+
+artifacts:
+  files:
+    - frontend/dist/**/*
