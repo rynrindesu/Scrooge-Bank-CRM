@@ -2,7 +2,7 @@
 
 Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), and public `GET /health`. Client endpoints require an active, signed-in Agent. Admin and service callers are currently rejected.
 
-Manual creation accepts an optional identity document and saves the client, any document reference,
+Manual creation requires an identity document and saves the client, its document reference,
 Create audits and retry result together. Automated onboarding still depends on agreeing
 document confirmation, trusted actor identity and failure recovery with Documents Service.
 Accounts belong to the account owner; verification does not create one.
@@ -44,7 +44,7 @@ frontend; existing client GET responses are unchanged.
 - `src/app.js`: verifies authentication, requires the Agent role, validates query parameters and calls the client operations.
 - `src/clients.js`: queries PostgreSQL using the verified Agent ID. A profile read holds a row share lock while its Read audit commits. Audit/commit failure prevents the profile response.
 - `src/client-input.js`: validates client fields and document signatures, measures file size and computes SHA-256.
-- `src/create-client.js`: claims the retry key, inserts the client and its Create audit, optionally uploads and records a document with its own Create audit, then completes the retry result in one SQL transaction.
+- `src/create-client.js`: claims the retry key, inserts the client and its Create audit, uploads and records the required document with its own Create audit, then completes the retry result in one SQL transaction.
 - `src/document-storage.js`: conditionally uploads to S3 and verifies the existing object on a retry. It never deletes files after a failed/uncertain database commit.
 
 Assignment uses `assigned_agent_id`; `created_by` is historical. A missing or inaccessible profile returns the same 404. Profile responses include identity and income fields; the list only includes summary fields. Responses use `Cache-Control: no-store`.
@@ -82,7 +82,9 @@ the client tables or set the `clients_svc` password.
 | `SERVICE_CLIENT_SECRET_ARN` | Credentials for that backend service token, separate from the Agent's login. |
 | `COGNITO_SERVICE_CLIENT_IDS` | Identifies machine callers so they cannot be mistaken for human Agents. |
 | `CORS_ALLOWED_ORIGINS` | Browser frontend origins allowed to read responses. |
-| `CLIENT_DOCUMENTS_BUCKET` | Existing private S3 bucket for manual uploads; required for new client creation. |
+| `CLIENT_DOCUMENTS_BUCKET` | Required upload bucket: the Compose-created bucket locally, or the existing private bucket in AWS. |
+| `S3_ENDPOINT` | Local MinIO endpoint; leave unset for AWS S3. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Dummy MinIO credentials locally; use the AWS profile/task role for AWS. |
 
 The default authentication checks User Service on every protected request. User Service must accept the configured machine client and internal scope on its user-status endpoint. Do not disable this check to hide a configuration error.
 
@@ -110,7 +112,7 @@ disallowed roles return 403. Both routes accept a Cognito access token in the
 ### Manual creation
 
 `POST /api/clients` accepts `multipart/form-data` with exactly one text field
-`payload` (JSON client details) and an optional file field `document`. It requires an
+`payload` (JSON client details) and exactly one required file field `document`. It requires an
 `Idempotency-Key` UUID header as well as the Agent access token. The browser
 must let FormData set the multipart Content-Type/boundary.
 
@@ -119,8 +121,7 @@ and `lastName`, `identityType`, `identityNumber`, `dateOfBirth`, `gender`, optio
 `countryOfBirth` and `nationality`, `email`, `phoneNumber`, `address`, `city`,
 `state`, `country`, `postalCode`, `employmentStatus`, optional `occupation` and
 `employerName`, `sourceOfIncome`, `annualIncomeBracket`, optional `expiryDate`,
-and `reviewed: true`. Nationality is required for passports. Expiry is required only with an attached passport;
-omit expiry when no file is attached, since it belongs to the document record.
+and `reviewed: true`. Nationality and expiry are required for passports. Expiry remains optional for NRIC documents.
 Employment checks remain unchanged:
 occupation and employer are required for employed/self-employed clients.
 Age is 18–100, using UTC calendar dates; impossible dates and expired documents
@@ -128,18 +129,16 @@ are rejected. Phone numbers need an explicit +country code. Blank optional
 fields become NULL. The server rejects extra fields, including caller-supplied
 ownership, verification status, S3 addresses and onboarding job IDs.
 
-One JPEG, PNG or PDF, at most 5 MiB, can optionally be attached. The server checks file signatures
+One JPEG, PNG or PDF, at most 5 MiB, must be attached. The server checks file signatures
 and end markers rather than the filename/browser MIME, and calculates the size
 and SHA-256. This is not malware scanning, full document parsing, or government
 identity verification. NRIC/FIN and passport numbers receive format validation;
 the Agent's explicit review confirms the manual submission. Successful creation
-sets `Active`, with the signed-in Agent as creator and current assignee. Without
-a file, verification is `Pending`, no document row is inserted, and S3 is never
-called. With a reviewed file, verification is `Verified`; the Agent is the
-uploader and the document source is `ManualUpload`. No bank account is created.
+sets `Active` and `Verified`, with the signed-in Agent as creator, current assignee
+and document uploader. The document source is `ManualUpload`. No bank account is created.
 
-Success is HTTP 201 with `{ clientId, documentId: null, verificationStatus: "Pending" }`
-without a file, or `{ clientId, documentId, verificationStatus: "Verified" }` with one.
+Success is HTTP 201 with `{ clientId, documentId, verificationStatus: "Verified" }`.
+A submission without an identity document returns HTTP 400.
 The same Agent/key/details/file returns the same result without another upload
 or audit. A different payload/file under a completed key returns 409. A replay
 after the client has been reassigned returns 404. Duplicate email/phone returns
@@ -148,7 +147,30 @@ Retry an uncertain response with the same key, details and file.
 
 ### S3 configuration and recovery
 
-Only when attaching a file, set `CLIENT_DOCUMENTS_BUCKET` in the backend environment to the existing bucket
+For local uploads, start the existing MinIO Compose service from the repository root:
+
+```sh
+npm run s3:up --workspace @crm/ingestion
+```
+
+This uses `transaction-service/lambdas/ingestion/local/docker-compose.s3.yml`.
+Set these backend variables in `client-service/.env` (also in `.env.example`):
+
+```dotenv
+S3_ENDPOINT=http://127.0.0.1:9100
+CLIENT_DOCUMENTS_BUCKET=crm-ingestion-raw-local
+AWS_REGION=ap-southeast-1
+AWS_ACCESS_KEY_ID=local-dev-minio
+AWS_SECRET_ACCESS_KEY=local-dev-minio-secret
+```
+
+Compose creates that local bucket automatically. If `LOCAL_S3_PORT` is overridden,
+use the same port in `S3_ENDPOINT`. The adapter uses path-style addresses for the
+local endpoint. This shared development bucket is disposable: ingestion tests may
+clear it, and stopping/removing its container loses uploaded files. Use specimen
+documents locally. Unset the endpoint and dummy credentials when using AWS.
+
+For AWS, set `CLIENT_DOCUMENTS_BUCKET` in the backend environment to the existing bucket
 exported as `ClientDocumentsBucketName` by `infrastructure/extraction.yaml`.
 Do not create another bucket for this feature. Only the backend communicates
 with S3, so this upload flow needs no browser-to-S3 CORS configuration.
@@ -160,8 +182,7 @@ it uses the service task role. That backend identity needs `s3:PutObject` and
 GetObject permission is needed for HEAD when recovering an already uploaded
 file. The bucket's default encryption is retained. This change does not configure
 credentials, grant AWS permissions, deploy infrastructure or upload test files
-to AWS. Without a bucket setting, GETs and creation without a file work; submissions
-with a file fail with a storage-configuration error. Automated tests inject storage; there is no
+to AWS. Without a bucket setting, creation fails with a storage-configuration error. Automated tests inject storage; there is no
 production switch that silently pretends a file was uploaded.
 
 Keys have the form `manual/<agent UUID>/<submission UUID>/<request hash>.<type>`;

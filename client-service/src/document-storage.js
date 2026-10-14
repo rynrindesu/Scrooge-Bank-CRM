@@ -8,7 +8,11 @@ function createDocumentStorage({ client, bucket = process.env.CLIENT_DOCUMENTS_B
   let s3 = client;
   async function ensureUploaded({ objectKey, bytes, document }) {
     if (!bucket) throw new AppError('DEPENDENCY_UNAVAILABLE', 'Document storage is not configured.');
-    s3 ||= new S3Client({ region: process.env.AWS_REGION || 'ap-southeast-1', maxAttempts: 2 });
+    const endpoint = process.env.S3_ENDPOINT?.trim();
+    s3 ||= new S3Client({
+      region: process.env.AWS_REGION || 'ap-southeast-1', maxAttempts: 2,
+      ...(endpoint && { endpoint, forcePathStyle: true })
+    });
     const options = { abortSignal: AbortSignal.timeout(12000) };
     try {
       const result = await s3.send(new PutObjectCommand({

@@ -223,48 +223,14 @@ test('manual creation with real PostgreSQL and simulated document storage', {
     assert.equal((await post(payload, key)).status, 404);
   });
 
-  await t.test('without a file, concurrent retries save one Pending client, one audit and no upload', async () => {
-    const payload = { ...freshInput(), identityType: 'Passport', identityNumber: 'A1234567', nationality: 'UTO' };
-    const key = randomUUID(); const before = await counts(); const uploaded = uploads;
-    // Any accidental call into storage fails this creation.
-    failure = 'upload';
-    const results = await Promise.all([post(payload, key, 'agentA', null), post(payload, key, 'agentA', null)]);
-    failure = undefined;
-    assert.ok(results.every(result => result.status === 201), JSON.stringify(results));
-    assert.deepEqual(results[0].body, results[1].body);
-    assert.equal(results[0].body.documentId, null);
-    assert.equal(results[0].body.verificationStatus, 'Pending');
-    const client = (await pool.query('SELECT * FROM clients.client WHERE client_id=$1', [results[0].body.clientId])).rows[0];
-    assert.equal(client.assigned_agent_id, AGENT_A);
-    assert.equal(client.created_by, AGENT_A);
-    assert.equal(client.verification_status, 'Pending');
-    const after = await counts();
-    assert.equal(Number(after.clients), Number(before.clients) + 1);
-    assert.equal(Number(after.audits), Number(before.audits) + 1);
-    assert.equal(Number(after.commands), Number(before.commands) + 1);
-    assert.equal(after.documents, before.documents);
+  await t.test('missing identity document returns 400 without uploads or database writes', async () => {
+    const before = await counts(); const uploaded = uploads;
+    const result = await post(freshInput(), randomUUID(), 'agentA', null);
+    assert.equal(result.status, 400);
+    assert.equal(result.body.error.code, 'VALIDATION_FAILED');
+    assert.equal(result.body.error.details[0].field, 'document');
+    assert.deepEqual(await counts(), before);
     assert.equal(uploads, uploaded);
-    assert.equal((await post({ ...payload, expiryDate: '2030-01-01' }, key)).body.error.code, 'IDEMPOTENCY_CONFLICT');
-    assert.equal(uploads, uploaded);
-  });
-
-  await t.test('without a file, audit failure rolls back and lost commit acknowledgement recovers', async () => {
-    for (const mode of ['audit', 'lost-commit']) {
-      const payload = freshInput(); const key = randomUUID(); const before = await counts();
-      const uploaded = uploads;
-      failure = mode;
-      assert.equal((await post(payload, key, 'agentA', null)).status, 503);
-      const afterFailure = await counts();
-      if (mode === 'audit') assert.deepEqual(afterFailure, before);
-      failure = undefined;
-      const result = await post(payload, key, 'agentA', null);
-      assert.equal(result.status, 201);
-      assert.equal(result.body.verificationStatus, 'Pending');
-      assert.equal(result.body.documentId, null);
-      assert.equal(Number((await counts()).clients), Number(before.clients) + 1);
-      if (mode === 'lost-commit') assert.deepEqual(await counts(), afterFailure);
-      assert.equal(uploads, uploaded);
-    }
   });
 
   await t.test('concurrent retries create one result; keys are scoped to the Agent', async () => {

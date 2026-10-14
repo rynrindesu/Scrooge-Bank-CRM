@@ -144,15 +144,11 @@ test('creation preserves validation errors and does not accept malformed success
 });
 
 
-test('creation without a file sends only payload and accepts a Pending result', async () => {
+test('creation requires a document before sending and rejects Pending success responses', async () => {
     await signIn();
-    const pending = { ...created, documentId: null, verificationStatus: 'Pending' };
-    stubFetch(pending);
-    assert.deepEqual(await createClient({ reviewed: true }, null, 'key'), pending);
-    assert.equal(calls[0].body.has('document'), false);
-    assert.deepEqual([...calls[0].body.keys()], ['payload']);
     stubFetch(created);
-    await assert.rejects(createClient({}, null, 'key'), /could not be confirmed/);
-    stubFetch(pending);
+    await assert.rejects(createClient({ reviewed: true }, null, 'key'), /Select an identity document/);
+    assert.equal(calls.length, 0);
+    stubFetch({ ...created, documentId: null, verificationStatus: 'Pending' });
     await assert.rejects(createClient({}, file, 'key'), /could not be confirmed/);
 });

@@ -27,13 +27,14 @@ function Fixture() {
     const completed = new Map<string, any>()
     return {
     async createClient(input: Record<string, any>, _file: File | null, key: string) {
+      if (!_file) throw Object.assign(new Error('Select an identity document.'), { status: 400 })
       setCalls(previous => [...previous, `CREATE key=${key}`])
       await delay(300)
       if (scenario === 'creation error') throw Object.assign(new Error('Upload unavailable. Retry the same submission.'), { status: 503 })
       if (scenario === 'validation error') throw Object.assign(new Error('Check the highlighted fields.'), { status: 400, details: [{ field: 'email', issue: 'Enter a valid email address.' }] })
       if (completed.has(key)) return completed.get(key)
       const clientId = crypto.randomUUID()
-      const result = { clientId, documentId: _file ? crypto.randomUUID() : null, verificationStatus: _file ? 'Verified' : 'Pending' }
+      const result = { clientId, documentId: crypto.randomUUID(), verificationStatus: 'Verified' }
       created.set(clientId, { ...input, clientId, assignedAgentId: agent.id, status: 'Active', verificationStatus: result.verificationStatus, createdAt: new Date().toISOString() })
       completed.set(key, result)
       if (scenario === 'lost create response') throw new Error('Response lost. Retry the same submission.')

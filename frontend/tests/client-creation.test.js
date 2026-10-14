@@ -42,12 +42,10 @@ test('blocked session storage fails before a submission can be prepared', async 
 });
 
 
-test('creation without a file preserves its retry key and rejects changing attachment state', async () => {
-    const key = await prepareCreation('agent-a', input, null);
-    assert.equal(await prepareCreation('agent-a', input, null), key);
-    await assert.rejects(prepareCreation('agent-a', input, file), /unresolved/);
-    clearCreation('agent-a', key);
-    const attachedKey = await prepareCreation('agent-a', input, file);
-    await assert.rejects(prepareCreation('agent-a', input, null), /unresolved/);
-    assert.equal(pendingCreation('agent-a').key, attachedKey);
+test('missing documents cannot prepare a submission or replace its retry reference', async () => {
+    await assert.rejects(prepareCreation('agent-a', input, null), /Select an identity document/);
+    assert.equal(pendingCreation('agent-a'), null);
+    const key = await prepareCreation('agent-a', input, file);
+    await assert.rejects(prepareCreation('agent-a', input, null), /Select an identity document/);
+    assert.equal(pendingCreation('agent-a').key, key);
 });

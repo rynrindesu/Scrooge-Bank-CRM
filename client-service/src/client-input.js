@@ -34,7 +34,7 @@ function dateValue(value, field) {
   return value;
 }
 
-function validateClientInput(raw, now = new Date(), { hasDocument = false } = {}) {
+function validateClientInput(raw, now = new Date()) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid('payload', 'Client details are required.');
   const fields = {
     fullName: [1, 200], firstName: [1, 50, true], lastName: [1, 50, true],
@@ -76,8 +76,7 @@ function validateClientInput(raw, now = new Date(), { hasDocument = false } = {}
   const age = Number(today.slice(0, 4)) - Number(input.dateOfBirth.slice(0, 4))
     - (today.slice(5) < input.dateOfBirth.slice(5) ? 1 : 0);
   if (age < 18 || age > 100) invalid('dateOfBirth', 'Client must be between 18 and 100 years old.');
-  if (hasDocument && input.identityType === 'Passport' && !input.expiryDate) invalid('expiryDate', 'Passport expiry is required.');
-  if (!hasDocument && input.expiryDate) invalid('expiryDate', 'Expiry date requires an attached document.');
+  if (input.identityType === 'Passport' && !input.expiryDate) invalid('expiryDate', 'Passport expiry is required.');
   if (input.expiryDate) {
     dateValue(input.expiryDate, 'expiryDate');
     if (input.expiryDate < today) invalid('expiryDate', 'The identity document has expired.');
@@ -97,7 +96,7 @@ function validateClientInput(raw, now = new Date(), { hasDocument = false } = {}
     if (!input.occupation) invalid('occupation', 'Occupation is required for employed clients.');
     if (!input.employerName) invalid('employerName', 'Employer name is required for employed clients.');
   }
-  if (raw.reviewed !== true) invalid('reviewed', 'Confirm that you reviewed the client details and any attached identity document.');
+  if (raw.reviewed !== true) invalid('reviewed', 'Confirm that you reviewed the client details against the identity document.');
   input.reviewed = true;
   return input;
 }

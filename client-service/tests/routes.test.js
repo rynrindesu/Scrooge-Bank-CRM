@@ -44,3 +44,21 @@ test('authentication and input errors are rejected before touching client data',
   }
   assert.equal(accesses, 0);
 });
+
+test('a submission without an identity document returns 400 before storage or database access', async t => {
+  const { randomUUID } = require('node:crypto');
+  const { form, input } = require('./creation-fixtures');
+  let accesses = 0;
+  const forbiddenAccess = async () => { accesses++; throw new Error('Unexpected access'); };
+  const call = await serve(t, createApp({
+    ...auth, db: { query: forbiddenAccess, withTransaction: forbiddenAccess },
+    storage: { ensureUploaded: forbiddenAccess }
+  }));
+  const result = await call('/api/clients', 'agentA', 'POST', {
+    body: form(input(), null), headers: { 'Idempotency-Key': randomUUID() }
+  });
+  assert.equal(result.status, 400);
+  assert.equal(result.body.error.code, 'VALIDATION_FAILED');
+  assert.deepEqual(result.body.error.details, [{ field: 'document', issue: 'Select an identity document.' }]);
+  assert.equal(accesses, 0);
+});

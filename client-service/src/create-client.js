@@ -18,8 +18,7 @@ const clientFields = {
 function createManualClients(db = shared, storage = createDocumentStorage()) {
   return async function createManual({ agentId, idempotencyKey, input, file, document }) {
     const requestHash = createHash('sha256').update(JSON.stringify({ input, document })).digest('hex');
-    let verificationStatus = 'Pending';
-    if (document) verificationStatus = 'Verified';
+    const verificationStatus = 'Verified';
     try {
       return await db.withTransaction(async tx => {
         // Bounded waits for concurrent submissions. The S3 operation is bounded too.
@@ -59,22 +58,19 @@ function createManualClients(db = shared, storage = createDocumentStorage()) {
           VALUES (${placeholders}, ${actor}, ${actor}, 'Active', ${verification})
           RETURNING client_id`, [...values, agentId, verificationStatus]);
         const clientId = rows[0].client_id;
-        let documentId = null;
-        if (document) {
-          const objectKey = `manual/${agentId}/${idempotencyKey}/${requestHash}.${document.extension}`;
-          const stored = await storage.ensureUploaded({ objectKey, bytes: file.buffer, document });
-          const saved = await tx.query(`INSERT INTO clients.client_document
-            (client_id, document_type, bucket_name, object_key, object_version_id,
-             content_type, size_bytes, sha256, source, uploaded_by, uploaded_at, expiry_date)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ManualUpload',$9,$10,$11)
-            RETURNING document_id`,
-          [clientId, input.identityType, stored.bucketName, stored.objectKey, stored.objectVersionId,
-            document.contentType, document.sizeBytes, document.sha256, agentId, stored.uploadedAt, input.expiryDate]);
-          documentId = saved.rows[0].document_id;
-        }
+        const objectKey = `manual/${agentId}/${idempotencyKey}/${requestHash}.${document.extension}`;
+        const stored = await storage.ensureUploaded({ objectKey, bytes: file.buffer, document });
+        const saved = await tx.query(`INSERT INTO clients.client_document
+          (client_id, document_type, bucket_name, object_key, object_version_id,
+           content_type, size_bytes, sha256, source, uploaded_by, uploaded_at, expiry_date)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ManualUpload',$9,$10,$11)
+          RETURNING document_id`,
+        [clientId, input.identityType, stored.bucketName, stored.objectKey, stored.objectVersionId,
+          document.contentType, document.sizeBytes, document.sha256, agentId, stored.uploadedAt, input.expiryDate]);
+        const documentId = saved.rows[0].document_id;
         // Keep identity/contact/income values out of the audit payload.
         await shared.writeAudit(tx, { crudAction: 'Create', entityId: clientId, agentId });
-        if (documentId) await shared.writeAudit(tx, { crudAction: 'Create', entityId: documentId, agentId });
+        await shared.writeAudit(tx, { crudAction: 'Create', entityId: documentId, agentId });
         const result = { clientId, documentId, verificationStatus };
         await tx.query(`UPDATE clients.command_result SET response_status=201, response_body=$4
           WHERE actor_id=$1 AND route=$2 AND key_value=$3`, [agentId, ROUTE, idempotencyKey, result]);

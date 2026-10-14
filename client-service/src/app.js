@@ -13,7 +13,7 @@ const receiveDocument = multer({
 }).single('document');
 
 function uploadDocument(req, res, next) {
-  if (!req.is('multipart/form-data')) return next(new shared.AppError('VALIDATION_FAILED', 'Submit client details and an optional document using multipart/form-data.'));
+  if (!req.is('multipart/form-data')) return next(new shared.AppError('VALIDATION_FAILED', 'Submit client details and an identity document using multipart/form-data.'));
   receiveDocument(req, res, error => {
     if (error) return next(new shared.AppError('VALIDATION_FAILED',
       'Upload one JPEG, PNG or PDF of 5 MB or smaller, with one client payload.',
@@ -95,9 +95,8 @@ function createApp({ db = shared, verifier, checkActive, storage } = {}) {
     let raw;
     try { raw = JSON.parse(req.body.payload); }
     catch { invalid('payload', 'Client details must be valid JSON.'); }
-    let document = null;
-    if (req.file) document = validateDocument(req.file);
-    const input = validateClientInput(raw, new Date(), { hasDocument: document !== null });
+    const document = validateDocument(req.file);
+    const input = validateClientInput(raw);
     const result = await createManual({ agentId: req.user.userId,
       idempotencyKey: req.submissionKey, input, file: req.file, document });
     res.status(201).json(result);

@@ -12,15 +12,15 @@ export function pendingCreation(agentId) {
 }
 
 export async function prepareCreation(agentId, input, file) {
+    if (!file) throw new Error('Select an identity document.');
     const sorted = Object.fromEntries(Object.entries(input).sort(([a], [b]) => a.localeCompare(b)));
-    const parts = [JSON.stringify(sorted)];
-    if (file) parts.push(await file.arrayBuffer());
+    const parts = [JSON.stringify(sorted), await file.arrayBuffer()];
     const bytes = await new Blob(parts).arrayBuffer();
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
     const previous = pendingCreation(agentId);
     if (previous && previous.fingerprint !== fingerprint) {
-        throw new Error('A previous submission is unresolved. Retry its original details and attachment, if any, or check your client list before clearing the saved submission.');
+        throw new Error('A previous submission is unresolved. Retry its original details and attachment, or check your client list before clearing the saved submission.');
     }
     const record = previous || { key: crypto.randomUUID(), fingerprint };
     sessionStorage.setItem(storageKey(agentId), JSON.stringify(record));

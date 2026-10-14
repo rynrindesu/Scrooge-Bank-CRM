@@ -58,7 +58,7 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
 
   function required(key: string, optional = false) {
     if (key === 'nationality') return values.identityType === 'Passport'
-    if (key === 'expiryDate') return Boolean(file) && values.identityType === 'Passport'
+    if (key === 'expiryDate') return values.identityType === 'Passport'
     if (key === 'occupation' || key === 'employerName') return employed
     return !optional
   }
@@ -66,7 +66,7 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (sending.current) return
-    if (file && (file.size === 0 || file.size > 5 * 1024 * 1024)) {
+    if (!file || file.size === 0 || file.size > 5 * 1024 * 1024) {
       setError('Select a JPEG, PNG or PDF of 5 MB or smaller.'); return
     }
     sending.current = true
@@ -88,10 +88,10 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
       if (active.current) {
         setPending(readPending(agent.id))
         setDetails(failure.details || [])
-        setError(failure.status === 401 ? 'Sign in again, then retry with the same details and attachment, if any.'
+        setError(failure.status === 401 ? 'Sign in again, then retry with the same details and attachment.'
           : failure.status === 403 ? 'Only an active Agent can create clients.'
           : failure.status === 404 ? 'This client is no longer available to you. Check with your administrator.'
-          : failure.message || 'Creation could not be confirmed. Retry with the same details and attachment, if any.')
+          : failure.message || 'Creation could not be confirmed. Retry with the same details and attachment.')
       }
     } finally {
       sending.current = false
@@ -101,9 +101,9 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
 
   return <Panel title="New client · Manual entry" right={<Button size="sm" disabled={busy} onClick={onCancel}>Back to clients</Button>}>
     <form onSubmit={submit} className="p-4 sm:p-6 space-y-6">
-      <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Enter the client’s details. An identity document is optional; clients without one are saved as Pending. Fields marked * are required.</p>
+      <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Enter the client’s details. Upload an identity document and review it against the client’s details. Fields marked * are required.</p>
       {pending && <div className="border border-amber/40 p-3 text-sm space-y-2" role="status">
-        <p>A submission is saved for retry. Use the same details and attachment, if any if the result was uncertain. Closing this tab loses its retry reference.</p>
+        <p>A submission is saved for retry. Use the same details and attachment if the result was uncertain. Closing this tab loses its retry reference.</p>
         <label className="flex gap-2 items-start"><Checkbox checked={clearConfirmed} disabled={busy} onChange={event => setClearConfirmed(event.target.checked)} />I checked the client list and confirmed that it is safe to start a different submission.</label>
         <Button type="button" size="sm" disabled={busy || !clearConfirmed || !pending.key} onClick={() => {
           if (pending.key) clearCreation(agent.id, pending.key)
@@ -114,7 +114,7 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
         {sections.map(section => <section key={section.title} className="border border-line">
           <h2 className="font-mono text-xs uppercase tracking-wider bg-panel-2 border-b border-line px-4 py-3">{section.title}</h2>
           <div className="grid sm:grid-cols-2 gap-4 p-4">
-            {section.fields.filter(([key]) => key !== 'expiryDate' || file).map(([key, label, max, optional, type]) => <div key={key}>
+            {section.fields.map(([key, label, max, optional, type]) => <div key={key}>
               <Field label={`${label}${required(key, optional) ? ' *' : ''}`} hint={key === 'phoneNumber' ? 'Include +country code' : key === 'dateOfBirth' ? 'Age 18–100' : undefined}>
                 {options[key] ? <Select name={key} value={values[key]} required={required(key, optional)} onChange={event => { setValues(previous => ({ ...previous, [key]: event.target.value })); setReviewed(false) }}>
                   <option value="">Select…</option>{options[key].map(value => <option key={value}>{value}</option>)}
@@ -124,11 +124,10 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
               {details.filter(detail => detail.field === key).map(detail => <p key={detail.issue} className="text-xs text-danger mt-1">{detail.issue}</p>)}
             </div>)}
             {section.title === 'Identity document' && <div className="sm:col-span-2 space-y-2">
-              <Field label="Document file (optional)" hint="JPEG, PNG or PDF · up to 5 MB">
-                <Input type="file" name="document" accept="image/jpeg,image/png,application/pdf" onChange={event => {
+              <Field label="Document file *" hint="JPEG, PNG or PDF · up to 5 MB">
+                <Input type="file" name="document" required accept="image/jpeg,image/png,application/pdf" onChange={event => {
                   const selected = event.target.files?.[0] || null
                   setFile(selected)
-                  if (!selected) setValues(previous => ({ ...previous, expiryDate: '' }))
                   setReviewed(false)
                 }} />
               </Field>
@@ -137,7 +136,7 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
             </div>}
           </div>
         </section>)}
-        <label className="flex gap-3 items-start text-sm"><Checkbox required checked={reviewed} onChange={event => setReviewed(event.target.checked)} />{file ? 'I have reviewed the client details against the identity document and confirm they are correct. This will mark the client as Verified.' : 'I have reviewed the client details and confirm they are correct. This will save the client as Pending until verification.'}</label>
+        <label className="flex gap-3 items-start text-sm"><Checkbox required checked={reviewed} onChange={event => setReviewed(event.target.checked)} />I have reviewed the client details against the identity document and confirm they are correct. This will mark the client as Verified.</label>
       </fieldset>
       {error && <div role="alert" className="text-sm text-danger border border-danger/40 p-3">{error}</div>}
       <div className="flex justify-end gap-3">

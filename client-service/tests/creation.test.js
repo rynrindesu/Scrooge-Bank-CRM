@@ -33,7 +33,7 @@ test('validation rejects untrusted ownership/status/storage fields and incomplet
   }
   assert.throws(() => submissionKey(undefined), { code: 'VALIDATION_FAILED' });
   assert.equal(validateClientInput(input({ identityType: 'Passport', identityNumber: 'A1234567',
-    nationality: 'UTO', expiryDate: '2030-01-01' }), now, { hasDocument: true }).expiryDate, '2030-01-01');
+    nationality: 'UTO', expiryDate: '2030-01-01' }), now).expiryDate, '2030-01-01');
   assert.equal(validateClientInput(input({ dateOfBirth: '2008-10-13' }), now).dateOfBirth, '2008-10-13');
 });
 
@@ -81,9 +81,54 @@ test('S3 retry verifies existing metadata and rejects mismatched or uncertain up
 });
 
 
-test('passport expiry is required only with an attachment; unattached expiry is rejected', () => {
+test('passport expiry is always required; NRIC expiry remains optional', () => {
   const passport = input({ identityType: 'Passport', identityNumber: 'A1234567', nationality: 'UTO' });
-  assert.equal(validateClientInput(passport, now).expiryDate, null);
-  assert.throws(() => validateClientInput(passport, now, { hasDocument: true }), { code: 'VALIDATION_FAILED' });
-  assert.throws(() => validateClientInput({ ...passport, expiryDate: '2030-01-01' }, now), { code: 'VALIDATION_FAILED' });
+  assert.throws(() => validateClientInput(passport, now), error => {
+    assert.equal(error.code, 'VALIDATION_FAILED');
+    assert.equal(error.details[0].field, 'expiryDate');
+    return true;
+  });
+  assert.equal(validateClientInput({ ...passport, expiryDate: '2030-01-01' }, now).expiryDate, '2030-01-01');
+  assert.equal(validateClientInput(input(), now).expiryDate, null);
+  assert.equal(validateClientInput(input({ expiryDate: '2030-01-01' }), now).expiryDate, '2030-01-01');
+});
+
+test('local storage sends signed path-style uploads to the configured S3 endpoint', async t => {
+  const { createServer } = require('node:http');
+  const { once } = require('node:events');
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push({ url: req.url, headers: req.headers, bytes: Buffer.concat(chunks) });
+    res.writeHead(200, { ETag: '"local-test"' });
+    res.end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const settings = {
+    S3_ENDPOINT: `http://127.0.0.1:${server.address().port}`,
+    AWS_ACCESS_KEY_ID: 'local-test-key', AWS_SECRET_ACCESS_KEY: 'local-test-secret',
+    AWS_REGION: 'ap-southeast-1'
+  };
+  for (const [key, value] of Object.entries(settings)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const document = validateDocument({ buffer: image });
+  const result = await createDocumentStorage({ bucket: 'local-documents' }).ensureUploaded({
+    objectKey: 'manual/specimen.png', bytes: image, document
+  });
+  assert.equal(result.bucketName, 'local-documents');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url.split('?')[0], '/local-documents/manual/specimen.png');
+  assert.match(requests[0].headers.authorization, /Credential=local-test-key\//);
+  assert.equal(requests[0].headers['if-none-match'], '*');
+  assert.equal(requests[0].headers['content-type'], 'image/png');
+  assert.deepEqual(requests[0].bytes, image);
 });

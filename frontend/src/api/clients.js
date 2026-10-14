@@ -38,13 +38,13 @@ export function getClient(clientId, { signal } = {}) {
 }
 
 export async function createClient(input, file, key, { signal } = {}) {
+    if (!file) throw new Error('Select an identity document.');
     const form = new FormData();
     form.append('payload', JSON.stringify(input));
-    if (file) form.append('document', file);
+    form.append('document', file);
     const result = await authenticatedUpload(base, '/api/clients', form, key, { signal });
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    let validDocumentResult = result?.documentId === null && result?.verificationStatus === 'Pending';
-    if (file) validDocumentResult = uuid.test(result?.documentId) && result?.verificationStatus === 'Verified';
+    const validDocumentResult = uuid.test(result?.documentId) && result?.verificationStatus === 'Verified';
     if (!uuid.test(result?.clientId) || !validDocumentResult) {
         throw new Error('Client creation could not be confirmed. Retry the same submission.');
     }
