@@ -1,25 +1,29 @@
 # Client Service
 
-Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), and public `GET /health`. Client endpoints require an active, signed-in Agent. Admin and service callers are currently rejected.
+Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), account creation/listing under `/api/clients/:clientId/accounts`, and public `GET /health`. Client endpoints require an active, signed-in Agent. Admin and service callers are currently rejected.
 
 Manual creation requires an identity document and saves the client, its document reference,
 Create audits and retry result together. Automated onboarding still depends on agreeing
 document confirmation, trusted actor identity and failure recovery with Documents Service.
-Accounts belong to the account owner; verification does not create one.
+Agents can separately open CRM account records for their active, verified clients.
+Client creation and verification do not automatically open an account. Funding and
+external core-banking provisioning are not implemented.
 
 ## Database ownership
 
-Client Service owns four tables in the `clients` schema:
+Client Service owns five tables in the `clients` schema:
 
 | Table | Purpose |
 | --- | --- |
 | `client` | Client profiles, current Agent assignment and onboarding job reference |
 | `client_document` | Document metadata and references to files stored in S3 |
+| `account` | CRM banking account records linked to a client |
 | `command_result` | Saved submission results for safe retries |
 | `audit_log` | Records of client-related actions |
 
-Migration `001_clients.sql` creates the client, document metadata and retry-result
-tables. Shared schema setup creates the audit table. The upload/onboarding
+Migration `001_clients.sql` creates the client, document metadata, retry-result
+and account tables, together with their retention triggers.
+Shared schema setup creates the audit table. The upload/onboarding
 workflow and its confirmation contract still need to be agreed with Documents Service.
 
 The document table stores a bucket, object key and optional version ID, not the
@@ -32,7 +36,7 @@ the confirmation workflow must handle that failure separately.
 check the client's current `assigned_agent_id` for Agent access. The trusted
 uploader identity for `ClientSubmission` remains part of the pending contract.
 The `clients_svc` role owns the tables created by the migration. Retention triggers
-reject DELETE and TRUNCATE on client and document rows with SQLSTATE `P1001`.
+reject DELETE and TRUNCATE on client, document and account rows with SQLSTATE `P1001`.
 As table owner, this role can disable those triggers. The administrator-owned
 audit table grants the service only INSERT and SELECT access. Document
 viewing endpoints are not implemented. Manual creation is now connected to the
@@ -45,6 +49,7 @@ frontend; existing client GET responses are unchanged.
 - `src/clients.js`: queries PostgreSQL using the verified Agent ID. A profile read holds a row share lock while its Read audit commits. Audit/commit failure prevents the profile response.
 - `src/client-input.js`: validates client fields and document signatures, measures file size and computes SHA-256.
 - `src/create-client.js`: `createClientRecord(tx, options)` inserts the client, handles duplicate email/phone conflicts and writes its Create audit with only `{ source }` in the payload. Callers supply validated input and trusted actor, assignment and source values. `createManual` manages the transaction and retry key, calls this helper with `source: 'ManualUpload'`, uploads and records the required document with its own Create audit, then saves the retry result. Future automated onboarding can reuse the helper; its endpoint and additional audit metadata remain to be implemented.
+- `src/accounts.js`: validates account fields, checks current client assignment and verification under a row lock, and commits account creation, its audit and the retry result together. Account listing is also audited.
 - `src/document-storage.js`: conditionally uploads to S3 and verifies the existing object on a retry. It never deletes files after a failed/uncertain database commit.
 
 Assignment uses `assigned_agent_id`; `created_by` is historical. A missing or inaccessible profile returns the same 404. Profile responses include identity and income fields; the list only includes summary fields. Responses use `Cache-Control: no-store`.
@@ -61,7 +66,9 @@ once inside a transaction (for example, using `psql -X -v ON_ERROR_STOP=1
 
 The consolidated initial migration has not been applied to Aurora as of 14 October
 2026. For a local database with the previous client migrations, reset only the
-client-service tables and functions with the local administrator, ensure
+client-service tables (`account`, `client_document`, `command_result`, `client`)
+and their functions with the local administrator, preserving `clients.audit_log`
+and all other service data. Take a backup first. Ensure
 `clients_svc` has USAGE and CREATE on the clients schema, then apply `001` as
 `clients_svc`. Do not run `docker compose down -v`, which also removes local
 user-service data. Do not rerun the full shared setup against an existing database.
@@ -148,6 +155,50 @@ or audit. A different payload/file under a completed key returns 409. A replay
 after the client has been reassigned returns 404. Duplicate email/phone returns
 409; validation returns 400; unconfirmed upload/database outcomes return 503.
 Retry an uncertain response with the same key, details and file.
+
+### Account creation and listing
+
+`POST /api/clients/:clientId/accounts` accepts JSON and an `Idempotency-Key` UUID
+header. Only the client's currently assigned, active Agent may call it.
+
+```json
+{ "type": "Savings", "currency": "SGD", "branchId": "BR-012" }
+```
+
+Types are `Savings`, `Checking`, and `Business`; currencies are `SGD`, `USD`, `EUR`,
+and `GBP`. Branch IDs are normalized to uppercase and must contain 1–32 letters,
+digits or hyphens, beginning with a letter or digit. This validates their format;
+there is no branch directory integration. Extra fields (including deposits,
+balances, account IDs, ownership or status) are rejected with 400.
+
+The client must be `Active` and `Verified`; otherwise a new creation returns
+409 `INVALID_STATE`. Missing and other-Agent clients both return 404. A row share
+lock prevents changes to client verification, status or assignment during creation.
+Success returns 201 with `{ accountId, clientId, type, currency, branchId, status,
+openedAt }`. The account UUID, `Active` status, opening time and creator are set
+by the backend. This creates a CRM account record; it does not provision an
+external bank account, move funds or claim a balance.
+
+The account, one Create audit and saved retry result commit together. The audit
+contains only `{ entityType: "Account", clientId }`. Audit failure rolls back the
+creation. Keys are scoped to Agent, client and route. Identical concurrent/repeated
+requests return the same result; changed fields under the same key return 409
+`IDEMPOTENCY_CONFLICT`. An uncertain result returns 503 and must be retried with
+the original key and fields. Replays recheck current assignment and write a Read
+audit, without inserting another account or Create audit. A replay may confirm
+an already-created account even if the client's status or verification later changes.
+
+`GET /api/clients/:clientId/accounts` returns `{ items }`, newest first, after
+committing a Read audit. It requires current Agent assignment, and includes retained
+accounts when a client's status or verification has changed. Query parameters are
+not accepted on either account endpoint. Account closing and the service-token
+account lookup endpoint for transaction ingestion are not implemented here.
+
+The profile's Accounts section lists persisted accounts and offers Open Account
+for active, verified clients. Before sending, the browser saves the key and exact
+account fields in tab session storage, scoped to Agent and client. An uncertain
+submission stays available for retry after reload, with its fields locked. No
+credentials, client personal fields or balances are saved there.
 
 ### S3 configuration and recovery
 

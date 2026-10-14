@@ -3,6 +3,7 @@
 const express = require('express');
 const shared = require('@crm/shared');
 const { createClients } = require('./clients');
+const { createAccounts, validateAccountInput } = require('./accounts');
 const multer = require('multer');
 const { createManualClients } = require('./create-client');
 const { MAX_FILE_BYTES, invalid, submissionKey, validateClientInput, validateDocument } = require('./client-input');
@@ -49,6 +50,7 @@ function clientIdParameter(value) {
 function createApp({ db = shared, verifier, checkActive, storage } = {}) {
   const app = express();
   const clients = createClients(db);
+  const accounts = createAccounts(db);
   const createManual = createManualClients(db, storage);
   app.disable('x-powered-by');
   app.use(shared.cors());
@@ -85,6 +87,21 @@ function createApp({ db = shared, verifier, checkActive, storage } = {}) {
   app.get('/api/clients/:clientId', shared.requireRole('Agent'), async (req, res) => {
     const clientId = clientIdParameter(req.params.clientId);
     res.json(await clients.getAssigned(req.user.userId, clientId));
+  });
+
+  app.get('/api/clients/:clientId/accounts', shared.requireRole('Agent'), async (req, res) => {
+    if (Object.keys(req.query).length) invalid('query', 'Query parameters are not accepted.');
+    const clientId = clientIdParameter(req.params.clientId).toLowerCase();
+    res.json(await accounts.list({ clientId, agentId: req.user.userId }));
+  });
+
+  app.post('/api/clients/:clientId/accounts', shared.requireRole('Agent'), async (req, res) => {
+    if (Object.keys(req.query).length) invalid('query', 'Query parameters are not accepted.');
+    if (!req.is('application/json')) invalid('payload', 'Submit account details as application/json.');
+    const clientId = clientIdParameter(req.params.clientId).toLowerCase();
+    const idempotencyKey = submissionKey(req.get('Idempotency-Key'));
+    const input = validateAccountInput(req.body);
+    res.status(201).json(await accounts.create({ clientId, agentId: req.user.userId, input, idempotencyKey }));
   });
 
   app.post('/api/clients', shared.requireRole('Agent'), (req, res, next) => {

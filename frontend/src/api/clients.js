@@ -1,4 +1,4 @@
-import { authenticatedGet, authenticatedUpload } from './users.js';
+import { authenticatedGet, authenticatedUpload, authenticatedPost } from './users.js';
 
 const base = (
     import.meta.env?.VITE_CLIENT_API_URL
@@ -47,6 +47,22 @@ export async function createClient(input, file, key, { signal } = {}) {
     const validDocumentResult = uuid.test(result?.documentId) && result?.verificationStatus === 'Verified';
     if (!uuid.test(result?.clientId) || !validDocumentResult) {
         throw new Error('Client creation could not be confirmed. Retry the same submission.');
+    }
+    return result;
+}
+
+export function listAccounts(clientId, { signal } = {}) {
+    return authenticatedGet(base, `/api/clients/${encodeURIComponent(clientId)}/accounts`, { signal });
+}
+
+export async function createAccount(clientId, input, key, { signal } = {}) {
+    const result = await authenticatedPost(base, `/api/clients/${encodeURIComponent(clientId)}/accounts`, input, key, { signal });
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuid.test(result?.accountId) || result?.clientId !== clientId ||
+        result?.type !== input.type || result?.currency !== input.currency ||
+        result?.branchId !== input.branchId || result?.status !== 'Active' ||
+        typeof result?.openedAt !== 'string' || !Number.isFinite(Date.parse(result.openedAt))) {
+        throw new Error('Account creation could not be confirmed. Retry the same submission.');
     }
     return result;
 }

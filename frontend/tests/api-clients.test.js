@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
-import { listClients, getClient, createClient } from '../src/api/clients.js';
+import { listClients, getClient, createClient, createAccount, listAccounts } from '../src/api/clients.js';
 
 let calls;
 const tokens = { accessToken: 'agent-token', refreshToken: 'refresh-token', expiresIn: 900, user: { userId: 'agent-a' } };
@@ -159,4 +159,52 @@ test('creation requires a document before sending and rejects Pending success re
     assert.equal(calls.length, 0);
     stubFetch({ ...created, documentId: null, verificationStatus: 'Pending' });
     await assert.rejects(createClient({}, file, 'key'), /could not be confirmed/);
+});
+
+const accountInput = { type: 'Savings', currency: 'SGD', branchId: 'BR-012' };
+const accountResult = { ...accountInput, clientId: created.clientId, accountId: created.documentId,
+    status: 'Active', openedAt: '2026-10-14T00:00:00.000Z' };
+test('account creation sends authenticated JSON with retry key and validates the response', async () => {
+    await signIn();
+    stubFetch(accountResult);
+    assert.deepEqual(await createAccount(created.clientId, accountInput, 'account-key'), accountResult);
+    assert.equal(calls[0].url, `http://localhost:3002/api/clients/${created.clientId}/accounts`);
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
+    assert.equal(calls[0].headers['Idempotency-Key'], 'account-key');
+    assert.equal(calls[0].headers['Content-Type'], 'application/json');
+    assert.deepEqual(JSON.parse(calls[0].body), accountInput);
+    for (const result of [{}, { ...accountResult, clientId: 'other' }, { ...accountResult, status: 'Pending' }]) {
+        stubFetch(result);
+        await assert.rejects(createAccount(created.clientId, accountInput, 'key'), /could not be confirmed/);
+    }
+});
+test('account API enforces session, refresh, cancellation and late-response rejection', async () => {
+    stubFetch(accountResult);
+    await assert.rejects(createAccount(created.clientId, accountInput, 'key'), { status: 401 });
+    await assert.rejects(listAccounts(created.clientId), { status: 401 });
+    assert.equal(calls.length, 0);
+    await signIn({ ...tokens, expiresIn: -1 });
+    globalThis.fetch = async (url, options) => {
+        calls.push({ url, ...options });
+        return { ok: true, json: async () => url.endsWith('/refresh') ? { ...tokens, accessToken: 'new-account-token' } : accountResult };
+    };
+    await createAccount(created.clientId, accountInput, 'key');
+    assert.equal(calls[1].headers.Authorization, 'Bearer new-account-token');
+    const controller = new AbortController(); controller.abort();
+    await assert.rejects(createAccount(created.clientId, accountInput, 'key', { signal: controller.signal }), { name: 'AbortError' });
+    let resolveFetch;
+    globalThis.fetch = () => new Promise(resolve => { resolveFetch = resolve; });
+    const pending = createAccount(created.clientId, accountInput, 'key');
+    auth.clearSession();
+    resolveFetch({ ok: true, json: async () => accountResult });
+    await assert.rejects(pending, { status: 401 });
+});
+test('account listing encodes IDs and account creation preserves state errors', async () => {
+    await signIn();
+    stubFetch({ items: [accountResult] });
+    assert.deepEqual(await listAccounts('id/space here'), { items: [accountResult] });
+    assert.equal(calls[0].url, 'http://localhost:3002/api/clients/id%2Fspace%20here/accounts');
+    globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'INVALID_STATE', message: 'Verify the client before opening an account.' } }) });
+    await assert.rejects(createAccount(created.clientId, accountInput, 'key'), { status: 409, code: 'INVALID_STATE' });
 });

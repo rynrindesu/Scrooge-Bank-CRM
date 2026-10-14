@@ -90,7 +90,6 @@ CREATE INDEX client_assignment_idx
 
 -- Onboarding jobs belong to Documents Service.
 
--- Account schema and creation logic will be supplied by the account owner.
 
 -- Claim, business changes, audit and final result must commit together.
 -- Authentication/current ownership must also be checked before replaying data.
@@ -251,3 +250,36 @@ CREATE TRIGGER client_document_before_truncate
     BEFORE TRUNCATE ON clients.client_document
     FOR EACH STATEMENT
     EXECUTE FUNCTION clients.reject_retained_record_removal();
+
+-- CRM account records; funding and core-banking provisioning are separate integrations.
+CREATE TABLE clients.account (
+    account_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_id UUID NOT NULL REFERENCES clients.client(client_id) ON DELETE RESTRICT,
+    account_type TEXT NOT NULL CHECK (account_type IN ('Savings', 'Checking', 'Business')),
+    currency TEXT NOT NULL CHECK (currency IN ('SGD', 'USD', 'EUR', 'GBP')),
+    branch_id VARCHAR(32) NOT NULL CHECK (branch_id ~ '^[A-Z0-9][A-Z0-9-]{0,31}$'),
+    status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Closed')),
+    created_by UUID NOT NULL,
+    opened_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX account_client_idx ON clients.account (client_id, opened_at DESC, account_id DESC);
+
+CREATE FUNCTION clients.before_account_update() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.account_id IS DISTINCT FROM OLD.account_id
+        OR NEW.client_id IS DISTINCT FROM OLD.client_id
+        OR NEW.created_by IS DISTINCT FROM OLD.created_by
+        OR NEW.opened_at IS DISTINCT FROM OLD.opened_at THEN
+        RAISE EXCEPTION 'Account identity, client, creator and opening time cannot change';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER account_before_update BEFORE UPDATE ON clients.account
+    FOR EACH ROW EXECUTE FUNCTION clients.before_account_update();
+CREATE TRIGGER account_before_delete BEFORE DELETE ON clients.account
+    FOR EACH ROW EXECUTE FUNCTION clients.reject_retained_record_removal();
+CREATE TRIGGER account_before_truncate BEFORE TRUNCATE ON clients.account
+    FOR EACH STATEMENT EXECUTE FUNCTION clients.reject_retained_record_removal();

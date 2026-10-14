@@ -25,6 +25,8 @@ function Fixture() {
   const api = useMemo(() => {
     const created = new Map<string, any>()
     const completed = new Map<string, any>()
+    const accounts = new Map<string, any>()
+    const accountResults = new Map<string, any>()
     return {
     async createClient(input: Record<string, any>, _file: File | null, key: string) {
       if (!_file) throw Object.assign(new Error('Select an identity document.'), { status: 400 })
@@ -39,6 +41,21 @@ function Fixture() {
       completed.set(key, result)
       if (scenario === 'lost create response') throw new Error('Response lost. Retry the same submission.')
       return result
+    },
+    async listAccounts(clientId: string) {
+      return { items: [...accounts.values()].filter(account => account.clientId === clientId) }
+    },
+    async createAccount(clientId: string, input: Record<string, string>, key: string) {
+      setCalls(previous => [...previous, `ACCOUNT key=${key}`])
+      await delay(300)
+      const client = created.get(clientId) || clients.find(client => client.clientId === clientId)
+      if (client?.status !== 'Active' || client?.verificationStatus !== 'Verified') throw Object.assign(new Error('Verify the client before opening an account.'), { status: 409, code: 'INVALID_STATE' })
+      if (accountResults.has(key)) return accountResults.get(key)
+      if (scenario === 'account error') throw new Error('Account creation could not be confirmed. Retry the same submission.')
+      const account = { ...input, clientId, accountId: crypto.randomUUID(), status: 'Active', openedAt: new Date().toISOString() }
+      accounts.set(account.accountId, account); accountResults.set(key, account)
+      if (scenario === 'lost account response') throw new Error('Response lost. Retry the same submission.')
+      return account
     },
     async listClients({ page = 1, pageSize = 20 } = {}) {
       setCalls(previous => [...previous, `LIST page=${page}`])
@@ -70,7 +87,7 @@ function Fixture() {
     <div className="border-b border-amber p-3 text-xs space-y-2">
       <p>SCREEN TEST · Synthetic fixtures only · No backend or AWS calls</p>
       <label>Scenario <select aria-label="Scenario" value={scenario} className="bg-panel border border-line p-1" onChange={event => { setScenario(event.target.value); setVersion(value => value + 1); setCalls([]) }}>
-        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response'].map(value => <option key={value}>{value}</option>)}
+        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response'].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <button className="ml-4 underline" onClick={() => { setVersion(value => value + 1); setCalls([]) }}>Reset screen</button>
       <output className="block" aria-label="Request trace">{calls.join(' | ') || 'No requests'}</output>

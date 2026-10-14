@@ -3,6 +3,7 @@ import { useStore } from './store'
 import { Panel, Button, Field, Input, Badge, Modal, Empty, KeyVal } from './ui'
 import * as clientApi from './api/clients.js'
 import { NewClientForm } from './NewClientForm'
+import { ClientAccounts } from './ClientAccounts'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -179,8 +180,9 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
           <p className="mt-3 text-xs text-fg-faint">Editing and deletion are not available yet.</p>
         </div>
       </Panel>
+      <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agentId={agent.id} api={api} />
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {['Goals', 'Interactions', 'Tasks', 'Accounts', 'Transactions', 'Case Summary'].map(title => <section key={title} className="border border-line bg-panel p-4 min-h-36" aria-label={`${title}: not available yet`}>
+        {['Goals', 'Interactions', 'Tasks', 'Transactions', 'Case Summary'].map(title => <section key={title} className="border border-line bg-panel p-4 min-h-36" aria-label={`${title}: not available yet`}>
           <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim">{title} <span className="text-fg-faint">—</span></h2><p className="mt-5 font-mono text-[11px] text-fg-faint">Not available yet</p>
         </section>)}
       </div>

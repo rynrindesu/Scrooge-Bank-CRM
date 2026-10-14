@@ -327,3 +327,143 @@ test('manual creation with real PostgreSQL and simulated document storage', {
     assert.equal(uploads, uploaded);
   });
 });
+
+// Keep this suite after the existing GET suite, which checks global audit counts.
+test('account creation and listing against PostgreSQL', {
+  skip: !socket && 'Set CLIENT_TEST_SOCKET to a disposable, migrated PostgreSQL instance'
+}, async t => {
+  const { createClientRecord } = require('../src/create-client');
+  const { validateClientInput } = require('../src/client-input');
+  assert.match(socket, /^\/(?:private\/)?tmp\/crm-client-api\.[^/]+$/);
+  const pool = new Pool({ host: socket, port: 55440, database: 'clients_api_test', user: 'clients_svc', max: 5 });
+  t.after(() => pool.end());
+  let failure;
+  const db = {
+    query: (sql, params) => pool.query(sql, params),
+    withTransaction: async fn => {
+      const connection = await pool.connect();
+      try {
+        await connection.query('BEGIN');
+        const result = await fn({ query: (sql, params) => {
+          if (failure === 'audit' && sql.includes('INSERT INTO clients.audit_log')) throw new Error('simulated audit failure');
+          return connection.query(sql, params);
+        } });
+        if (failure === 'commit') throw new Error('simulated commit failure');
+        await connection.query('COMMIT');
+        if (failure === 'lost-commit') throw new Error('simulated lost commit acknowledgement');
+        return result;
+      } catch (error) {
+        await connection.query('ROLLBACK'); throw error;
+      } finally { connection.release(); }
+    }
+  };
+  const ids = {};
+  let index = 0;
+  for (const state of ['Verified', 'Pending', 'Rejected', 'Deactivated', 'OtherAgent']) {
+    index++;
+    ids[state] = await db.withTransaction(tx => createClientRecord(tx, {
+      input: validateClientInput(input({ email: `account-client-${index}@example.test`, phoneNumber: `+659444000${index}` })),
+      agentId: AGENT_A, assignedAgentId: state === 'OtherAgent' ? AGENT_B : AGENT_A,
+      verificationStatus: ['Pending', 'Rejected'].includes(state) ? state : 'Verified', source: 'ManualUpload'
+    }));
+  }
+  await pool.query("UPDATE clients.client SET status='Deactivated' WHERE client_id=$1", [ids.Deactivated]);
+  const call = await serve(t, createApp({ ...auth, db }));
+  const payload = { type: 'Savings', currency: 'SGD', branchId: 'BR-012' };
+  const post = (clientId, key = randomUUID(), body = payload, token = 'agentA') => call(`/api/clients/${clientId}/accounts`, token, 'POST', {
+    body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }
+  });
+  const counts = async () => (await pool.query(`SELECT
+    (SELECT count(*) FROM clients.account) AS accounts,
+    (SELECT count(*) FROM clients.command_result) AS commands,
+    (SELECT count(*) FROM clients.audit_log WHERE crud_action='Create') AS creates`)).rows[0];
+
+  await t.test('unverified, deactivated, inaccessible and missing clients cannot create accounts', async () => {
+    const before = await counts();
+    for (const state of ['Pending', 'Rejected', 'Deactivated']) {
+      const result = await post(ids[state]);
+      assert.equal(result.status, 409, state);
+      assert.equal(result.body.error.code, 'INVALID_STATE');
+    }
+    for (const id of [ids.OtherAgent, randomUUID()]) {
+      const result = await post(id);
+      assert.equal(result.status, 404);
+      assert.equal(result.body.error.message, 'Client not found');
+      assert.equal((await call(`/api/clients/${id}/accounts`)).status, 404);
+    }
+    assert.deepEqual(await counts(), before);
+  });
+
+  await t.test('verified creation persists account and one Create audit; retries and conflicts are safe', async () => {
+    const key = randomUUID();
+    const result = await post(ids.Verified, key);
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.equal(result.body.clientId, ids.Verified);
+    assert.equal(result.body.status, 'Active');
+    assert.equal(result.body.type, 'Savings');
+    assert.equal(result.body.branchId, payload.branchId);
+    assert.ok(Number.isFinite(Date.parse(result.body.openedAt)));
+    const saved = (await pool.query('SELECT * FROM clients.account WHERE account_id=$1', [result.body.accountId])).rows[0];
+    assert.equal(saved.created_by, AGENT_A);
+    const audits = (await pool.query("SELECT * FROM clients.audit_log WHERE entity_id=$1 AND crud_action='Create'", [result.body.accountId])).rows;
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].agent_id, AGENT_A);
+    assert.deepEqual(JSON.parse(audits[0].after_value), { entityType: 'Account', clientId: ids.Verified });
+    const before = await counts();
+    assert.deepEqual((await post(ids.Verified, key)).body, result.body);
+    assert.equal((await post(ids.Verified, key, { ...payload, currency: 'USD' })).body.error.code, 'IDEMPOTENCY_CONFLICT');
+    assert.deepEqual(await counts(), before);
+    await pool.query('UPDATE clients.client SET assigned_agent_id=$1 WHERE client_id=$2', [AGENT_B, ids.Verified]);
+    assert.equal((await post(ids.Verified, key)).status, 404);
+    assert.equal((await call(`/api/clients/${ids.Verified}/accounts`)).status, 404);
+    assert.ok((await call(`/api/clients/${ids.Verified}/accounts`, 'agentB')).body.items.some(a => a.accountId === result.body.accountId));
+    await pool.query('UPDATE clients.client SET assigned_agent_id=$1 WHERE client_id=$2', [AGENT_A, ids.Verified]);
+  });
+
+  await t.test('concurrent retries create a single account and Create audit', async () => {
+    const before = await counts(); const key = randomUUID();
+    const results = await Promise.all([post(ids.Verified, key), post(ids.Verified, key)]);
+    assert.ok(results.every(result => result.status === 201));
+    assert.deepEqual(results[0].body, results[1].body);
+    const after = await counts();
+    assert.equal(Number(after.accounts), Number(before.accounts) + 1);
+    assert.equal(Number(after.creates), Number(before.creates) + 1);
+    assert.equal(Number(after.commands), Number(before.commands) + 1);
+  });
+
+  await t.test('audit/commit failures roll back; uncertain commits recover without another account', async () => {
+    for (const mode of ['audit', 'commit', 'lost-commit']) {
+      const before = await counts(); const key = randomUUID();
+      failure = mode;
+      assert.equal((await post(ids.Verified, key)).status, 503);
+      failure = undefined;
+      if (mode !== 'lost-commit') assert.deepEqual(await counts(), before);
+      assert.equal((await post(ids.Verified, key)).status, 201);
+      const after = await counts();
+      assert.equal(Number(after.accounts), Number(before.accounts) + 1);
+      assert.equal(Number(after.creates), Number(before.creates) + 1);
+    }
+  });
+
+  await t.test('account lists are audited and audit failure prevents returning data', async () => {
+    const path = `/api/clients/${ids.Verified}/accounts`;
+    const before = (await pool.query("SELECT count(*) FROM clients.audit_log WHERE entity_id=$1 AND crud_action='Read'", [ids.Verified])).rows[0].count;
+    const result = await call(path);
+    assert.equal(result.status, 200);
+    assert.ok(result.body.items.length > 0);
+    assert.ok(result.body.items.every(account => account.clientId === ids.Verified));
+    const after = (await pool.query("SELECT count(*) FROM clients.audit_log WHERE entity_id=$1 AND crud_action='Read'", [ids.Verified])).rows[0].count;
+    assert.equal(Number(after), Number(before) + 1);
+    failure = 'audit';
+    const blocked = await call(path);
+    failure = undefined;
+    assert.equal(blocked.status, 500);
+    assert.equal(blocked.body.items, undefined);
+  });
+
+  await t.test('account deletion and truncation are blocked for clients_svc', async () => {
+    for (const sql of ['DELETE FROM clients.account', 'TRUNCATE clients.account']) {
+      await assert.rejects(pool.query(sql), { code: 'P1001' });
+    }
+  });
+});
