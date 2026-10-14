@@ -1,13 +1,4 @@
-DO $$
-BEGIN
-    IF current_user = 'clients_svc' OR session_user = 'clients_svc' THEN
-        RAISE EXCEPTION 'Run migrations as the migration/admin identity, not clients_svc';
-    END IF;
-    IF to_regclass('clients.audit_log') IS NULL THEN
-        RAISE EXCEPTION 'Run infrastructure/sql/setup-clients.sql before this migration';
-    END IF;
-END;
-$$;
+-- Apply once as clients_svc, inside a transaction.
 
 -- Current assignment controls access; original creation remains audit history.
 -- Agent UUIDs belong to user-service, so there are no cross-service foreign keys.
@@ -97,7 +88,7 @@ CREATE UNIQUE INDEX client_email_unique ON clients.client (lower(email));
 CREATE INDEX client_assignment_idx
     ON clients.client (assigned_agent_id, created_at DESC, client_id DESC);
 
--- Document storage and onboarding jobs belong to Documents Service.
+-- Onboarding jobs belong to Documents Service.
 
 -- Account schema and creation logic will be supplied by the account owner.
 
@@ -124,6 +115,92 @@ CREATE TABLE clients.command_result (
 
 CREATE INDEX command_result_created_at_idx ON clients.command_result (created_at);
 
+CREATE TABLE clients.client_document (
+    document_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    client_id UUID NOT NULL
+        REFERENCES clients.client(client_id)
+        ON DELETE RESTRICT,
+
+    document_type TEXT NOT NULL,
+
+    -- The file lives in S3; these fields identify it.
+    bucket_name TEXT NOT NULL,
+    object_key TEXT NOT NULL,
+    object_version_id TEXT,
+
+    content_type TEXT,
+    size_bytes INTEGER,
+    sha256 VARCHAR(64),
+
+    source TEXT NOT NULL,
+
+    -- Historical uploader identity, not the current access owner.
+    -- User identities belong to User Service.
+    uploaded_by UUID NOT NULL,
+
+    -- Leave NULL when the actual upload time is unknown.
+    uploaded_at TIMESTAMPTZ,
+    expiry_date DATE,
+
+    CONSTRAINT client_document_type_check CHECK (
+        document_type IN ('NRIC', 'Passport')
+    ),
+
+    CONSTRAINT client_document_bucket_check CHECK (
+        char_length(btrim(bucket_name)) > 0
+    ),
+
+    CONSTRAINT client_document_object_key_check CHECK (
+        char_length(btrim(object_key)) > 0
+    ),
+
+    CONSTRAINT client_document_version_check CHECK (
+        object_version_id IS NULL
+        OR char_length(btrim(object_version_id)) > 0
+    ),
+
+    CONSTRAINT client_document_content_type_check CHECK (
+        content_type IN (
+            'image/jpeg',
+            'image/png',
+            'application/pdf'
+        )
+    ),
+
+    CONSTRAINT client_document_size_check CHECK (
+        size_bytes > 0
+    ),
+
+    CONSTRAINT client_document_sha256_check CHECK (
+        sha256 ~ '^[0-9A-Fa-f]{64}$'
+    ),
+
+    CONSTRAINT client_document_source_check CHECK (
+        source IN (
+            'ManualUpload',
+            'AutofillExtraction',
+            'ClientSubmission'
+        )
+    ),
+
+    CONSTRAINT client_document_upload_time_check CHECK (
+        uploaded_at IS NULL OR isfinite(uploaded_at)
+    ),
+
+    CONSTRAINT client_document_expiry_date_check CHECK (
+        expiry_date IS NULL OR isfinite(expiry_date)
+    ),
+
+    CONSTRAINT client_document_passport_expiry_check CHECK (
+        document_type <> 'Passport'
+        OR expiry_date IS NOT NULL
+    )
+);
+
+CREATE INDEX client_document_client_idx
+    ON clients.client_document (client_id);
+
 CREATE FUNCTION clients.before_client_update() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.client_id IS DISTINCT FROM OLD.client_id
@@ -139,10 +216,38 @@ $$;
 CREATE TRIGGER client_before_update BEFORE UPDATE ON clients.client
     FOR EACH ROW EXECUTE FUNCTION clients.before_client_update();
 
--- Runtime does not own these tables, create objects or delete retained records.
-REVOKE CREATE ON SCHEMA clients FROM clients_svc;
-GRANT USAGE ON SCHEMA clients TO clients_svc;
-GRANT SELECT, INSERT, UPDATE ON clients.client TO clients_svc;
-GRANT SELECT, INSERT, UPDATE ON clients.command_result TO clients_svc;
-GRANT SELECT, INSERT ON clients.audit_log TO clients_svc;
-REVOKE UPDATE, DELETE, TRUNCATE ON clients.audit_log FROM clients_svc;
+-- Retain client records and documents instead of deleting them.
+-- P1001 identifies a blocked deletion or truncation.
+CREATE FUNCTION clients.reject_retained_record_removal()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION USING
+        ERRCODE = 'P1001',
+        MESSAGE = format(
+            '%s is not allowed on %I.%I',
+            TG_OP, TG_TABLE_SCHEMA, TG_TABLE_NAME
+        );
+END;
+$$;
+
+CREATE TRIGGER client_before_delete
+    BEFORE DELETE ON clients.client
+    FOR EACH ROW
+    EXECUTE FUNCTION clients.reject_retained_record_removal();
+
+CREATE TRIGGER client_before_truncate
+    BEFORE TRUNCATE ON clients.client
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION clients.reject_retained_record_removal();
+
+CREATE TRIGGER client_document_before_delete
+    BEFORE DELETE ON clients.client_document
+    FOR EACH ROW
+    EXECUTE FUNCTION clients.reject_retained_record_removal();
+
+CREATE TRIGGER client_document_before_truncate
+    BEFORE TRUNCATE ON clients.client_document
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION clients.reject_retained_record_removal();

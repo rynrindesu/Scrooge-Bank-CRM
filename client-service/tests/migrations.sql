@@ -1,4 +1,4 @@
--- SQL integration checks for a disposable database after setup + migrations 001 and 002.
+-- SQL integration checks for a disposable database after shared setup + migration 001 applied as clients_svc.
 -- Run with psql -X -v ON_ERROR_STOP=1 -f this-file.sql as its test administrator.
 -- Test data and helper functions are rolled back. Never target shared/live data.
 \set ON_ERROR_STOP on
@@ -164,9 +164,8 @@ BEGIN
     PERFORM pg_temp.expect_error('UPDATE clients.audit_log SET agent_id=''changed''', '42501');
     PERFORM pg_temp.expect_error('DELETE FROM clients.audit_log', '42501');
     PERFORM pg_temp.expect_error('TRUNCATE clients.audit_log', '42501');
-    PERFORM pg_temp.expect_error('DELETE FROM clients.client', '42501');
-    PERFORM pg_temp.expect_error('CREATE TABLE clients.runtime_must_not_create (id integer)', '42501');
-    PERFORM pg_temp.expect_error('ALTER TABLE clients.client DISABLE TRIGGER client_before_update', '42501');
+    PERFORM pg_temp.expect_error('DELETE FROM clients.client', 'P1001');
+    PERFORM pg_temp.expect_error('TRUNCATE clients.client, clients.client_document', 'P1001');
 
     -- Failed audit insert must roll back the client inserted in the same unit.
     BEGIN
@@ -252,8 +251,8 @@ BEGIN
     PERFORM pg_temp.expect_error(format(
         'SELECT pg_temp.new_document(%L, %L::jsonb)', target_client,
         jsonb_build_object('sha256', repeat('z', 64))), '23514');
-    PERFORM pg_temp.expect_error('DELETE FROM clients.client_document', '42501');
-    PERFORM pg_temp.expect_error('TRUNCATE clients.client_document', '42501');
+    PERFORM pg_temp.expect_error('DELETE FROM clients.client_document', 'P1001');
+    PERFORM pg_temp.expect_error('TRUNCATE clients.client_document', 'P1001');
 
     -- Invalid later document rolls back the client and an earlier valid document.
     BEGIN
@@ -272,7 +271,7 @@ END;
 $document_tests$;
 RESET ROLE;
 
--- Even the administrator cannot delete a client that still has documents.
+-- The retention trigger also rejects deletion by the administrator.
 SELECT pg_temp.expect_error(
-    $$DELETE FROM clients.client WHERE email = 'documents@example.invalid'$$, '23503');
+    $$DELETE FROM clients.client WHERE email = 'documents@example.invalid'$$, 'P1001');
 ROLLBACK;

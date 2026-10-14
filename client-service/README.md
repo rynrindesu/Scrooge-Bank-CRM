@@ -18,10 +18,9 @@ Client Service owns four tables in the `clients` schema:
 | `command_result` | Saved submission results for safe retries |
 | `audit_log` | Records of client-related actions |
 
-Migration `002_client_documents.sql` adds document metadata to Client Service.
-This supersedes the older ownership comment in migration `001`; keep that
-already-applied migration unchanged. The upload/onboarding workflow and its
-confirmation contract still need to be agreed with Documents Service.
+Migration `001_clients.sql` creates the client, document metadata and retry-result
+tables. Shared schema setup creates the audit table. The upload/onboarding
+workflow and its confirmation contract still need to be agreed with Documents Service.
 
 The document table stores a bucket, object key and optional version ID, not the
 file itself. Inserting a row does not upload a file to S3. A required `client_id`
@@ -32,8 +31,10 @@ the confirmation workflow must handle that failure separately.
 `uploaded_by` records the historical uploader. Future document endpoints must
 check the client's current `assigned_agent_id` for Agent access. The trusted
 uploader identity for `ClientSubmission` remains part of the pending contract.
-The runtime role can select, insert and update document rows, but cannot delete
-them. This migration grants no direct access to another service. Document
+The `clients_svc` role owns the tables created by the migration. Retention triggers
+reject DELETE and TRUNCATE on client and document rows with SQLSTATE `P1001`.
+As table owner, this role can disable those triggers. The administrator-owned
+audit table grants the service only INSERT and SELECT access. Document
 viewing endpoints are not implemented. Manual creation is now connected to the
 frontend; existing client GET responses are unchanged.
 
@@ -52,19 +53,23 @@ Assignment uses `assigned_agent_id`; `created_by` is historical. A missing or in
 
 From the repository root, run `npm install` to register the workspace. Copy `client-service/.env.example` to `client-service/.env` and replace placeholders locally.
 
-For a fresh database, apply `infrastructure/sql/setup-clients.sql` as the approved
-database administrator, then apply `client-service/migrations/001_clients.sql`
-and `client-service/migrations/002_client_documents.sql` in that order. Run each
-migration once inside a transaction (for example, using `psql -X -v
-ON_ERROR_STOP=1 --single-transaction -f <migration-file>` with the intended
-database connection). The bootstrap script manages its own transaction.
+For a fresh database, provision the shared schemas using
+`infrastructure/sql/setup-schemas.sql` with the infrastructure administrator connection.
+Then connect as `clients_svc` and apply `client-service/migrations/001_clients.sql`
+once inside a transaction (for example, using `psql -X -v ON_ERROR_STOP=1
+--single-transaction -f client-service/migrations/001_clients.sql`).
 
-For an existing database where setup and `001` have already been applied, apply
-only `002_client_documents.sql`, once inside a transaction. These commands are
-not run automatically at application startup. Applying migrations locally does
-not apply them to Aurora.
+The consolidated initial migration has not been applied to Aurora as of 14 October
+2026. For a local database with the previous client migrations, reset only the
+client-service tables and functions with the local administrator, ensure
+`clients_svc` has USAGE and CREATE on the clients schema, then apply `001` as
+`clients_svc`. Do not run `docker compose down -v`, which also removes local
+user-service data. Do not rerun the full shared setup against an existing database.
 
-The runtime connects as `clients_svc`, not the database administrator. The current users-only Compose setup does not automatically create the client tables or set the clients_svc password.
+Migrations are not run automatically at application startup. Applying migrations
+locally does not apply them to Aurora. Both migrations and the runtime use
+`clients_svc`. The current users-only Compose setup does not automatically create
+the client tables or set the `clients_svc` password.
 
 | Setting | Meaning |
 | --- | --- |
@@ -192,7 +197,7 @@ The default run checks HTTP authentication, roles, client/file validation and S3
 retry behaviour using simulated credentials/storage; it does not call Cognito or AWS.
 
 The PostgreSQL test additionally requires a fresh disposable database named
-`clients_api_test`, with setup and both migrations (`001` then `002`) applied, accessible through
+`clients_api_test`, with shared setup and migration `001` applied as `clients_svc`, accessible through
 a private Unix socket at `/tmp/crm-client-api.<suffix>` on port 55440. Set
 `CLIENT_TEST_SOCKET` to that directory when running the same command. It inserts
 test fixtures as `clients_svc`; never use a project database. Without the socket
@@ -201,6 +206,6 @@ setting, this integration test is explicitly skipped.
 Run `client-service/tests/migrations.sql` against that disposable database as
 its test administrator using `psql -X -v ON_ERROR_STOP=1 -f
 client-service/tests/migrations.sql` with the same connection settings. It
-requires both migrations and rolls back its fixtures. It checks client and
-document constraints, runtime permissions, and transaction rollback when a
+requires migration `001` and rolls back its fixtures. It checks client and
+document constraints, retention triggers, audit-table permissions, and transaction rollback when a
 document or audit insert fails. These tests do not upload files or call AWS.
