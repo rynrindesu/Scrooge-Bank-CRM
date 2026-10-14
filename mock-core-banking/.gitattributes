@@ -1,0 +1,5 @@
+# setup.sh and the generator run on Amazon Linux: CRLF from a Windows checkout breaks bash and the shebang.
+*.sh text eol=lf
+*.py text eol=lf
+# Sample transaction files are the contract with the ingestion Lambda; keep their bytes exactly as committed.
+fixtures/samples/** -text
