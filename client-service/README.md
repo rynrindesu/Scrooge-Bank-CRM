@@ -101,7 +101,19 @@ After configuration, from the repository root:
 npm run dev --workspace client-service
 ```
 
-The template listens locally on port 3002. In an eventual container, configure`HOST=0.0.0.0`. For Aurora, use the writer endpoint, actual Secrets Manager ARNs,`DB_SSL=true`, and `DB_SSL_CA` pointing to the trusted RDS CA bundle. The ECS task role needs permission to read the specified secrets (and decrypt them when required). Database network access and the PostgreSQL login are separate from those AWS permissions. No infrastructure has been deployed by this change.
+The local `.env.example` sets `PORT=3002` and `HOST=127.0.0.1`. When `PORT` is
+unset, the server defaults to port 3000. For a container, configure:
+
+```env
+PORT=3000
+HOST=0.0.0.0
+```
+
+For Aurora, use the writer endpoint, actual Secrets Manager ARNs, `DB_SSL=true`,
+and `DB_SSL_CA` pointing to the trusted RDS CA bundle. The ECS task role needs
+permission to read the specified secrets (and decrypt them when required).
+Database network access and the PostgreSQL login are separate from those AWS
+permissions. No infrastructure has been deployed by this change.
 
 ## Requests
 

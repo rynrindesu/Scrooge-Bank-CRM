@@ -7,7 +7,7 @@ async function main() {
   if (process.env.DB_SCHEMA !== 'clients') {
     throw new Error('Client Service requires DB_SCHEMA=clients');
   }
-  const port = Number(process.env.PORT || 3002);
+  const port = Number(process.env.PORT || 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('PORT must be between 1 and 65535');
   }
@@ -45,12 +45,6 @@ async function main() {
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 }
-
-// main().catch(async () => {
-//   shared.logger.error('Client service startup failed; check database and authentication configuration');
-//   process.exitCode = 1;
-//   await shared.closePool().catch(() => {});
-// });
 
 main().catch(async (err) => {
   shared.logger.error('Client service startup failed', {
