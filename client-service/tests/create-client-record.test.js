@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createClientRecord } = require('../src/create-client');
-const { validateClientInput } = require('../src/client-input');
+const { createClientRecord } = require('../src/clients/service');
+const { validateClientInput } = require('../src/clients/validation');
 const { input } = require('./creation-fixtures');
 
 process.env.DB_SCHEMA = 'clients';

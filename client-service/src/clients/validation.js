@@ -1,10 +1,7 @@
 'use strict';
 
-const { createHash } = require('node:crypto');
-const { AppError } = require('@crm/shared');
+const { invalid } = require('../validation/params');
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const choices = {
   identityType: ['NRIC', 'Passport'],
   gender: ['Male', 'Female', 'Non-binary', 'Prefer not to say'],
@@ -13,17 +10,6 @@ const choices = {
   annualIncomeBracket: ['Below SGD 30,000', 'SGD 30,000–49,999', 'SGD 50,000–74,999',
     'SGD 75,000–99,999', 'SGD 100,000–149,999', 'SGD 150,000 and above']
 };
-
-function invalid(field, issue) {
-  throw new AppError('VALIDATION_FAILED', 'Check the highlighted fields.', [{ field, issue }]);
-}
-
-function submissionKey(value) {
-  if (typeof value !== 'string' || !UUID.test(value)) {
-    invalid('Idempotency-Key', 'A submission UUID is required.');
-  }
-  return value.toLowerCase();
-}
 
 function dateValue(value, field) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) invalid(field, 'Use a valid YYYY-MM-DD date.');
@@ -101,27 +87,16 @@ function validateClientInput(raw, now = new Date()) {
   return input;
 }
 
-function validateDocument(file) {
-  const bytes = file?.buffer;
-  if (!Buffer.isBuffer(bytes) || bytes.length === 0) invalid('document', 'Select an identity document.');
-  if (bytes.length > MAX_FILE_BYTES) invalid('document', 'The document must be 5 MB or smaller.');
-  let contentType;
-  let extension;
-  // Check signatures and end markers instead of trusting browser MIME/name.
-  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
-      && bytes.subarray(-12).equals(Buffer.from('0000000049454e44ae426082', 'hex'))) {
-    contentType = 'image/png'; extension = 'png';
-  } else if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
-      && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9) {
-    contentType = 'image/jpeg'; extension = 'jpg';
-  } else if (/^%PDF-\d\.\d/.test(bytes.subarray(0, 8).toString('ascii'))
-      && /%%EOF\s*$/.test(bytes.subarray(-1024).toString('latin1'))) {
-    contentType = 'application/pdf'; extension = 'pdf';
-  } else {
-    invalid('document', 'Select a JPEG, PNG or PDF file with a supported file signature.');
+function validateAccountInput(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid('payload', 'Account details are required.');
+  for (const field of Object.keys(raw)) {
+    if (!['type', 'currency', 'branchId'].includes(field)) invalid(field, 'This field is not accepted.');
   }
-  return { contentType, extension, sizeBytes: bytes.length,
-    sha256: createHash('sha256').update(bytes).digest('hex') };
+  if (!['Savings', 'Checking', 'Business'].includes(raw.type)) invalid('type', 'Choose Savings, Checking or Business.');
+  if (!['SGD', 'USD', 'EUR', 'GBP'].includes(raw.currency)) invalid('currency', 'Choose SGD, USD, EUR or GBP.');
+  const branchId = typeof raw.branchId === 'string' ? raw.branchId.trim().toUpperCase() : '';
+  if (!/^[A-Z0-9][A-Z0-9-]{0,31}$/.test(branchId)) invalid('branchId', 'Enter 1–32 letters, digits or hyphens, starting with a letter or digit.');
+  return { type: raw.type, currency: raw.currency, branchId };
 }
 
-module.exports = { MAX_FILE_BYTES, choices, invalid, submissionKey, validateClientInput, validateDocument };
+module.exports = { choices, validateClientInput, validateAccountInput };

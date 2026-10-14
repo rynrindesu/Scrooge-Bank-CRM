@@ -372,8 +372,8 @@ test('manual creation with real PostgreSQL and simulated document storage', {
 test('account creation and listing against PostgreSQL', {
   skip: !socket && 'Set CLIENT_TEST_SOCKET to a disposable, migrated PostgreSQL instance'
 }, async t => {
-  const { createClientRecord } = require('../src/create-client');
-  const { validateClientInput } = require('../src/client-input');
+  const { createClientRecord } = require('../src/clients/service');
+  const { validateClientInput } = require('../src/clients/validation');
   assert.match(socket, /^\/(?:private\/)?tmp\/crm-client-api\.[^/]+$/);
   const pool = new Pool({ host: socket, port: 55440, database: 'clients_api_test', user: 'clients_svc', max: 5 });
   t.after(() => pool.end());

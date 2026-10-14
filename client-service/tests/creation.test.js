@@ -3,8 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { validateClientInput, validateDocument, submissionKey, MAX_FILE_BYTES } = require('../src/client-input');
-const { createDocumentStorage } = require('../src/document-storage');
+const { validateClientInput } = require('../src/clients/validation');
+const { validateDocument, MAX_FILE_BYTES } = require('../src/documents/service');
+const { submissionKey } = require('../src/middleware/idempotency');
+const { createDocumentStorage } = require('../src/documents/storage');
 const { image, input } = require('./creation-fixtures');
 const now = new Date('2026-10-13T12:00:00Z');
 

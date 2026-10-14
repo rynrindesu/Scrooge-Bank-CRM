@@ -87,3 +87,32 @@ test('list defaults and page-size bounds return the standard pagination envelope
       JSON.stringify({ page, pageSize }), AGENT_A]);
   }
 });
+
+test('creation routes preserve validation precedence when several request fields are invalid', async t => {
+  let accesses = 0;
+  const unexpected = async () => { accesses++; throw new Error('Unexpected access'); };
+  const call = await serve(t, createApp({
+    ...auth, db: { query: unexpected, withTransaction: unexpected },
+    storage: { ensureUploaded: unexpected }
+  }));
+  const json = { body: '{}', headers: { 'Content-Type': 'application/json' } };
+  const accountPath = '/api/clients/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/accounts';
+  const cases = [
+    // Client creation validates the key before multipart parsing.
+    ['/api/clients?extra=1', {}, 'Idempotency-Key', 'A submission UUID is required.'],
+    // Account creation validates query and content type before the key.
+    [`${accountPath}?extra=1`, {}, 'query', 'Query parameters are not accepted.'],
+    [accountPath, {}, 'payload', 'Submit account details as application/json.'],
+    // Once the format and client ID are valid, the key precedes body validation.
+    [accountPath, json, 'Idempotency-Key', 'A submission UUID is required.']
+  ];
+  for (const [path, request, field, issue] of cases) {
+    const result = await call(path, 'agentA', 'POST', request);
+    assert.equal(result.status, 400);
+    assert.deepEqual(result.body.error.details, [{ field, issue }]);
+  }
+  const invalidId = await call('/api/clients/bad/accounts', 'agentA', 'POST', json);
+  assert.equal(invalidId.status, 400);
+  assert.equal(invalidId.body.error.message, 'clientId must be a UUID');
+  assert.equal(accesses, 0);
+});

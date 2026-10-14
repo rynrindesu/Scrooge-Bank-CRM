@@ -45,12 +45,24 @@ frontend; existing client GET responses are unchanged.
 ## Code flow
 
 - `src/server.js`: checks configuration/database availability, opens the HTTP listener and closes connections on shutdown.
-- `src/app.js`: verifies authentication, requires the Agent role, validates query parameters and calls the client operations.
-- `src/clients.js`: queries PostgreSQL using the verified Agent ID. List and profile reads hold row share locks while their Read audits commit. Audit/commit failure prevents returning client data.
-- `src/client-input.js`: validates client fields and document signatures, measures file size and computes SHA-256.
-- `src/create-client.js`: `createClientRecord(tx, options)` inserts the client, handles duplicate email/phone conflicts and writes its Create audit with only `{ source }` in the payload. Callers supply validated input and trusted actor, assignment and source values. `createManual` manages the transaction and retry key, calls this helper with `source: 'ManualUpload'`, uploads and records the required document with its own Create audit, then saves the retry result. Future automated onboarding can reuse the helper; its endpoint and additional audit metadata remain to be implemented.
-- `src/accounts.js`: validates account fields, checks current client assignment and verification under a row lock, and commits account creation, its audit and the retry result together. Account listing is also audited.
-- `src/document-storage.js`: conditionally uploads to S3 and verifies the existing object on a retry. It never deletes files after a failed/uncertain database commit.
+- `src/app.js`: wires global middleware, authentication, the client router and error handlers, with injectable database, authentication and storage dependencies for tests.
+- `src/clients/routes.js`: maps client and account endpoints to controllers and attaches the Agent role check and upload middleware.
+- `src/clients/controller.js`: reads HTTP inputs, validates requests, calls service operations and sends responses. Account requests keep query, content-type and client-ID validation before the submission-key check.
+- `src/clients/service.js`: implements client reads, manual creation and account operations. List and profile reads hold row share locks while their Read audits commit; audit/commit failure prevents returning client data. Account creation checks assignment and verification under a row lock, then commits the account, audit and retry result together. Account listing is also audited.
+- `src/clients/validation.js`: validates and normalizes client and account fields.
+- `src/validation/params.js`: validates client IDs and pagination, and provides the common field-validation error helper.
+- `src/middleware/idempotency.js`: validates submission UUIDs from the `Idempotency-Key` header. Client creation uses its middleware before processing the upload; account creation uses its helper after checking the request format and client ID.
+- `src/middleware/upload.js`: configures multipart parsing, size limits and upload errors.
+- `src/documents/service.js`: checks document signatures, measures file size, computes SHA-256 and inserts document metadata with its Create audit using the client creation transaction.
+- `src/documents/storage.js`: conditionally uploads to S3 and verifies the existing object on a retry. It never deletes files after a failed/uncertain database commit.
+
+The client service exports `createClientRecord(tx, options)` to insert a client,
+handle duplicate email/phone conflicts and write a Create audit containing only
+`{ source }`. Callers supply validated input and trusted actor, assignment and
+source values. `createManual` manages the transaction and retry key, calls this
+helper with `source: 'ManualUpload'`, uploads and records the required document,
+then saves the retry result. Future automated onboarding can reuse the helper;
+its endpoint and additional audit metadata remain to be implemented.
 
 Assignment uses `assigned_agent_id`; `created_by` is historical. A missing or inaccessible profile returns the same 404. Profile responses include identity and income fields; the list only includes summary fields. Responses use `Cache-Control: no-store`.
 
