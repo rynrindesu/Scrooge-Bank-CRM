@@ -24,13 +24,21 @@ beforeEach(() => { auth.clearSession(); calls = []; });
 
 test('client list sends the existing Agent session and pagination to Client Service', async () => {
     await signIn();
-    const page = { items: [{ clientId: 'id', fullName: 'Single Name' }], hasMore: true };
+    const page = { items: [{ clientId: 'id', fullName: 'Single Name' }], page: 3, pageSize: 10, totalItems: 21 };
     stubFetch(page);
-    assert.deepEqual(await listClients({ offset: 40 }), page);
-    assert.equal(calls[0].url, 'http://localhost:3002/api/clients?limit=20&offset=40');
+    assert.deepEqual(await listClients({ page: 3, pageSize: 10 }), page);
+    assert.equal(calls[0].url, 'http://localhost:3002/api/clients?page=3&pageSize=10');
     assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
     assert.equal(calls[0].method, 'GET');
     assert.equal(calls[0].body, undefined);
+});
+
+test('client list defaults to page 1 and 20 items', async () => {
+    await signIn();
+    const page = { items: [], page: 1, pageSize: 20, totalItems: 0 };
+    stubFetch(page);
+    assert.deepEqual(await listClients(), page);
+    assert.equal(calls[0].url, 'http://localhost:3002/api/clients?page=1&pageSize=20');
 });
 
 test('profile IDs are encoded and nullable fields are returned without fabricated values', async () => {

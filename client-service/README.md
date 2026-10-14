@@ -98,11 +98,15 @@ The template listens locally on port 3002. In an eventual container, configure`H
 
 ## Requests
 
-- `GET /api/clients?limit=20&offset=0` returns
-`{ items, limit, offset, hasMore }`. Limit is 1–100; offset is 0–1,000,000.
-Unknown filters, duplicate query parameters and invalid numbers return 400.
-Sorting is newest creation first, with client ID breaking ties. Offset pages
-can shift if data is created or reassigned between requests.
+- `GET /api/clients?page=1&pageSize=20` returns
+`{ items, page, pageSize, totalItems }`. Page starts at 1 and defaults to 1;
+pageSize defaults to 20 and accepts 1–100. Only active clients assigned to the
+signed-in Agent appear in the list and totalItems. An out-of-range page returns
+an empty items array with the same totalItems.
+Only page and pageSize are accepted. Legacy limit/offset parameters, unknown
+filters, duplicate query parameters and invalid numbers return 400.
+Sorting is newest creation first, with client ID breaking ties. Pages can shift
+if data is created, reassigned or deactivated between requests.
 
 - `GET /api/clients/:clientId` returns the profile object after committing its
 Read audit. A malformed UUID returns 400. Authentication failures return 401;

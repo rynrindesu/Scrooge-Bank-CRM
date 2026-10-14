@@ -26,8 +26,10 @@ test('authentication and input errors are rejected before touching client data',
   }
 
   for (const query of [
-    'limit=0', 'limit=101', 'limit=-1', 'limit=1.5', 'limit=',
-    'limit=1&limit=2', 'offset=-1', 'offset=1000001', 'offset=Infinity',
+    'page=0', 'page=-1', 'page=1.5', 'page=', 'page=Infinity',
+    'page=1&page=2', 'page=9007199254740992', 'page=9007199254740991&pageSize=100',
+    'pageSize=0', 'pageSize=101', 'pageSize=-1', 'pageSize=1.5', 'pageSize=',
+    'pageSize=Infinity', 'pageSize=20&pageSize=40', 'limit=20', 'offset=0',
     'assignedAgentId=someone-else', 'createdBy=someone-else'
   ]) {
     const result = await call(`/api/clients?${query}`);
@@ -61,4 +63,24 @@ test('a submission without an identity document returns 400 before storage or da
   assert.equal(result.body.error.code, 'VALIDATION_FAILED');
   assert.deepEqual(result.body.error.details, [{ field: 'document', issue: 'Select an identity document.' }]);
   assert.equal(accesses, 0);
+});
+
+test('list defaults and page-size bounds return the standard pagination envelope', async t => {
+  const calls = [];
+  const call = await serve(t, createApp({
+    ...auth, db: { query: async (sql, params) => {
+      calls.push(params);
+      return { rows: sql.includes('COUNT(*)') ? [{ total: '0' }] : [] };
+    } }
+  }));
+  for (const [query, page, pageSize] of [
+    ['', 1, 20], ['?page=3', 3, 20], ['?pageSize=1', 1, 1],
+    ['?page=2&pageSize=100', 2, 100]
+  ]) {
+    calls.length = 0;
+    const result = await call(`/api/clients${query}`);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body, { items: [], page, pageSize, totalItems: 0 });
+    assert.deepEqual(calls[0].slice(1), [pageSize, (page - 1) * pageSize]);
+  }
 });

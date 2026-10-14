@@ -26,7 +26,7 @@ type ClientProfile = ClientSummary & {
   employmentStatus: string; occupation: string | null; employerName: string | null
   sourceOfIncome: string; annualIncomeBracket: string; identityType: string; identityNumber: string
 }
-type ClientPage = { items: ClientSummary[]; hasMore: boolean }
+type ClientPage = { items: ClientSummary[]; page: number; pageSize: number; totalItems: number }
 const PAGE_SIZE = 20
 
 function errorMessage(error: unknown) {
@@ -67,7 +67,7 @@ export function ClientsPage(props: Props) {
 export function AssignedClients({ agent, api = clientApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn }: Props & { agent: Agent; api?: typeof clientApi }) {
   const [selected, setSelected] = useState(initialClientId)
   const [returnTo] = useState(initialClientId ? initialReturn : null)
-  const [offset, setOffset] = useState(0)
+  const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [creating, setCreating] = useState(false)
   useEffect(() => {
@@ -88,14 +88,14 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   }
   if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
 
-  if (creating) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setOffset(0); setRevision(value => value + 1); setSelected(clientId) }} />
+  if (creating) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
 
-  return <ClientList key={`${offset}:${revision}`} api={api} offset={offset} onOffset={setOffset} onSelect={setSelected} onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)} />
+  return <ClientList key={`${page}:${revision}`} api={api} page={page} onPage={setPage} onSelect={setSelected} onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)} />
 }
 
-function ClientList({ api, offset, onOffset, onSelect, onRetry, onCreate }: { api: typeof clientApi; offset: number; onOffset: (offset: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void }) {
+function ClientList({ api, page, onPage, onSelect, onRetry, onCreate }: { api: typeof clientApi; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void }) {
   const [query, setQuery] = useState('')
-  const load = useCallback((signal: AbortSignal) => api.listClients({ limit: PAGE_SIZE, offset, signal }), [api, offset])
+  const load = useCallback((signal: AbortSignal) => api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, page])
   const { data, error, loading } = useClientResource<ClientPage>(load)
   const clients = data?.items ?? []
   const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
@@ -120,7 +120,7 @@ function ClientList({ api, offset, onOffset, onSelect, onRetry, onCreate }: { ap
           <th className="text-left font-normal px-4 py-2.5">Client</th><th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
         </tr></thead>
         <tbody>
-          {filtered.length === 0 && <tr><td colSpan={4}><Empty label={query ? 'No clients match on this page' : offset ? 'No clients on this page. Use Previous to go back.' : 'No clients are currently assigned to you'} /></td></tr>}
+          {filtered.length === 0 && <tr><td colSpan={4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : 'No clients are currently assigned to you'} /></td></tr>}
           {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
             <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
             <td className="px-4 py-3 text-center text-fg-dim" aria-label="Account count not available yet" title="Not available yet">—</td>
@@ -129,9 +129,9 @@ function ClientList({ api, offset, onOffset, onSelect, onRetry, onCreate }: { ap
         </tbody>
       </table></div>}
       <div className="flex justify-between items-center gap-3 px-4 py-3 border-t border-line">
-        <Button size="sm" disabled={loading || offset === 0} onClick={() => onOffset(Math.max(0, offset - PAGE_SIZE))}>Previous</Button>
-        <span className="font-mono text-[11px] text-fg-dim">Page {offset / PAGE_SIZE + 1}</span>
-        <Button size="sm" disabled={loading || !!error || !data?.hasMore || offset >= 1000000} onClick={() => onOffset(offset + PAGE_SIZE)}>Next</Button>
+        <Button size="sm" disabled={loading || page === 1} onClick={() => onPage(Math.max(1, page - 1))}>Previous</Button>
+        <span className="font-mono text-[11px] text-fg-dim">Page {page}</span>
+        <Button size="sm" disabled={loading || !!error || !data || data.page >= Math.ceil(data.totalItems / data.pageSize)} onClick={() => onPage(page + 1)}>Next</Button>
       </div>
     </Panel>
   </div>

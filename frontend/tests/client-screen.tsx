@@ -9,7 +9,7 @@ import styles from '../src/index.css?inline'
 const offlineStyles = styles.replace(/@import\s+url\([^)]*\);/g, '')
 
 const agent = { id: '11111111-1111-4111-8111-111111111111', name: 'Example Agent', role: 'agent' }
-const clients = Array.from({ length: 21 }, (_, index) => ({
+const clients = Array.from({ length: 22 }, (_, index) => ({
   clientId: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index + 1).padStart(12, '0')}`,
   fullName: index === 0 ? 'Single Name' : `Example Client ${String(index + 1).padStart(2, '0')}`,
   assignedAgentId: agent.id, email: `example${index + 1}@example.test`, phoneNumber: '+6512345678',
@@ -40,14 +40,15 @@ function Fixture() {
       if (scenario === 'lost create response') throw new Error('Response lost. Retry the same submission.')
       return result
     },
-    async listClients({ offset = 0, limit = 20 } = {}) {
-      setCalls(previous => [...previous, `LIST offset=${offset}`])
+    async listClients({ page = 1, pageSize = 20 } = {}) {
+      setCalls(previous => [...previous, `LIST page=${page}`])
       await delay(scenario === 'slow' ? 1800 : 120)
       if (scenario === 'list error') throw new Error('fixture failure')
       if (scenario === 'expired') throw Object.assign(new Error('expired'), { status: 401 })
-      if (scenario === 'empty') return { items: [], hasMore: false }
-      const all = [...created.values(), ...clients]
-      return { items: all.slice(offset, offset + limit), hasMore: offset + limit < all.length }
+      if (scenario === 'empty') return { items: [], page, pageSize, totalItems: 0 }
+      const all = [...created.values(), ...clients].filter(client => client.status === 'Active')
+      const offset = (page - 1) * pageSize
+      return { items: all.slice(offset, offset + pageSize), page, pageSize, totalItems: all.length }
     },
     async getClient(clientId: string) {
       setCalls(previous => [...previous, `PROFILE ${clientId}`])

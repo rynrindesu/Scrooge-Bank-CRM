@@ -7,19 +7,19 @@ const base = (
 
 /**
  * @param {{
- *   limit?: number,
- *   offset?: number,
+ *   page?: number,
+ *   pageSize?: number,
  *   signal?: AbortSignal
  * }} options
  */
 export function listClients({
-    limit = 20,
-    offset = 0,
+    page = 1,
+    pageSize = 20,
     signal
 } = {}) {
     const query = new URLSearchParams({
-        limit: String(limit),
-        offset: String(offset)
+        page: String(page),
+        pageSize: String(pageSize)
     });
 
     return authenticatedGet(

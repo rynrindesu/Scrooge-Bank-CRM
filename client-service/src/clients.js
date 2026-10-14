@@ -39,21 +39,29 @@ const PROFILE_COLUMNS = `
 `;
 
 function createClients(db = shared) {
-  async function listAssigned(agentId, { limit, offset }) {
+  async function listAssigned(agentId, { page, pageSize }) {
+    const offset = (page - 1) * pageSize;
     const { rows } = await db.query(
       `SELECT ${SUMMARY_COLUMNS}
        FROM clients.client
-       WHERE assigned_agent_id = $1
+       WHERE assigned_agent_id = $1 AND status = 'Active'
        ORDER BY created_at DESC, client_id DESC
        LIMIT $2 OFFSET $3`,
-      [agentId, limit + 1, offset]
+      [agentId, pageSize, offset]
+    );
+
+    const { rows: totals } = await db.query(
+      `SELECT COUNT(*) AS total
+       FROM clients.client
+       WHERE assigned_agent_id = $1 AND status = 'Active'`,
+      [agentId]
     );
 
     return {
-      items: rows.slice(0, limit),
-      limit,
-      offset,
-      hasMore: rows.length > limit
+      items: rows,
+      page,
+      pageSize,
+      totalItems: Number(totals[0].total)
     };
   }
 

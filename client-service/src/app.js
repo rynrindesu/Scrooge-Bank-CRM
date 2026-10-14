@@ -68,15 +68,18 @@ function createApp({ db = shared, verifier, checkActive, storage } = {}) {
 
   app.get('/api/clients', shared.requireRole('Agent'), async (req, res) => {
     for (const field of Object.keys(req.query)) {
-      if (!['limit', 'offset'].includes(field)) {
+      if (!['page', 'pageSize'].includes(field)) {
         throw new shared.AppError(
           'VALIDATION_FAILED', `Unsupported query parameter: ${field}`
         );
       }
     }
-    const limit = integerParameter(req.query.limit, 'limit', 20, 1, 100);
-    const offset = integerParameter(req.query.offset, 'offset', 0, 0, 1000000);
-    res.json(await clients.listAssigned(req.user.userId, { limit, offset }));
+    const page = integerParameter(req.query.page, 'page', 1, 1, Number.MAX_SAFE_INTEGER);
+    const pageSize = integerParameter(req.query.pageSize, 'pageSize', 20, 1, 100);
+    if (!Number.isSafeInteger((page - 1) * pageSize)) {
+      throw new shared.AppError('VALIDATION_FAILED', 'Page is too large');
+    }
+    res.json(await clients.listAssigned(req.user.userId, { page, pageSize }));
   });
 
   app.get('/api/clients/:clientId', shared.requireRole('Agent'), async (req, res) => {

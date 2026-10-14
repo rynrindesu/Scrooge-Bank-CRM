@@ -73,21 +73,51 @@ test('client GET endpoints against PostgreSQL as clients_svc', {
     const result = await call('/api/clients');
     assert.equal(result.status, 200);
     assert.equal(result.headers.get('cache-control'), 'no-store');
-    assert.equal(result.body.limit, 20);
+    assert.equal(result.body.page, 1);
+    assert.equal(result.body.pageSize, 20);
+    assert.equal(result.body.totalItems, 2);
+    assert.deepEqual(Object.keys(result.body).sort(), ['items', 'page', 'pageSize', 'totalItems']);
     assert.deepEqual(result.body.items.map(x => x.clientId), ids.slice(0, 2).sort().reverse());
-    assert.equal(result.body.hasMore, false);
     for (const item of result.body.items) {
       assert.equal(item.assignedAgentId, AGENT_A);
       assert.equal(item.identityNumber, undefined);
       assert.equal(item.annualIncomeBracket, undefined);
     }
-    const first = (await call('/api/clients?limit=1')).body;
-    const second = (await call('/api/clients?limit=1&offset=1')).body;
-    assert.equal(first.hasMore, true);
-    assert.equal(second.hasMore, false);
+    const first = (await call('/api/clients?pageSize=1')).body;
+    const second = (await call('/api/clients?pageSize=1&page=2')).body;
+    assert.equal(first.page, 1);
+    assert.equal(second.page, 2);
+    for (const page of [first, second]) {
+      assert.equal(page.pageSize, 1);
+      assert.equal(page.totalItems, 2);
+      assert.equal(page.items.length, 1);
+    }
     assert.notEqual(first.items[0].clientId, second.items[0].clientId);
-    assert.deepEqual((await call('/api/clients?offset=100')).body.items, []);
-    assert.deepEqual((await call('/api/clients', 'agentB')).body.items.map(x => x.clientId), [ids[2]]);
+    assert.deepEqual((await call('/api/clients?page=100')).body, {
+      items: [], page: 100, pageSize: 20, totalItems: 2
+    });
+    const otherAgent = (await call('/api/clients', 'agentB')).body;
+    assert.deepEqual(otherAgent.items.map(x => x.clientId), [ids[2]]);
+    assert.equal(otherAgent.totalItems, 1);
+  });
+
+  await t.test('deactivated clients are excluded from both items and totalItems', async () => {
+    await pool.query("UPDATE clients.client SET status='Deactivated' WHERE client_id = ANY($1)", [[ids[0], ids[2]]]);
+    try {
+      const result = await call('/api/clients');
+      assert.equal(result.status, 200);
+      assert.equal(result.body.totalItems, 1);
+      assert.deepEqual(result.body.items.map(item => item.clientId), [ids[1]]);
+      assert.ok(result.body.items.every(item => item.status === 'Active'));
+      assert.deepEqual((await call('/api/clients?page=2&pageSize=1')).body, {
+        items: [], page: 2, pageSize: 1, totalItems: 1
+      });
+      assert.deepEqual((await call('/api/clients', 'agentB')).body, {
+        items: [], page: 1, pageSize: 20, totalItems: 0
+      });
+    } finally {
+      await pool.query("UPDATE clients.client SET status='Active' WHERE client_id = ANY($1)", [[ids[0], ids[2]]]);
+    }
   });
 
   await t.test('authorised profile is audited and preserves date-only/nullable fields', async () => {
