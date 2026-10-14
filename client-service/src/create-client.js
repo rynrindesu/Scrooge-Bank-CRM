@@ -15,6 +15,36 @@ const clientFields = {
   annualIncomeBracket: 'annual_income_bracket'
 };
 
+// shared helper to create client record
+async function createClientRecord(tx, {
+  input, agentId, assignedAgentId, verificationStatus, source,
+  onboardingJobId = null, idempotencyKey
+}) {
+  const values = Object.keys(clientFields).map(field => input[field]);
+  const columns = [...Object.values(clientFields),
+    'assigned_agent_id', 'created_by', 'verification_status', 'onboarding_job_id'];
+  values.push(assignedAgentId, agentId, verificationStatus, onboardingJobId);
+  const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
+  let clientId;
+  try {
+    const { rows } = await tx.query(`INSERT INTO clients.client
+      (${columns.join(', ')}, status)
+      VALUES (${placeholders}, 'Active') RETURNING client_id`, values);
+    clientId = rows[0].client_id;
+  } catch (error) {
+    if (shared.isUniqueViolation(error)
+      && ['client_email_unique', 'client_phone_number_unique'].includes(error.constraint)) {
+      throw new shared.AppError('DUPLICATE', 'A client already uses this email address or phone number.');
+    }
+    throw error;
+  }
+  // Keep identity/contact/income values out of the audit payload.
+  await shared.writeAudit(tx, {
+    crudAction: 'Create', entityId: clientId, agentId, afterValue: { source }
+  });
+  return clientId;
+}
+
 function createManualClients(db = shared, storage = createDocumentStorage()) {
   return async function createManual({ agentId, idempotencyKey, input, file, document }) {
     const requestHash = createHash('sha256').update(JSON.stringify({ input, document })).digest('hex');
@@ -48,16 +78,10 @@ function createManualClients(db = shared, storage = createDocumentStorage()) {
 
         // Insert first to catch unique email/phone conflicts before uploading.
         // Nothing is visible outside this transaction until all work commits.
-        const values = Object.keys(clientFields).map(field => input[field]);
-        const columns = Object.values(clientFields).join(', ');
-        const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
-        const actor = `$${values.length + 1}`;
-        const verification = `$${values.length + 2}`;
-        const { rows } = await tx.query(`INSERT INTO clients.client
-          (${columns}, assigned_agent_id, created_by, status, verification_status)
-          VALUES (${placeholders}, ${actor}, ${actor}, 'Active', ${verification})
-          RETURNING client_id`, [...values, agentId, verificationStatus]);
-        const clientId = rows[0].client_id;
+        const clientId = await createClientRecord(tx, {
+          input, agentId, assignedAgentId: agentId, verificationStatus,
+          source: 'ManualUpload'
+        });
         const objectKey = `manual/${agentId}/${idempotencyKey}/${requestHash}.${document.extension}`;
         const stored = await storage.ensureUploaded({ objectKey, bytes: file.buffer, document });
         const saved = await tx.query(`INSERT INTO clients.client_document
@@ -68,8 +92,6 @@ function createManualClients(db = shared, storage = createDocumentStorage()) {
         [clientId, input.identityType, stored.bucketName, stored.objectKey, stored.objectVersionId,
           document.contentType, document.sizeBytes, document.sha256, agentId, stored.uploadedAt, input.expiryDate]);
         const documentId = saved.rows[0].document_id;
-        // Keep identity/contact/income values out of the audit payload.
-        await shared.writeAudit(tx, { crudAction: 'Create', entityId: clientId, agentId });
         await shared.writeAudit(tx, { crudAction: 'Create', entityId: documentId, agentId });
         const result = { clientId, documentId, verificationStatus };
         await tx.query(`UPDATE clients.command_result SET response_status=201, response_body=$4
@@ -80,11 +102,10 @@ function createManualClients(db = shared, storage = createDocumentStorage()) {
       // Never delete the S3 object here: COMMIT may have succeeded even when its
       // acknowledgement was lost. A retry reuses the same immutable object key.
       if (error instanceof shared.AppError) throw error;
-      if (error.code === '23505') throw new shared.AppError('DUPLICATE', 'A client already uses this email address or phone number.');
       // PostgreSQL errors can include submitted personal data; do not log them.
       throw new shared.AppError('DEPENDENCY_UNAVAILABLE', 'Client creation could not be confirmed. Retry the same submission.');
     }
   };
 }
 
-module.exports = { createManualClients };
+module.exports = { createClientRecord, createManualClients };

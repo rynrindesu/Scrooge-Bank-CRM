@@ -44,7 +44,7 @@ frontend; existing client GET responses are unchanged.
 - `src/app.js`: verifies authentication, requires the Agent role, validates query parameters and calls the client operations.
 - `src/clients.js`: queries PostgreSQL using the verified Agent ID. A profile read holds a row share lock while its Read audit commits. Audit/commit failure prevents the profile response.
 - `src/client-input.js`: validates client fields and document signatures, measures file size and computes SHA-256.
-- `src/create-client.js`: claims the retry key, inserts the client and its Create audit, uploads and records the required document with its own Create audit, then completes the retry result in one SQL transaction.
+- `src/create-client.js`: `createClientRecord(tx, options)` inserts the client, handles duplicate email/phone conflicts and writes its Create audit with only `{ source }` in the payload. Callers supply validated input and trusted actor, assignment and source values. `createManual` manages the transaction and retry key, calls this helper with `source: 'ManualUpload'`, uploads and records the required document with its own Create audit, then saves the retry result. Future automated onboarding can reuse the helper; its endpoint and additional audit metadata remain to be implemented.
 - `src/document-storage.js`: conditionally uploads to S3 and verifies the existing object on a retry. It never deletes files after a failed/uncertain database commit.
 
 Assignment uses `assigned_agent_id`; `created_by` is historical. A missing or inaccessible profile returns the same 404. Profile responses include identity and income fields; the list only includes summary fields. Responses use `Cache-Control: no-store`.

@@ -243,7 +243,8 @@ test('manual creation with real PostgreSQL and simulated document storage', {
     assert.equal(doc.size_bytes, image.length);
     const audits = (await pool.query('SELECT * FROM clients.audit_log WHERE entity_id = ANY($1)', [[clientId, documentId]])).rows;
     assert.equal(audits.length, 2);
-    assert.ok(audits.every(audit => audit.crud_action === 'Create' && audit.agent_id === AGENT_A && audit.after_value === null));
+    assert.ok(audits.every(audit => audit.crud_action === 'Create' && audit.agent_id === AGENT_A));
+    assert.equal(audits.find(audit => audit.entity_id === documentId).after_value, null);
     const before = await counts(); const uploaded = uploads;
     assert.deepEqual((await post(payload, key)).body, result.body);
     assert.deepEqual(await counts(), before);
@@ -251,6 +252,16 @@ test('manual creation with real PostgreSQL and simulated document storage', {
     assert.equal((await post({ ...payload, fullName: 'Changed' }, key)).body.error.code, 'IDEMPOTENCY_CONFLICT');
     await pool.query('UPDATE clients.client SET assigned_agent_id=$1 WHERE client_id=$2', [AGENT_B, clientId]);
     assert.equal((await post(payload, key)).status, 404);
+  });
+
+  await t.test('client Create audit stores only the manual source and no personal fields', async () => {
+    const result = await post(freshInput(), randomUUID());
+    assert.equal(result.status, 201);
+    const { rows } = await pool.query(`SELECT after_value FROM clients.audit_log
+      WHERE entity_id=$1 AND crud_action='Create'`, [result.body.clientId]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].after_value, '{"source":"ManualUpload"}');
+    assert.deepEqual(JSON.parse(rows[0].after_value), { source: 'ManualUpload' });
   });
 
   await t.test('missing identity document returns 400 without uploads or database writes', async () => {
@@ -278,7 +289,8 @@ test('manual creation with real PostgreSQL and simulated document storage', {
     const payload = freshInput();
     assert.equal((await post(payload, randomUUID())).status, 201);
     const before = await counts(); const uploaded = uploads;
-    assert.equal((await post(payload, randomUUID())).body.error.code, 'DUPLICATE');
+    assert.equal((await post({ ...freshInput(), email: payload.email }, randomUUID())).body.error.code, 'DUPLICATE');
+    assert.equal((await post({ ...freshInput(), phoneNumber: payload.phoneNumber }, randomUUID())).body.error.code, 'DUPLICATE');
     assert.equal((await post({ ...freshInput(), assignedAgentId: AGENT_B }, randomUUID())).status, 400);
     assert.equal((await post(freshInput(), randomUUID(), 'agentA', Buffer.from('not an image'))).status, 400);
     assert.equal((await post(freshInput(), randomUUID(), 'agentA', Buffer.alloc(5 * 1024 * 1024 + 1))).status, 400);
@@ -299,7 +311,8 @@ test('manual creation with real PostgreSQL and simulated document storage', {
       const stored = objects.size;
       failure = undefined;
       assert.equal((await post(payload, key)).status, 201, mode);
-      assert.equal(objects.size, stored + (mode === 'upload' ? 1 : 0));
+      // The client audit now runs before the upload, inside createClientRecord.
+      assert.equal(objects.size, stored + (['upload', 'audit'].includes(mode) ? 1 : 0));
     }
   });
 
