@@ -5,7 +5,7 @@ process.env.DB_SCHEMA = 'clients';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createApp } = require('../src/app');
-const { auth, serve } = require('./helpers');
+const { AGENT_A, auth, serve } = require('./helpers');
 
 test('authentication and input errors are rejected before touching client data', async t => {
   let accesses = 0;
@@ -68,10 +68,10 @@ test('a submission without an identity document returns 400 before storage or da
 test('list defaults and page-size bounds return the standard pagination envelope', async t => {
   const calls = [];
   const call = await serve(t, createApp({
-    ...auth, db: { query: async (sql, params) => {
+    ...auth, db: { withTransaction: async fn => fn({ query: async (sql, params) => {
       calls.push(params);
       return { rows: sql.includes('COUNT(*)') ? [{ total: '0' }] : [] };
-    } }
+    } }) }
   }));
   for (const [query, page, pageSize] of [
     ['', 1, 20], ['?page=3', 3, 20], ['?pageSize=1', 1, 1],
@@ -82,5 +82,8 @@ test('list defaults and page-size bounds return the standard pagination envelope
     assert.equal(result.status, 200);
     assert.deepEqual(result.body, { items: [], page, pageSize, totalItems: 0 });
     assert.deepEqual(calls[0].slice(1), [pageSize, (page - 1) * pageSize]);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls[2], ['Read', 'clients:list', null, null,
+      JSON.stringify({ page, pageSize }), AGENT_A]);
   }
 });

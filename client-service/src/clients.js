@@ -40,29 +40,41 @@ const PROFILE_COLUMNS = `
 
 function createClients(db = shared) {
   async function listAssigned(agentId, { page, pageSize }) {
-    const offset = (page - 1) * pageSize;
-    const { rows } = await db.query(
-      `SELECT ${SUMMARY_COLUMNS}
-       FROM clients.client
-       WHERE assigned_agent_id = $1 AND status = 'Active'
-       ORDER BY created_at DESC, client_id DESC
-       LIMIT $2 OFFSET $3`,
-      [agentId, pageSize, offset]
-    );
+    return db.withTransaction(async tx => {
+      const offset = (page - 1) * pageSize;
+      const { rows } = await tx.query(
+        `SELECT ${SUMMARY_COLUMNS}
+         FROM clients.client
+         WHERE assigned_agent_id = $1 AND status = 'Active'
+         ORDER BY created_at DESC, client_id DESC
+         LIMIT $2 OFFSET $3
+         FOR SHARE`,
+        [agentId, pageSize, offset]
+      );
 
-    const { rows: totals } = await db.query(
-      `SELECT COUNT(*) AS total
-       FROM clients.client
-       WHERE assigned_agent_id = $1 AND status = 'Active'`,
-      [agentId]
-    );
+      const { rows: totals } = await tx.query(
+        `SELECT COUNT(*) AS total
+         FROM clients.client
+         WHERE assigned_agent_id = $1 AND status = 'Active'`,
+        [agentId]
+      );
 
-    return {
-      items: rows,
-      page,
-      pageSize,
-      totalItems: Number(totals[0].total)
-    };
+      // Audit the collection read, including empty pages, without personal data.
+      // Row locks keep returned clients' assignments stable until the audit commits.
+      await shared.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: 'clients:list',
+        agentId,
+        afterValue: { page, pageSize }
+      });
+
+      return {
+        items: rows,
+        page,
+        pageSize,
+        totalItems: Number(totals[0].total)
+      };
+    });
   }
 
   async function getAssigned(agentId, clientId) {

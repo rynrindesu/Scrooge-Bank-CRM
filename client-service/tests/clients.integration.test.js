@@ -120,13 +120,53 @@ test('client GET endpoints against PostgreSQL as clients_svc', {
     }
   });
 
+  await t.test('each list request writes one pagination-only Read audit, including empty pages', async () => {
+    for (const [page, pageSize, token, agentId] of [
+      [1, 1, 'agentA', AGENT_A], [100, 20, 'agentA', AGENT_A], [1, 20, 'agentB', AGENT_B]
+    ]) {
+      const previousIds = (await pool.query('SELECT log_id FROM clients.audit_log')).rows.map(row => row.log_id);
+      const result = await call(`/api/clients?page=${page}&pageSize=${pageSize}`, token);
+      assert.equal(result.status, 200);
+      assert.equal(result.body.items.length, page === 100 ? 0 : 1);
+      const { rows } = await pool.query('SELECT * FROM clients.audit_log WHERE NOT (log_id = ANY($1::uuid[]))', [previousIds]);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].crud_action, 'Read');
+      assert.equal(rows[0].entity_id, 'clients:list');
+      assert.equal(rows[0].agent_id, agentId);
+      assert.equal(rows[0].attribute_name, null);
+      assert.equal(rows[0].before_value, null);
+      assert.deepEqual(JSON.parse(rows[0].after_value), { page, pageSize });
+    }
+  });
+
+  await t.test('audit or commit failure blocks populated and empty lists and rolls back the audit', async () => {
+    const before = await auditCount();
+    try {
+      for (const mode of ['audit', 'commit']) {
+        failAudit = mode === 'audit';
+        failCommit = mode === 'commit';
+        for (const path of ['/api/clients', '/api/clients?page=100']) {
+          const result = await call(path);
+          assert.equal(result.status, 500);
+          assert.equal(result.body.error.code, 'INTERNAL_ERROR');
+          assert.equal(result.body.items, undefined);
+          assert.equal(result.body.totalItems, undefined);
+          assert.equal(await auditCount(), before);
+        }
+      }
+    } finally {
+      failAudit = false;
+      failCommit = false;
+    }
+  });
+
   await t.test('authorised profile is audited and preserves date-only/nullable fields', async () => {
     const result = await call(`/api/clients/${ids[0]}`);
     assert.equal(result.status, 200);
     assert.equal(result.body.dateOfBirth, '1990-01-02');
     assert.equal(result.body.firstName, null);
     assert.equal(result.body.nationality, null);
-    const { rows } = await pool.query('SELECT * FROM clients.audit_log');
+    const { rows } = await pool.query('SELECT * FROM clients.audit_log WHERE entity_id=$1', [ids[0]]);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].crud_action, 'Read');
     assert.equal(rows[0].agent_id, AGENT_A);

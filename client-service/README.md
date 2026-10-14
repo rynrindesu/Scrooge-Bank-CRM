@@ -46,7 +46,7 @@ frontend; existing client GET responses are unchanged.
 
 - `src/server.js`: checks configuration/database availability, opens the HTTP listener and closes connections on shutdown.
 - `src/app.js`: verifies authentication, requires the Agent role, validates query parameters and calls the client operations.
-- `src/clients.js`: queries PostgreSQL using the verified Agent ID. A profile read holds a row share lock while its Read audit commits. Audit/commit failure prevents the profile response.
+- `src/clients.js`: queries PostgreSQL using the verified Agent ID. List and profile reads hold row share locks while their Read audits commit. Audit/commit failure prevents returning client data.
 - `src/client-input.js`: validates client fields and document signatures, measures file size and computes SHA-256.
 - `src/create-client.js`: `createClientRecord(tx, options)` inserts the client, handles duplicate email/phone conflicts and writes its Create audit with only `{ source }` in the payload. Callers supply validated input and trusted actor, assignment and source values. `createManual` manages the transaction and retry key, calls this helper with `source: 'ManualUpload'`, uploads and records the required document with its own Create audit, then saves the retry result. Future automated onboarding can reuse the helper; its endpoint and additional audit metadata remain to be implemented.
 - `src/accounts.js`: validates account fields, checks current client assignment and verification under a row lock, and commits account creation, its audit and the retry result together. Account listing is also audited.
@@ -110,6 +110,10 @@ The template listens locally on port 3002. In an eventual container, configure`H
 pageSize defaults to 20 and accepts 1–100. Only active clients assigned to the
 signed-in Agent appear in the list and totalItems. An out-of-range page returns
 an empty items array with the same totalItems.
+Each successful list request, including an empty page, commits one Read audit
+with entity ID `clients:list`, the authenticated Agent ID, and only `{ page, pageSize }`
+in after_value. Names, emails and phone numbers are not copied into the audit.
+Audit or transaction failure returns an error instead of client data.
 Only page and pageSize are accepted. Legacy limit/offset parameters, unknown
 filters, duplicate query parameters and invalid numbers return 400.
 Sorting is newest creation first, with client ID breaking ties. Pages can shift
