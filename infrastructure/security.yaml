@@ -1,0 +1,164 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  crm-security (S2): Cognito resource server and service app client in the
+  existing user pool, Route 53 hosted zone for itsag3t1.com, and ACM certificate
+  for api.itsag3t1.com (ALB, ap-southeast-1).
+  Deploy after crm-iam. crm-compute depends on this stack's exports.
+
+Parameters:
+  UserPoolId:
+    Type: String
+    Description: >
+      ID of the existing Cognito user pool (crm-dev-users).
+      Find it in Cognito → User pools → crm-dev-users → User pool ID.
+  FrontendClientId:
+    Type: String
+    Description: >
+      App client ID of the existing crm-dev-web client.
+      Find it in Cognito → User pools → crm-dev-users → App clients → crm-dev-web.
+  UserPoolArn:
+    Type: String
+    Description: >
+      ARN of the existing Cognito user pool.
+      Find it in Cognito → User pools → crm-dev-users → User pool ARN.
+  DomainName:
+    Type: String
+    Default: itsag3t1.com
+    Description: The registered domain. The hosted zone is created here.
+
+Resources:
+
+  # ---------- Service App Client ----------
+  # Machine-to-machine only: client credentials flow, crm/internal scope.
+  # All six services share this one client.
+  # The resource server (identifier: crm, scope: internal) already exists in
+  # the user pool — created manually by Darren — so it is not declared here.
+  ServiceAppClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: crm-service
+      UserPoolId: !Ref UserPoolId
+      GenerateSecret: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - client_credentials
+      AllowedOAuthScopes:
+        - crm/internal
+      AccessTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: hours
+
+  # ---------- Service Client Secret ----------
+  # Stores { clientId, clientSecret } pulled directly from the app client above.
+  # Every service and Lambda sets SERVICE_CLIENT_SECRET_ARN to this ARN.
+  ServiceClientSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: crm/service-client
+      Description: >
+        Cognito client credentials for service-to-service calls (crm/internal scope).
+        Set SERVICE_CLIENT_SECRET_ARN to this secret's ARN in each service .env.
+      SecretString: !Sub
+        - '{"clientId":"${ClientId}","clientSecret":"${ClientSecret}"}'
+        - ClientId: !Ref ServiceAppClient
+          ClientSecret: !GetAtt ServiceAppClient.ClientSecret
+      Tags:
+        - { Key: project, Value: crm }
+
+  # ---------- Route 53 Hosted Zone ----------
+  # After the stack deploys, go to Route 53 → Hosted zones → itsag3t1.com,
+  # find the NS record, and paste the 4 name servers into
+  # Route 53 → Registered domains → itsag3t1.com → Edit name servers.
+  # The ACM certificate below cannot validate until that is done.
+  HostedZone:
+    Type: AWS::Route53::HostedZone
+    Properties:
+      Name: !Ref DomainName
+      HostedZoneConfig:
+        Comment: Public hosted zone for itsag3t1.com
+      HostedZoneTags:
+        - Key: project
+          Value: crm
+
+  # ---------- ACM Certificate (ALB, ap-southeast-1) ----------
+  # For api.itsag3t1.com only - used by the ALB HTTPS listener in crm-compute.
+  # CloudFormation creates the CNAME validation record in the hosted zone above
+  # and waits for DNS validation before the stack completes.
+  # The stack will pause here until you update the name servers on the domain.
+  AlbCertificate:
+    Type: AWS::CertificateManager::Certificate
+    DependsOn: HostedZone
+    Properties:
+      DomainName: !Sub 'api.${DomainName}'
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Sub 'api.${DomainName}'
+          HostedZoneId: !Ref HostedZone
+      Tags:
+        - { Key: project, Value: crm }
+        - { Key: Name, Value: crm-alb-cert }
+
+Outputs:
+  UserPoolId:
+    Description: COGNITO_USER_POOL_ID for every service and Lambda.
+    Value: !Ref UserPoolId
+    Export: { Name: !Sub '${AWS::StackName}-UserPoolId' }
+
+  UserPoolArn:
+    Description: Needed by crm-compute for the ALB Cognito authentication action.
+    Value: !Ref UserPoolArn
+    Export: { Name: !Sub '${AWS::StackName}-UserPoolArn' }
+
+  FrontendClientId:
+    Description: COGNITO_CLIENT_ID for every service (validates frontend tokens).
+    Value: !Ref FrontendClientId
+    Export: { Name: !Sub '${AWS::StackName}-FrontendClientId' }
+
+  CognitoDomain:
+    Description: >
+      Base URL for the Cognito hosted domain.
+      COGNITO_TOKEN_URL = <this value>/oauth2/token
+    Value: 'https://crm-g3t1-dev-351854075744.auth.ap-southeast-1.amazoncognito.com'
+    Export: { Name: !Sub '${AWS::StackName}-CognitoDomain' }
+
+  ServiceClientId:
+    Description: COGNITO_SERVICE_CLIENT_IDS for every service.
+    Value: !Ref ServiceAppClient
+    Export: { Name: !Sub '${AWS::StackName}-ServiceClientId' }
+
+  ServiceClientSecretArn:
+    Description: SERVICE_CLIENT_SECRET_ARN for every service and Lambda.
+    Value: !Ref ServiceClientSecret
+    Export: { Name: !Sub '${AWS::StackName}-ServiceClientSecretArn' }
+
+  HostedZoneId:
+    Description: Used by crm-compute to create the api.itsag3t1.com A record pointing to the ALB.
+    Value: !Ref HostedZone
+    Export: { Name: !Sub '${AWS::StackName}-HostedZoneId' }
+
+  AlbCertificateArn:
+    Description: Attached to the ALB HTTPS listener in crm-compute.
+    Value: !Ref AlbCertificate
+    Export: { Name: !Sub '${AWS::StackName}-AlbCertificateArn' }
+
+# ---------------------------------------------------------------------------
+# Deploy:
+#   aws cloudformation deploy \
+#     --template-file infrastructure/security.yaml \
+#     --stack-name crm-security \
+#     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy \
+#     --region ap-southeast-1 \
+#     --parameter-overrides \
+#         UserPoolId=<crm-dev-users pool ID> \
+#         UserPoolArn=<crm-dev-users pool ARN> \
+#         FrontendClientId=<crm-dev-web client ID>
+#
+# After deploying:
+#   1. Route 53 → Hosted zones → itsag3t1.com → NS record.
+#      Copy the 4 name servers into Route 53 → Registered domains →
+#      itsag3t1.com → Edit name servers.
+#   2. ACM certificate validates automatically once DNS propagates (~2 min).
+#   3. Create root admin in Cognito console with MFA, add to RootAdmin group.
+#      Then insert a matching row in users.user with is_root_admin = true,
+#      using the Cognito user's sub as user_id.
+# ---------------------------------------------------------------------------
