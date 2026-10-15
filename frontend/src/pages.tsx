@@ -2315,8 +2315,8 @@ function CreateGoalForm({ client, onSubmit }: { client: Client; onSubmit: (goal:
       <div className="grid grid-cols-2 gap-4">
         <Field label="Goal Type"><Select value={goal.goalType} onChange={(event) => set('goalType', event.target.value)}><option>Property</option><option>Retirement</option><option>Education</option><option>Other</option></Select></Field>
         <Field label="Goal Name"><Input value={goal.goalName} onChange={(event) => set('goalName', event.target.value)} placeholder="e.g. HDB downpayment" /></Field>
-        <Field label="Current Amount (SGD)"><Input type="number" min={0} step={1000} value={goal.currentAmount} onChange={(event) => set('currentAmount', event.target.value)} /></Field>
-        <Field label="Target Amount (SGD)"><Input type="number" min={1} step={1000} value={goal.targetAmount} onChange={(event) => set('targetAmount', event.target.value)} /></Field>
+        <Field label="Current Amount (SGD)"><Input type="number" min={0} step={0.01} value={goal.currentAmount} onChange={(event) => set('currentAmount', event.target.value)} /></Field>
+        <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step={0.01} value={goal.targetAmount} onChange={(event) => set('targetAmount', event.target.value)} /></Field>
         <Field label="Target Date"><Input type="date" value={goal.targetDate} onChange={(event) => set('targetDate', event.target.value)} /></Field>
         <Field label="Funding Account" hint="optional"><Select value={goal.accountId} onChange={(event) => set('accountId', event.target.value)}><option value="">Not designated</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.id} · {account.type}</option>)}</Select></Field>
       </div>
@@ -2414,7 +2414,7 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
                   )}
                   <div>
                     <Field label="Update Amount Allocated to Goal (SGD)" hint="optional">
-                      <Input type="number" min={0} step={1000} value={updatedAmount} onChange={(e) => setUpdatedAmount(e.target.value)} />
+                      <Input type="number" min={0} step={0.01} value={updatedAmount} onChange={(e) => setUpdatedAmount(e.target.value)} />
                     </Field>
                     {linked && (
                       <div className="mt-1.5 font-mono text-[10px] text-fg-faint">Enter the client's latest total allocated amount.</div>
@@ -2434,8 +2434,8 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
                     {clientAccounts.map((a) => <option key={a.id} value={a.id}>{a.id} · {a.type}</option>)}
                   </Select>
                 </Field>
-                <Field label="Amount Allocated to Goal (SGD)"><Input type="number" min={0} step={1000} value={newGoal.currentAmount} onChange={(e) => setNG('currentAmount', e.target.value)} /></Field>
-                <Field label="Target Amount (SGD)"><Input type="number" min={1} step={1000} value={newGoal.targetAmount} onChange={(e) => setNG('targetAmount', e.target.value)} /></Field>
+                <Field label="Amount Allocated to Goal (SGD)"><Input type="number" min={0} step={0.01} value={newGoal.currentAmount} onChange={(e) => setNG('currentAmount', e.target.value)} /></Field>
+                <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step={0.01} value={newGoal.targetAmount} onChange={(e) => setNG('targetAmount', e.target.value)} /></Field>
                 <Field label="Target Date"><Input type="date" value={newGoal.targetDate} onChange={(e) => setNG('targetDate', e.target.value)} /></Field>
               </div>
             )}
