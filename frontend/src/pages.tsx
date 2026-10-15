@@ -729,12 +729,13 @@ function TransactionsView({ accounts, initialAccountId = null, showClient = fals
 }
 
 /* Dashboard card shell — clickable, opens full detail */
-function DashCard({ title, count, tone = 'neutral', onClick, children }: { title: string; count?: React.ReactNode; tone?: Tone; onClick: () => void; children: React.ReactNode }) {
+function DashCard({ title, count, tone = 'neutral', onClick, headerAction, children }: { title: string; count?: React.ReactNode; tone?: Tone; onClick: () => void; headerAction?: React.ReactNode; children: React.ReactNode }) {
   return (
     <button onClick={onClick} className="group text-left bg-panel border border-line hover:border-fg-dim transition-colors flex flex-col cursor-pointer">
       <header className="flex items-center justify-between gap-3 px-4 h-10 border-b border-line">
         <h2 className="font-mono text-[11px] tracking-[0.18em] uppercase text-fg-dim">{title}</h2>
         <div className="flex items-center gap-2">
+          {headerAction}
           {count !== undefined && <span className={`font-mono text-[11px] tnum ${TEXT[tone] ?? 'text-fg-dim'}`}>{count}</span>}
           <span className="font-mono text-[11px] text-fg-faint group-hover:text-signal transition-colors">↗</span>
         </div>
@@ -757,6 +758,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
   const [detailsMode, setDetailsMode] = useState<null | 'view' | 'edit'>(null)
   const [showAcct, setShowAcct] = useState(false)
   const [showLog, setShowLog] = useState(false)
+  const [startNewGoal, setStartNewGoal] = useState(false)
   const [confirmDeleteClient, setConfirmDeleteClient] = useState(false)
   const [accountToClose, setAccountToClose] = useState<string | null>(null)
   const [closeReason, setCloseReason] = useState('')
@@ -895,7 +897,17 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
         {/* Read-only view (admin drill-down) shows the workspace cards without any edit controls */}
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Goals */}
-          <DashCard title="Goals" count={goals.length} tone="violet" onClick={() => setOpen('goals')}>
+          <DashCard title="Goals" count={goals.length} tone="violet" onClick={() => setOpen('goals')} headerAction={canEdit ? (
+            <span
+              role="button"
+              tabIndex={0}
+              aria-label="Create new goal"
+              title="Create new goal"
+              className="font-mono text-[15px] leading-none text-violet hover:text-fg cursor-pointer"
+              onClick={(event) => { event.stopPropagation(); setStartNewGoal(true); setShowLog(true) }}
+              onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setStartNewGoal(true); setShowLog(true) } }}
+            >+</span>
+          ) : undefined}>
             {goals.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No goals tracked</div> : (
               <div className="space-y-3">
                 {goals.slice(0, 2).map((g) => (
@@ -1206,7 +1218,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           </div>
         </Modal>
       )}
-      {showLog && <Modal title={`Log Interaction · ${client.id}`} onClose={() => { setShowLog(false); setLogGoalId(null) }} wide centered><LogInteractionForm clients={[client]} presetGoalId={logGoalId} onSubmit={(d, goal) => { logInteraction(d, goal); setShowLog(false); setLogGoalId(null) }} /></Modal>}
+      {showLog && <Modal title={`Log Interaction · ${client.id}`} onClose={() => { setShowLog(false); setLogGoalId(null); setStartNewGoal(false) }} wide centered><LogInteractionForm clients={[client]} presetGoalId={logGoalId} startNewGoal={startNewGoal} onSubmit={(d, goal) => { logInteraction(d, goal); setShowLog(false); setLogGoalId(null); setStartNewGoal(false) }} /></Modal>}
       {confirmDeleteClient && (
         <ConfirmDialog
           title="Delete Client"
@@ -2285,16 +2297,16 @@ function CompleteTaskModal({ task, clientName, onClose, onComplete }: { task: Ta
   )
 }
 
-function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Client[]; onSubmit: (d: any, goal?: GoalDiscussionInput) => void; presetGoalId?: string | null }) {
+function LogInteractionForm({ clients, onSubmit, presetGoalId, startNewGoal = false }: { clients: Client[]; onSubmit: (d: any, goal?: GoalDiscussionInput) => void; presetGoalId?: string | null; startNewGoal?: boolean }) {
   const { state } = useStore()
-  const [f, setF] = useState({ clientId: clients[0]?.id ?? '', type: presetGoalId ? 'Goal Discussion' : 'Call', channel: 'Phone', outcome: 'Resolved', notes: '' })
+  const [f, setF] = useState({ clientId: clients[0]?.id ?? '', type: presetGoalId || startNewGoal ? 'Goal Discussion' : 'Call', channel: 'Phone', outcome: 'Resolved', notes: '' })
   const set = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }))
   const willTask = needsFollowUpTask(f as Pick<Interaction, 'type' | 'outcome'>)
 
   // Goal Discussion: link an existing goal (optionally updating currentAmount) or create a new one
   const clientGoals = state.goals.filter((g) => g.clientId === f.clientId && g.status !== 'Cancelled')
   const clientAccounts = state.accounts.filter((a) => a.clientId === f.clientId && a.status === 'Active')
-  const [goalMode, setGoalMode] = useState<'existing' | 'new'>(clientGoals.length ? 'existing' : 'new')
+  const [goalMode, setGoalMode] = useState<'existing' | 'new'>(startNewGoal || !clientGoals.length ? 'new' : 'existing')
   const [goalId, setGoalId] = useState(presetGoalId ?? clientGoals[0]?.id ?? '')
   const [updatedAmount, setUpdatedAmount] = useState('') // blank = leave currentAmount unchanged
   const inTwoYears = new Date(Date.now() + 730 * 864e5).toISOString().slice(0, 10)
