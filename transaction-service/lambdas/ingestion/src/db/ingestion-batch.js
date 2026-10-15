@@ -29,6 +29,9 @@ const { SftpError, InvalidFileError, AccountLookupError, StorageError } = requir
 
 const SYSTEM_AGENT = "system:ingestion";
 
+// A Date (or anything new Date() accepts) as an ISO 8601 UTC string, for the audit entry.
+const toIsoString = (value) => (value instanceof Date ? value : new Date(value)).toISOString();
+
 // A file is skipped when its checksum belongs to a batch with one of these statuses: it has been ingested.
 //  - Successful:          every record was saved.
 //  - PartiallySuccessful: the valid records were saved and the rest were rejected, with their reasons stored. Reading the same
@@ -42,6 +45,12 @@ const SKIP_STATUSES = ["Successful", "PartiallySuccessful"];
 const FIND_INGESTED_BATCH = `
     SELECT batch_id FROM ingestion_batch
     WHERE checksum = $1 AND status = ANY($2::text[])
+    LIMIT 1`;
+
+// An unsupported file has no checksum, so it is recognised again by the message built from its name.
+const FIND_FAILED_BATCH_BY_MESSAGE = `
+    SELECT batch_id FROM ingestion_batch
+    WHERE status = 'Failed' AND error_message = $1
     LIMIT 1`;
 
 // Insert a batch summary and return its ID for linking transactions.
@@ -99,6 +108,50 @@ function buildFailedSummary(errorMessage) {
         rejectionDetails: [],
         errorMessage,
     };
+}
+
+// Codes that mean the database could not be reached at all: network errors from Node, and PostgreSQL's
+// connection-exception class (08...), shutdown (57P01-57P03) and "too many connections" (53300).
+const DATABASE_UNREACHABLE_CODES = new Set([
+    "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND", "EHOSTUNREACH", "EAI_AGAIN",
+    "57P01", "57P02", "57P03", "53300",
+]);
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/**
+ * A safe message for a failed database call, naming the database as the service that failed, or the
+ * generic `fallback` when the error does not look like a database error (a bug must not be reported as
+ * "the database"). Only the category is stored: never the driver's message, SQL or values.
+ *
+ * @param {unknown} err
+ * @param {string} whileDoing  what was being done, e.g. "saving the transactions"
+ * @param {string} fallback    the message to use when the error is not a recognisable database error
+ */
+function databaseFailureMessage(err, whileDoing, fallback) {
+    const code = err && typeof err === "object" ? err.code : undefined;
+    if (typeof code !== "string") return fallback;
+    if (DATABASE_UNREACHABLE_CODES.has(code) || code.startsWith("08")) return "The database could not be reached";
+    if (SQLSTATE.test(code)) return `The database failed while ${whileDoing}`;
+    return fallback;
+}
+
+const MAX_FILE_NAME_LENGTH = 100;
+
+/** A file name from outside, made safe to store and show: plain characters only, at most 100. */
+function safeFileName(name) {
+    const cleaned = String(name).replace(/[^A-Za-z0-9._ -]/g, "?");
+    return cleaned.length > MAX_FILE_NAME_LENGTH ? `${cleaned.slice(0, MAX_FILE_NAME_LENGTH)}...` : cleaned;
+}
+
+/**
+ * The Failed batch summary for a file in /outbound/ that is not a transaction file. The sanitised
+ * name is in the message so an Admin can tell which file it was, and so a later run can recognise
+ * the same file and not record it again.
+ */
+function buildUnsupportedFileSummary(fileName) {
+    return buildFailedSummary(
+        `Unsupported file name or format: "${safeFileName(fileName)}". Expected transactions_YYYYMMDD.csv`,
+    );
 }
 
 /**
@@ -168,11 +221,18 @@ async function saveIngestionBatch(
         await writeAudit(tx, {
             crudAction: "Create",
             entityId: batchId,
+            // What the audit log needs to stand on its own: when the run started and ended, how it ended,
+            // the three counts, and for a Failed batch the safe reason. The per-record rejection reasons
+            // stay in ingestion_batch.rejection_details, which this entry points to through entityId.
             afterValue: {
                 sourceFile,
                 status: summary.status,
+                recordsProcessed: summary.recordsProcessed,
                 recordsAccepted: summary.recordsAccepted,
                 recordsRejected: summary.recordsRejected,
+                startTime: toIsoString(startTime),
+                endTime: toIsoString(endTime),
+                errorMessage: summary.errorMessage ?? null,
             },
             agentId: requestedBy || SYSTEM_AGENT,
         });
@@ -198,9 +258,26 @@ async function findIngestedBatch(checksum, { query = sharedQuery } = {}) {
     return rows.length > 0 ? { batchId: rows[0].batch_id } : null;
 }
 
+/**
+ * Checks whether a Failed batch with exactly this error message exists (an unsupported file already
+ * recorded by an earlier run). Database errors are propagated rather than treated as no match.
+ *
+ * @param {string} message
+ * @param {{ query?: Function }} [deps] Optional query dependency for testing
+ * @returns {Promise<{ batchId: string }|null>}
+ */
+async function findFailedBatchByMessage(message, { query = sharedQuery } = {}) {
+    const { rows } = await query(FIND_FAILED_BATCH_BY_MESSAGE, [message]);
+    return rows.length > 0 ? { batchId: rows[0].batch_id } : null;
+}
+
 module.exports = {
     buildBatchSummary,
     buildFailedSummary,
+    buildUnsupportedFileSummary,
+    safeFileName,
+    findFailedBatchByMessage,
+    databaseFailureMessage,
     safeFailureMessage,
     saveIngestionBatch,
     findIngestedBatch,

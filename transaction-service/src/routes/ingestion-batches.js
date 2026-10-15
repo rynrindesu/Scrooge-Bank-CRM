@@ -4,7 +4,8 @@
  *   GET /api/admin/ingestion-batches            (list, newest first, filters, pages)
  *   GET /api/admin/ingestion-batches/{batchId}  (one batch with its rejection details)
  * One batch is one ingested transaction file. Each handler checks its input, runs a query
- * with parameters (never user text in the SQL), and returns JSON shaped by lib/mappers.js.
+ * with parameters (never user text in the SQL), writes a Read audit entry, and returns JSON shaped
+ * by lib/mappers.js.
  */
 const { AppError } = require('@crm/shared');
 const { parseListQuery } = require('../lib/pagination');
@@ -21,9 +22,10 @@ const DETAIL_COLUMNS = `${SUMMARY_COLUMNS}, rejection_details, checksum`;
 
 /**
  * Ingestion batch history (Admin only; the role check is applied where the routes are registered).
- * One batch is one ingested transaction file. The handlers only read the database.
+ * One batch is one ingested transaction file. The handlers only read the history, and each read is
+ * recorded in the audit log (who looked) in the same transaction.
  *
- * @param {{ db: { withTransaction: Function, query: Function } }} deps
+ * @param {{ db: { withTransaction: Function, writeAudit: Function } }} deps
  */
 function createIngestionBatchRoutes({ db }) {
   // Retrieves ingestion batch history with optional status and date filters.
@@ -62,6 +64,13 @@ function createIngestionBatchRoutes({ db }) {
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, pageSize, offset],
       );
+
+      // Reading the history is recorded: who looked, in the same transaction as the read.
+      await db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: 'ingestion-batches:list',
+        agentId: req.user.userId,
+      });
       return { total: count.rows[0].count, rows: page_.rows };
     });
 
@@ -82,9 +91,15 @@ function createIngestionBatchRoutes({ db }) {
         { field: 'batchId', issue: 'must be a UUID' },
       ]);
     }
-    const { rows } = await db.query(`SELECT ${DETAIL_COLUMNS} FROM ingestion_batch WHERE batch_id = $1`, [batchId]);
-    if (!rows[0]) throw new AppError('NOT_FOUND', 'Ingestion batch not found');
-    res.json(batchDetail(rows[0]));
+
+    // The read and its audit entry commit together. A batch that does not exist is not audited.
+    const row = await db.withTransaction(async (tx) => {
+      const { rows } = await tx.query(`SELECT ${DETAIL_COLUMNS} FROM ingestion_batch WHERE batch_id = $1`, [batchId]);
+      if (!rows[0]) throw new AppError('NOT_FOUND', 'Ingestion batch not found');
+      await db.writeAudit(tx, { crudAction: 'Read', entityId: batchId, agentId: req.user.userId });
+      return rows[0];
+    });
+    res.json(batchDetail(row));
   }
 
   return { list, detail };
