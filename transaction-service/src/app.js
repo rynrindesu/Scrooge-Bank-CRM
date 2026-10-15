@@ -38,6 +38,7 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   app.get('/api/admin/ingestion-batches/:batchId', shared.requireRole('Admin'), shared.asyncHandler(batches.detail));
   app.get('/api/admin/transactions', shared.requireRole('Admin'), shared.asyncHandler(transactions.list));
   app.get('/api/clients/:clientId/transactions', agentOrService, shared.asyncHandler(transactions.clientList));
+  app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent'), shared.asyncHandler(transactions.accountList));
   app.get('/api/transactions/:transactionId', shared.requireRole('Agent'), shared.asyncHandler(transactions.detail));
 
   app.use(shared.notFoundHandler());

@@ -4,6 +4,8 @@
  *   GET /api/admin/transactions                    all clients, for Admins
  *   GET /api/clients/:clientId/transactions        one client, for its assigned Agent or an
  *                                                  internal service (the client snapshot)
+ *   GET /api/accounts/:accountId/transactions      one account, for the Agent its client is
+ *                                                  assigned to
  * Checks the query string, runs parameterised SQL (never user text in the SQL), records a Read
  * audit entry in the same transaction because this is client data, and returns JSON shaped by
  * lib/mappers.js. The role check is applied where each route is registered.
@@ -105,6 +107,49 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess() }) {
   }
 
   /**
+   * One account's transactions, for the Agent its client is assigned to.
+   *
+   * The owning client is read from the account's own transactions, then checked with
+   * client-service before any list is read. An account with no transactions has no owner to
+   * check and no client data to show, so it returns an empty page and writes no audit entry.
+   * Both the account and its owning client are pinned in the list query.
+   */
+  async function accountList(req, res) {
+    const { accountId } = req.params;
+    if (!UUID.test(accountId)) {
+      throw new AppError('VALIDATION_FAILED', 'Check the supplied fields', [
+        { field: 'accountId', issue: 'must be a UUID' },
+      ]);
+    }
+    const id = accountId.toLowerCase();
+    // Validates the filters now, so a bad filter is a 400 whether or not the account has rows.
+    const { page, pageSize } = parseListQuery(req.query, {
+      enums: { status: STATUSES, transactionType: TYPES },
+      dateRange: true,
+    });
+
+    const { rows } = await db.query(
+      'SELECT client_id FROM transaction WHERE account_id = $1 LIMIT 1',
+      [id],
+    );
+    if (!rows[0]) {
+      res.json({ items: [], page, pageSize, totalItems: 0 });
+      return;
+    }
+
+    const ownerId = String(rows[0].client_id).toLowerCase();
+    if (!(await clientAccess.canViewClient(req.user, ownerId))) {
+      throw new AppError('FORBIDDEN', 'You do not have access to this account');
+    }
+
+    await runList(req, res, {
+      uuids: [],
+      fixed: { accountId: id, clientId: ownerId },
+      audit: { entityId: id, agentId: req.user.userId },
+    });
+  }
+
+  /**
    * One transaction, for the Agent its client is assigned to. Every transaction belongs to a batch
    * (batch_id is NOT NULL), so the batch is joined with a plain JOIN.
    */
@@ -138,7 +183,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess() }) {
     res.json(transactionDetail(rows[0]));
   }
 
-  return { list, detail, clientList };
+  return { list, detail, clientList, accountList };
 }
 
 module.exports = { createTransactionRoutes, STATUSES, TYPES };

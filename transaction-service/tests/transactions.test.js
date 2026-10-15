@@ -355,3 +355,90 @@ test('if the audit entry cannot be written the client list fails and nothing is 
   db.writeAudit = async () => { throw new Error('audit_log is not writable'); };
   await assert.rejects(runClientList(db, allow(true)), /audit_log is not writable/);
 });
+
+// ---------------------------------------------------------------------------------------------
+// One account's transactions: GET /api/accounts/{accountId}/transactions
+// ---------------------------------------------------------------------------------------------
+
+function accountDb({ owner = CLIENT, total = 1 } = {}) {
+  const base = fakeDb({ total });
+  const lookups = [];
+  base.lookups = lookups;
+  base.query = async (sql, params) => {
+    lookups.push({ sql, params });
+    return { rows: owner ? [{ client_id: owner }] : [] };
+  };
+  return base;
+}
+
+async function runAccountList(db, clientAccess, { accountId = ACCOUNT, query = {} } = {}) {
+  const res = { body: undefined, json(b) { this.body = b; return this; } };
+  await createTransactionRoutes({ db, clientAccess }).accountList({ params: { accountId }, query, user: AGENT }, res);
+  return res.body;
+}
+
+test('account list finds the owner from the account, asks the access check, and pins both ids', async () => {
+  const db = accountDb();
+  const asked = [];
+  const body = await runAccountList(db, allow((user, id) => (asked.push([user.userId, id]), true)), {
+    query: { status: 'Completed', page: '2', pageSize: '10' },
+  });
+  assert.equal(body.items.length, 1);
+  assert.deepEqual(db.lookups[0].params, [ACCOUNT]);
+  assert.deepEqual(asked, [[AGENT.userId, CLIENT]]);
+  const page = db.calls.find((c) => /ORDER BY/.test(c.sql));
+  assert.match(page.sql, /WHERE status = \$1 AND client_id = \$2 AND account_id = \$3/);
+  assert.deepEqual(page.params, ['Completed', CLIENT, ACCOUNT, 10, 10]);
+  assert.ok(!page.sql.includes(ACCOUNT) && !page.sql.includes(CLIENT));
+});
+
+test('account list is logged as a Read on the account, attributed to the Agent', async () => {
+  const db = accountDb();
+  await runAccountList(db, allow(true), { accountId: ACCOUNT.toUpperCase() });
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: ACCOUNT, agentId: AGENT.userId }]);
+});
+
+test('an account of another Agent\'s client is FORBIDDEN, with no list query and nothing logged', async () => {
+  const db = accountDb();
+  await assert.rejects(runAccountList(db, allow(false)), { code: 'FORBIDDEN' });
+  assert.equal(db.calls.length, 0);
+  assert.deepEqual(db.audits, []);
+});
+
+test('an account with no transactions is an empty page, with no access check and no audit entry', async () => {
+  const db = accountDb({ owner: null });
+  let asked = 0;
+  const body = await runAccountList(db, allow(() => (asked += 1, true)), { query: { page: '3', pageSize: '5' } });
+  assert.deepEqual(body, { items: [], page: 3, pageSize: 5, totalItems: 0 });
+  assert.equal(asked, 0);
+  assert.equal(db.calls.length, 0);
+  assert.deepEqual(db.audits, []);
+});
+
+test('account list: bad ids and filters are 400 before any query, including for an empty account', async () => {
+  for (const [accountId, query] of [
+    ["1'; DROP TABLE transaction; --", {}],
+    [ACCOUNT, { status: 'Done' }],
+    [ACCOUNT, { clientId: CLIENT }],
+    [ACCOUNT, { accountId: ACCOUNT }],
+  ]) {
+    const db = accountDb({ owner: null });
+    await assert.rejects(runAccountList(db, allow(true), { accountId, query }), { code: 'VALIDATION_FAILED' });
+    assert.equal(db.lookups.length, 0);
+    assert.equal(db.calls.length, 0);
+  }
+});
+
+test('account list: a client-service outage is passed on, with nothing read or logged', async () => {
+  const db = accountDb();
+  const down = { canViewClient: async () => { throw new AppError('DEPENDENCY_UNAVAILABLE', 'client-service is unavailable'); } };
+  await assert.rejects(runAccountList(db, down), { code: 'DEPENDENCY_UNAVAILABLE' });
+  assert.equal(db.calls.length, 0);
+  assert.deepEqual(db.audits, []);
+});
+
+test('if the audit entry cannot be written the account list fails and nothing is returned', async () => {
+  const db = accountDb();
+  db.writeAudit = async () => { throw new Error('audit_log is not writable'); };
+  await assert.rejects(runAccountList(db, allow(true)), /audit_log is not writable/);
+});

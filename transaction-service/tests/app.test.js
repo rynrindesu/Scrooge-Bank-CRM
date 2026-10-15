@@ -8,6 +8,7 @@
  *   - the ingestion batch history is Admin only (Agents and service tokens get 403)
  *   - an Admin can list batches and open one, and a bad filter gives 400
  *   - a client's transactions: an assigned Agent or an internal service, never an Admin
+ *   - an account's transactions: an assigned Agent only
  * Does not check the details of the data; the other two test files do that.
  */
 process.env.COGNITO_SERVICE_CLIENT_IDS = 'internal';
@@ -45,9 +46,15 @@ const fakeAccess = {
   canViewClient: async (user, clientId) =>
     user.userId === userId && clientId === 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
 };
+const OWN_ACCOUNT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const OTHER_ACCOUNT = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const EMPTY_ACCOUNT = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const fakeDb = {
-  query: async (sql) => ({
-    rows: /FROM transaction t/.test(sql)
+  query: async (sql, params) => ({
+    rows: /^SELECT client_id FROM transaction WHERE account_id/.test(sql)
+      ? ({ [OWN_ACCOUNT]: [{ client_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }],
+           [OTHER_ACCOUNT]: [{ client_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }] }[params[0]] || [])
+      : /FROM transaction t/.test(sql)
       ? [{ ...txRow, source_file: 'raw/transactions/2026/10/04/transactions_20261004.csv', created_at: new Date('2026-10-04T18:00:09Z') }]
       : [batchRow],
   }),
@@ -260,5 +267,52 @@ test('listing the client route for service tokens does not open any other route 
     ]) {
       assert.equal((await call(path, 'service')).status, 403, path);
     }
+  });
+});
+
+test('account transactions: 401 without a token, 403 for an Admin or a service token', async () => {
+  await withServer(async (call) => {
+    const path = `/api/accounts/${OWN_ACCOUNT}/transactions`;
+    assert.equal((await call(path)).status, 401);
+    assert.equal((await call(path, 'admin')).status, 403);
+    assert.equal((await call(path, 'service')).status, 403);
+  });
+});
+
+test('an Agent reads an account of their own client, and the view is audited', async () => {
+  await withServer(async (call) => {
+    const before = audits.length;
+    const res = await call(`/api/accounts/${OWN_ACCOUNT}/transactions?status=Completed`, 'agent');
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).totalItems, 1);
+    assert.deepEqual(
+      audits.slice(before).map((a) => [a.crudAction, a.entityId, a.agentId]),
+      [['Read', OWN_ACCOUNT, userId]],
+    );
+  });
+});
+
+test('an Agent cannot read an account of another Agent\'s client, and nothing is audited', async () => {
+  await withServer(async (call) => {
+    const before = audits.length;
+    assert.equal((await call(`/api/accounts/${OTHER_ACCOUNT}/transactions`, 'agent')).status, 403);
+    assert.equal(audits.length, before);
+  });
+});
+
+test('an account with no transactions is an empty 200 and is not audited', async () => {
+  await withServer(async (call) => {
+    const before = audits.length;
+    const res = await call(`/api/accounts/${EMPTY_ACCOUNT}/transactions`, 'agent');
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { items: [], page: 1, pageSize: 20, totalItems: 0 });
+    assert.equal(audits.length, before);
+  });
+});
+
+test('account transactions: a malformed id or an unsupported filter gives 400', async () => {
+  await withServer(async (call) => {
+    assert.equal((await call('/api/accounts/nope/transactions', 'agent')).status, 400);
+    assert.equal((await call(`/api/accounts/${OWN_ACCOUNT}/transactions?accountId=${OWN_ACCOUNT}`, 'agent')).status, 400);
   });
 });

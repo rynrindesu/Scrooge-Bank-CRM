@@ -627,3 +627,53 @@ test('client transactions: a view is audited with the Agent, and a refusal is no
   const added = (await auditRows()).slice(before);
   assert.deepEqual(added, [{ crud_action: 'Read', entity_id: CLIENT_A, agent_id: payloads.agent.sub }]);
 });
+
+// ---------------------------------------------------------------------------------------------
+// One account's transactions: GET /api/accounts/{accountId}/transactions
+// ---------------------------------------------------------------------------------------------
+
+const acctTxns = (accountId) => `/api/accounts/${accountId}/transactions`;
+
+test('account transactions: only that account, newest first, with a matching total', async () => {
+  await seedTransactions();
+  const res = await call(`${acctTxns(ACCOUNT_A1)}?${SEEDED}`, 'agent');
+  assert.equal(res.status, 200);
+  assert.deepEqual(txIds(res), [tid(5), tid(2), tid(1)]);
+  assert.equal(res.body.totalItems, 3);
+  assert.ok(res.body.items.every((item) => item.accountId === ACCOUNT_A1));
+});
+
+test('account transactions: paging and filters, with an upper-case account id', async () => {
+  await seedTransactions();
+  const page = await call(`${acctTxns(ACCOUNT_A1.toUpperCase())}?pageSize=1&page=2&${SEEDED}`, 'agent');
+  assert.deepEqual(txIds(page), [tid(2)]);
+  assert.equal(page.body.totalItems, 3);
+  assert.deepEqual(txIds(await call(`${acctTxns(ACCOUNT_A1)}?transactionType=Withdrawal&${SEEDED}`, 'agent')), [tid(2)]);
+  assert.deepEqual(txIds(await call(`${acctTxns(ACCOUNT_A1)}?from=2026-10-04&${SEEDED}`, 'agent')), [tid(5)]);
+});
+
+test('account transactions: another Agent\'s account, an Admin and a service token are 403', async () => {
+  await seedTransactions();
+  assert.equal((await call(acctTxns(ACCOUNT_B1), 'agent')).status, 403);
+  assert.equal((await call(acctTxns(ACCOUNT_A1), 'admin')).status, 403);
+  assert.equal((await call(acctTxns(ACCOUNT_A1), 'service')).status, 403);
+});
+
+test('account transactions: an unknown account is an empty list, and a bad id or filter is 400', async () => {
+  await seedTransactions();
+  const none = await call(acctTxns('99999999-9999-4999-8999-999999999999'), 'agent');
+  assert.equal(none.status, 200);
+  assert.deepEqual(none.body, { items: [], page: 1, pageSize: 20, totalItems: 0 });
+  assert.equal((await call(acctTxns('nope'), 'agent')).status, 400);
+  assert.equal((await call(`${acctTxns(ACCOUNT_A1)}?clientId=${CLIENT_A}`, 'agent')).status, 400);
+});
+
+test('account transactions: a view is audited with the Agent, and refusals and empty reads are not', async () => {
+  await seedTransactions();
+  const before = (await auditRows()).length;
+  await call(acctTxns(ACCOUNT_A1), 'agent'); // 200
+  await call(acctTxns(ACCOUNT_B1), 'agent'); // 403
+  await call(acctTxns('99999999-9999-4999-8999-999999999999'), 'agent'); // empty
+  const added = (await auditRows()).slice(before);
+  assert.deepEqual(added, [{ crud_action: 'Read', entity_id: ACCOUNT_A1, agent_id: payloads.agent.sub }]);
+});
