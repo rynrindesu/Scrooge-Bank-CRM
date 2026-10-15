@@ -893,7 +893,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
 
         {/* Client workspace cards */}
         {/* Read-only view (admin drill-down) shows the workspace cards without any edit controls */}
-        {!isAdmin && <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Goals */}
           <DashCard title="Goals" count={goals.length} tone="violet" onClick={() => setOpen('goals')}>
             {goals.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No goals tracked</div> : (
@@ -977,7 +977,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
               </div>
             )}
           </DashCard>
-        </div>}
+        </div>
 
       {detailsMode && (
         <ClientFullDetailsModal
