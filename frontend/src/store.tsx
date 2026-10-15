@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useMemo, useReducer } from 'react'
 import * as auth from './api/users.js'
 import { canViewClient, scopeClientState } from './client-access.js'
+import { COMPLAINT_STATUSES as INTERACTION_COMPLAINT_STATUSES, needsFollowUpTask as interactionNeedsFollowUpTask, nextComplaintStatus, shouldCascadeTask } from './interaction-rules.js'
 
 /* ------------------------------------------------------------------ *
  * Types — mirrors the data model in the Feature 1–6 specifications
@@ -107,7 +108,7 @@ export interface Interaction {
   createdAt: string
 }
 
-export const COMPLAINT_STATUSES = ['Open', 'Investigating', 'Resolved', 'Closed'] as const
+export const COMPLAINT_STATUSES = INTERACTION_COMPLAINT_STATUSES as readonly ['Open', 'Investigating', 'Resolved', 'Closed']
 export type ComplaintStatus = (typeof COMPLAINT_STATUSES)[number]
 
 export interface Task {
@@ -218,7 +219,7 @@ export const followUpTaskTitle = (i: Pick<Interaction, 'type' | 'outcome'>) =>
     : `Follow up on ${FOLLOW_UP_SUBJECT[i.type]}`
 
 // Interactions that need a linked follow-up task for the logging agent
-export const needsFollowUpTask = (i: Pick<Interaction, 'type' | 'outcome'>) => i.outcome === 'Follow-up Required' || i.outcome === 'Escalated' || i.type === 'Complaint'
+export const needsFollowUpTask = interactionNeedsFollowUpTask
 export type InteractionInput = Pick<Interaction, 'type' | 'channel' | 'notes' | 'outcome'>
 
 export interface IdentityDoc {
@@ -1231,7 +1232,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!task.interactionId) return {}
       const linked = stateRef.current.interactions.find((x) => x.id === task.interactionId)
       if (!linked) return {}
-      if (linked.type === 'Complaint') return { complaintNotCascaded: linked.id }
+      if (!shouldCascadeTask(task, linked)) return { complaintNotCascaded: linked.id }
       if (linked.outcome === 'Resolved') return {}
       dispatch({ t: 'mutate', fn: (s) => ({ interactions: s.interactions.map((x) => (x.id === linked.id ? { ...x, outcome: 'Resolved' } : x)) }) })
       log({ action: 'CASCADE_RESOLUTION', category: 'INTERACTION', target: linked.id, before: `outcome=${linked.outcome}`, after: 'outcome=Resolved', detail: `triggeredBy=System cascade from ${task.id} completedBy=${currentUser?.id ?? '—'}` })
@@ -1552,7 +1553,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const interaction = state.interactions.find((x) => x.id === interactionId)
         if (!interaction || interaction.type !== 'Complaint') return null
         const current = interaction.complaintStatus ?? 'Open'
-        const next = COMPLAINT_STATUSES[COMPLAINT_STATUSES.indexOf(current) + 1]
+        const next = nextComplaintStatus(current)
         if (!next) return null
         // Explicitly resolving a complaint also resolves the interaction's outcome
         const resolvesOutcome = next === 'Resolved' && interaction.outcome !== 'Resolved'
