@@ -781,6 +781,7 @@ interface Store {
   logInteraction: (i: Omit<Interaction, 'id' | 'createdAt' | 'agentId'>, goal?: GoalDiscussionInput) => void
   // Complaint lifecycle: Open → Investigating → Resolved → Closed (one step forward at a time)
   advanceComplaintStatus: (interactionId: string) => ComplaintStatus | null
+  createTask: (task: { clientId: string; dueDate: string; priority: Task['priority']; notes: string }) => string | null
   setTaskStatus: (id: string, status: Task['status']) => void
   // Completes a task; when an interaction is supplied it is logged and linked to the task first
   completeTask: (taskId: string, interaction?: InteractionInput) => TaskCompletionResult | null
@@ -1278,7 +1279,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const goalId = nextId('GOL', 8000 + gen())
         const input = { ...goal, clientId }
         if (validateGoalInput(input)) return null
-        const record = createGoalRecord(input, goalId, now())
+        const record = createGoalRecord(input, goalId, now()) as ClientGoal
         dispatch({ t: 'mutate', fn: (s) => ({ goals: [...s.goals, record] }) })
         log({ action: 'GOAL_CREATED', category: 'GOAL', target: goalId, after: 'currentAmount=0; status=Active', detail: `client=${clientId} goal="${record.goalName}" target=${record.targetAmount} via=${interactionId} agent=${agentId}` })
         return goalId
@@ -1569,6 +1570,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           detail: `client=${interaction.clientId} agent=${currentUser?.id ?? '—'} regulatorFacing=true`,
         })
         return next
+      },
+      createTask: (task) => {
+        if (!currentUser || currentUser.role !== 'agent') return null
+        const id = nextId('TSK', 4400 + gen())
+        dispatch({ t: 'mutate', fn: (s) => ({ tasks: [{ id, interactionId: null, clientId: task.clientId, assignedAgentId: currentUser.id, dueDate: task.dueDate, priority: task.priority, status: 'Open', source: 'agent', notes: task.notes, createdAt: now() }, ...s.tasks] }) })
+        log({ action: 'TASK_CREATED', category: 'TASK', target: id, detail: `client=${task.clientId} assignedAgent=${currentUser.id} source=Agent` })
+        return id
       },
       setTaskStatus: (id, status) => {
         const prev = state.tasks.find((t) => t.id === id)
