@@ -2311,7 +2311,7 @@ function CreateGoalForm({ client, onSubmit }: { client: Client; onSubmit: (goal:
   const set = (key: keyof typeof goal, value: string) => setGoal((current) => ({ ...current, [key]: value }))
   const valid = goal.goalName.trim() && Number(goal.targetAmount) > 0 && Number(goal.currentAmount) >= 0 && goal.targetDate
   return (
-    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!valid) return; onSubmit({ mode: 'new', goalType: goal.goalType, goalName: goal.goalName.trim(), currentAmount: Number(goal.currentAmount), targetAmount: Number(goal.targetAmount), targetDate: new Date(`${goal.targetDate}T00:00:00`).toISOString(), accountId: goal.accountId || null }) }}>
+    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!valid) return; onSubmit({ mode: 'new', goalType: goal.goalType, goalName: goal.goalName.trim(), currentAmount: Number(goal.currentAmount), targetAmount: Number(goal.targetAmount), targetDate: goal.targetDate, accountId: goal.accountId || null }) }}>
       <div className="grid grid-cols-2 gap-4">
         <Field label="Goal Type"><Select value={goal.goalType} onChange={(event) => set('goalType', event.target.value)}><option>Property</option><option>Retirement</option><option>Education</option><option>Other</option></Select></Field>
         <Field label="Goal Name"><Input value={goal.goalName} onChange={(event) => set('goalName', event.target.value)} placeholder="e.g. HDB downpayment" /></Field>
@@ -2371,7 +2371,7 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
     if (!canSubmit) return
     let goal: GoalDiscussionInput | undefined
     if (isGoal && goalMode === 'existing' && linked) goal = { mode: 'existing', goalId: linked.id, currentAmount: updatedAmount.trim() === '' ? undefined : amount(updatedAmount) }
-    if (isGoal && goalMode === 'new') goal = { mode: 'new', goalType: newGoal.goalType, goalName: newGoal.goalName.trim(), targetAmount: amount(newGoal.targetAmount), currentAmount: amount(newGoal.currentAmount) || 0, targetDate: new Date(`${newGoal.targetDate}T00:00:00`).toISOString(), accountId: newGoal.accountId || null }
+    if (isGoal && goalMode === 'new') goal = { mode: 'new', goalType: newGoal.goalType, goalName: newGoal.goalName.trim(), targetAmount: amount(newGoal.targetAmount), currentAmount: amount(newGoal.currentAmount) || 0, targetDate: newGoal.targetDate, accountId: newGoal.accountId || null }
     onSubmit(f, goal)
   }
 
