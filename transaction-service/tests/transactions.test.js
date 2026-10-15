@@ -257,3 +257,101 @@ test('if the audit entry cannot be written, nothing is returned', async () => {
   db.writeAudit = async () => { throw new Error('audit_log is not writable'); };
   await assert.rejects(runDetail(db, allow(true)), /audit_log is not writable/);
 });
+
+// ---------------------------------------------------------------------------------------------
+// One client's transactions: GET /api/clients/{clientId}/transactions
+// ---------------------------------------------------------------------------------------------
+
+const SERVICE = { type: 'service', clientId: 'interaction-service-app-client' };
+
+async function runClientList(db, clientAccess, { clientId = CLIENT, query = {}, user = AGENT, caller } = {}) {
+  const res = { body: undefined, json(b) { this.body = b; return this; } };
+  await createTransactionRoutes({ db, clientAccess }).clientList(
+    { params: { clientId }, query, user: caller ? null : user, caller },
+    res,
+  );
+  return res.body;
+}
+
+test('client list pins the path client in the SQL as a parameter, newest first, in one snapshot', async () => {
+  const db = fakeDb({ total: 3 });
+  const body = await runClientList(db, allow(true), { query: { page: '2', pageSize: '10' } });
+  assert.equal(body.totalItems, 3);
+  const page = db.calls.find((c) => /ORDER BY/.test(c.sql));
+  assert.match(page.sql, /WHERE client_id = \$1/);
+  assert.match(page.sql, /ORDER BY date DESC, transaction_id DESC/);
+  assert.deepEqual(page.params, [CLIENT, 10, 10]);
+  assert.ok(!page.sql.includes(CLIENT));
+  assert.match(db.calls[0].sql, /REPEATABLE READ/);
+});
+
+test('client list keeps filters, and clientId cannot be sent in the query string', async () => {
+  const db = fakeDb();
+  await runClientList(db, allow(true), {
+    query: { status: 'Failed', accountId: ACCOUNT, from: '2026-10-01' },
+  });
+  const page = db.calls.find((c) => /ORDER BY/.test(c.sql));
+  assert.match(page.sql, /WHERE status = \$1 AND client_id = \$2 AND account_id = \$3 AND date >= \$4/);
+  assert.deepEqual(page.params.slice(0, 3), ['Failed', CLIENT, ACCOUNT]);
+
+  const other = fakeDb();
+  await assert.rejects(
+    runClientList(other, allow(true), { query: { clientId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' } }),
+    { code: 'VALIDATION_FAILED' },
+  );
+  assert.equal(other.calls.length, 0);
+});
+
+test('an assigned Agent gets the list, with the access check asked about the path client', async () => {
+  const asked = [];
+  const body = await runClientList(fakeDb(), allow((user, id) => (asked.push([user.userId, id]), true)));
+  assert.equal(body.items.length, 1);
+  assert.deepEqual(asked, [[AGENT.userId, CLIENT]]);
+});
+
+test('client list is logged as a Read on the client, attributed to the Agent', async () => {
+  const db = fakeDb();
+  await runClientList(db, allow(true), { clientId: CLIENT.toUpperCase() });
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: AGENT.userId }]);
+});
+
+test('an Agent who is not assigned is FORBIDDEN, with no query and nothing logged', async () => {
+  const db = fakeDb();
+  await assert.rejects(runClientList(db, allow(false)), { code: 'FORBIDDEN' });
+  assert.equal(db.calls.length, 0);
+  assert.deepEqual(db.audits, []);
+});
+
+test('a service caller is not asked the assignment check, and the read is logged under its client id', async () => {
+  const db = fakeDb();
+  let asked = 0;
+  const body = await runClientList(db, allow(() => (asked += 1, false)), { caller: SERVICE });
+  assert.equal(asked, 0);
+  assert.equal(body.items.length, 1);
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: SERVICE.clientId }]);
+});
+
+test('a malformed client id is VALIDATION_FAILED before the check or the database', async () => {
+  const db = fakeDb();
+  let asked = 0;
+  await assert.rejects(
+    runClientList(db, allow(() => (asked += 1, true)), { clientId: "1'; DROP TABLE transaction; --" }),
+    { code: 'VALIDATION_FAILED' },
+  );
+  assert.equal(asked, 0);
+  assert.equal(db.calls.length, 0);
+});
+
+test('a client-service outage is passed on for an Agent, with nothing read or logged', async () => {
+  const db = fakeDb();
+  const down = { canViewClient: async () => { throw new AppError('DEPENDENCY_UNAVAILABLE', 'client-service is unavailable'); } };
+  await assert.rejects(runClientList(db, down), { code: 'DEPENDENCY_UNAVAILABLE' });
+  assert.equal(db.calls.length, 0);
+  assert.deepEqual(db.audits, []);
+});
+
+test('if the audit entry cannot be written the client list fails and nothing is returned', async () => {
+  const db = fakeDb();
+  db.writeAudit = async () => { throw new Error('audit_log is not writable'); };
+  await assert.rejects(runClientList(db, allow(true)), /audit_log is not writable/);
+});

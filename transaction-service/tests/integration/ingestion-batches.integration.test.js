@@ -42,7 +42,8 @@ const {
 } = require('../../lambdas/ingestion/tests/integration-db/isolated-postgres');
 
 const MIGRATIONS = path.resolve(__dirname, '../../migrations');
-const ENV_NAMES = ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_SCHEMA', 'DB_SECRET_ARN', 'DB_SECRET_JSON', 'DB_POOL_MAX', 'DB_SSL'];
+const ENV_NAMES = ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_SCHEMA', 'DB_SECRET_ARN', 'DB_SECRET_JSON', 'DB_POOL_MAX', 'DB_SSL',
+  'COGNITO_SERVICE_CLIENT_IDS'];
 
 const id = (n) => `bbbbbbbb-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const SUM = 'a'.repeat(64);
@@ -70,6 +71,7 @@ const NEWEST_FIRST = [id(5), id(4), id(3), id(2), id(1)];
 const payloads = {
   admin: { sub: '22222222-2222-4222-8222-222222222222', iat: 100, client_id: 'web', 'cognito:groups': ['Admin'] },
   agent: { sub: '33333333-3333-4333-8333-333333333333', iat: 100, client_id: 'web', 'cognito:groups': ['Agent'] },
+  service: { client_id: 'internal', scope: 'crm/internal' },
 };
 const verifier = {
   verify: async (token) => {
@@ -95,6 +97,7 @@ test.before(async () => {
     DB_SECRET_ARN: 'local:DB_SECRET_JSON',
     DB_SECRET_JSON: JSON.stringify({ username: 'postgres', password: 'unused-with-trust-auth' }),
     DB_POOL_MAX: '2',
+    COGNITO_SERVICE_CLIENT_IDS: 'internal',
   });
   delete process.env.DB_SSL;
   resetConfigForTests();
@@ -557,4 +560,70 @@ test('transaction detail: a view is audited with the Agent, and a refusal is not
   await call(`${ONE}/${tid(999)}`, 'agent'); // 404
   const added = (await auditRows()).slice(before);
   assert.deepEqual(added, [{ crud_action: 'Read', entity_id: tid(2), agent_id: payloads.agent.sub }]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// One client's transactions: GET /api/clients/{clientId}/transactions
+// ---------------------------------------------------------------------------------------------
+
+const clientTxns = (clientId) => `/api/clients/${clientId}/transactions`;
+// The Lambda-saved rows of the earlier test are dated December, so the seeded ones are the October ones.
+const SEEDED = 'to=2026-10-31';
+
+test('client transactions: only that client, newest first, with a matching total', async () => {
+  await seedTransactions();
+  const a = await call(`${clientTxns(CLIENT_A)}?${SEEDED}`, 'agent');
+  assert.equal(a.status, 200);
+  assert.deepEqual(txIds(a), [tid(5), tid(2), tid(1)]);
+  assert.equal(a.body.totalItems, 3);
+  assert.ok(a.body.items.every((item) => item.clientId === CLIENT_A));
+  assert.equal(a.body.items[1].amount, '1234567890123.45');
+});
+
+test('client transactions: paging, filters and an upper-case client id', async () => {
+  await seedTransactions();
+  const page = await call(`${clientTxns(CLIENT_A.toUpperCase())}?pageSize=1&page=2&${SEEDED}`, 'agent');
+  assert.deepEqual(txIds(page), [tid(2)]);
+  assert.equal(page.body.totalItems, 3);
+  assert.deepEqual(txIds(await call(`${clientTxns(CLIENT_A)}?transactionType=Withdrawal&${SEEDED}`, 'agent')), [tid(2)]);
+  assert.deepEqual(txIds(await call(`${clientTxns(CLIENT_A)}?accountId=${ACCOUNT_A1}&from=2026-10-04&${SEEDED}`, 'agent')), [tid(5)]);
+  assert.deepEqual((await call(`${clientTxns(CLIENT_A)}?status=Pending`, 'agent')).body.items, []);
+});
+
+test('client transactions: the path client cannot be overridden from the query string', async () => {
+  await seedTransactions();
+  assert.equal((await call(`${clientTxns(CLIENT_A)}?clientId=${CLIENT_B}`, 'agent')).status, 400);
+});
+
+test('client transactions: another Agent\'s client is 403, an Admin is 403, a bad id is 400', async () => {
+  await seedTransactions();
+  assert.equal((await call(clientTxns(CLIENT_B), 'agent')).status, 403);
+  assert.equal((await call(clientTxns(CLIENT_A), 'admin')).status, 403);
+  assert.equal((await call(clientTxns('nope'), 'agent')).status, 400);
+});
+
+test('client transactions: a service token reads any client, and is audited under its client id', async () => {
+  await seedTransactions();
+  const before = (await auditRows()).length;
+  const b = await call(`${clientTxns(CLIENT_B)}?${SEEDED}`, 'service');
+  assert.equal(b.status, 200);
+  assert.deepEqual(txIds(b), [tid(6), tid(4), tid(3)]);
+  const added = (await auditRows()).slice(before);
+  assert.deepEqual(added, [{ crud_action: 'Read', entity_id: CLIENT_B, agent_id: 'internal' }]);
+});
+
+test('client transactions: a service token is still refused on the other transaction routes', async () => {
+  await seedTransactions();
+  assert.equal((await call(`${ONE}/${tid(1)}`, 'service')).status, 403);
+  assert.equal((await call(TXN, 'service')).status, 403);
+  assert.equal((await call(LIST, 'service')).status, 403);
+});
+
+test('client transactions: a view is audited with the Agent, and a refusal is not', async () => {
+  await seedTransactions();
+  const before = (await auditRows()).length;
+  await call(clientTxns(CLIENT_A), 'agent'); // 200
+  await call(clientTxns(CLIENT_B), 'agent'); // 403
+  const added = (await auditRows()).slice(before);
+  assert.deepEqual(added, [{ crud_action: 'Read', entity_id: CLIENT_A, agent_id: payloads.agent.sub }]);
 });

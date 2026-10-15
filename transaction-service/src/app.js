@@ -15,6 +15,11 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   const batches = createIngestionBatchRoutes({ db });
   const { createTransactionRoutes } = require('./routes/transactions');
   const transactions = createTransactionRoutes({ db, ...(clientAccess && { clientAccess }) });
+  // A signed-in Agent or an internal service. Admins have no per-client access, so they are refused.
+  const agentOrService = (req, res, next) => {
+    if (req.caller && req.caller.type === 'service') return next();
+    return shared.requireRole('Agent')(req, res, next);
+  };
   const app = express();
   app.disable('x-powered-by');
   app.use(shared.cors());
@@ -22,8 +27,8 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   app.get('/health', shared.health());
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
-    // Routes that accept service tokens go here, e.g. { method: 'GET', path: '/api/clients/:clientId/transactions' }.
-    serviceRoutes: [],
+    // Routes that accept service tokens: the client snapshot reads a client's transactions.
+    serviceRoutes: [{ method: 'GET', path: '/api/clients/:clientId/transactions' }],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive }),
   }));
@@ -32,6 +37,7 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   app.get('/api/admin/ingestion-batches', shared.requireRole('Admin'), shared.asyncHandler(batches.list));
   app.get('/api/admin/ingestion-batches/:batchId', shared.requireRole('Admin'), shared.asyncHandler(batches.detail));
   app.get('/api/admin/transactions', shared.requireRole('Admin'), shared.asyncHandler(transactions.list));
+  app.get('/api/clients/:clientId/transactions', agentOrService, shared.asyncHandler(transactions.clientList));
   app.get('/api/transactions/:transactionId', shared.requireRole('Agent'), shared.asyncHandler(transactions.detail));
 
   app.use(shared.notFoundHandler());

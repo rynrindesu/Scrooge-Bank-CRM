@@ -1,10 +1,12 @@
 'use strict';
 /**
- * Transactions across all clients, for Admins: the handler behind
- *   GET /api/admin/transactions   (newest first by transaction date, filters, pages)
+ * Transaction lists, newest first by transaction date, with filters and pages:
+ *   GET /api/admin/transactions                    all clients, for Admins
+ *   GET /api/clients/:clientId/transactions        one client, for its assigned Agent or an
+ *                                                  internal service (the client snapshot)
  * Checks the query string, runs parameterised SQL (never user text in the SQL), records a Read
  * audit entry in the same transaction because this is client data, and returns JSON shaped by
- * lib/mappers.js. The Admin-only role check is applied where the route is registered.
+ * lib/mappers.js. The role check is applied where each route is registered.
  */
 const { parseListQuery } = require('../lib/pagination');
 const { AppError } = require('@crm/shared');
@@ -22,12 +24,18 @@ const COLUMNS = 'transaction_id, client_id, account_id, transaction_type, amount
  *           clientAccess?: { canViewClient: Function } }} deps
  */
 function createTransactionRoutes({ db, clientAccess = createClientAccess() }) {
-  async function list(req, res) {
-    const { page, pageSize, offset, filters, from, to } = parseListQuery(req.query, {
+  /**
+   * Runs one list query. `uuids` are the filters the caller may send; `fixed` pins a filter that
+   * came from the path (the client), so it can never be overridden from the query string.
+   * Records one Read audit entry for the whole read in the same snapshot.
+   */
+  async function runList(req, res, { uuids, fixed = {}, audit }) {
+    const { page, pageSize, offset, filters: supplied, from, to } = parseListQuery(req.query, {
       enums: { status: STATUSES, transactionType: TYPES },
-      uuids: ['clientId', 'accountId'],
+      uuids,
       dateRange: true,
     });
+    const filters = { ...supplied, ...fixed };
 
     // Optional filters become $1, $2, ... so no supplied value is ever part of the SQL text.
     const params = [];
@@ -54,15 +62,46 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess() }) {
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, pageSize, offset],
       );
-      await db.writeAudit(tx, {
-        crudAction: 'Read',
-        entityId: 'transactions:list',
-        agentId: req.user.userId,
-      });
+      await db.writeAudit(tx, { crudAction: 'Read', entityId: audit.entityId, agentId: audit.agentId });
       return { total: count.rows[0].count, rows: pageRows.rows };
     });
 
     res.json({ items: rows.map(transactionItem), page, pageSize, totalItems: total });
+  }
+
+  /** All clients' transactions, for Admins. */
+  async function list(req, res) {
+    await runList(req, res, {
+      uuids: ['clientId', 'accountId'],
+      audit: { entityId: 'transactions:list', agentId: req.user.userId },
+    });
+  }
+
+  /**
+   * One client's transactions across all their accounts.
+   * - An Agent must be the client's assigned Agent (checked with client-service before any read).
+   * - An internal service (the interaction-service snapshot) has already checked that, so the
+   *   check is skipped, and the read is audited under the service's client ID.
+   * The role gate is applied where the route is registered (Agent or service, never Admin).
+   */
+  async function clientList(req, res) {
+    const { clientId } = req.params;
+    if (!UUID.test(clientId)) {
+      throw new AppError('VALIDATION_FAILED', 'Check the supplied fields', [
+        { field: 'clientId', issue: 'must be a UUID' },
+      ]);
+    }
+    const id = clientId.toLowerCase();
+
+    if (req.user && !(await clientAccess.canViewClient(req.user, id))) {
+      throw new AppError('FORBIDDEN', 'You do not have access to this client');
+    }
+
+    await runList(req, res, {
+      uuids: ['accountId'],
+      fixed: { clientId: id },
+      audit: { entityId: id, agentId: req.user ? req.user.userId : req.caller.clientId },
+    });
   }
 
   /**
@@ -99,7 +138,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess() }) {
     res.json(transactionDetail(rows[0]));
   }
 
-  return { list, detail };
+  return { list, detail, clientList };
 }
 
 module.exports = { createTransactionRoutes, STATUSES, TYPES };

@@ -7,6 +7,7 @@
  *   - unknown routes give the standard "not found" error
  *   - the ingestion batch history is Admin only (Agents and service tokens get 403)
  *   - an Admin can list batches and open one, and a bad filter gives 400
+ *   - a client's transactions: an assigned Agent or an internal service, never an Admin
  * Does not check the details of the data; the other two test files do that.
  */
 process.env.COGNITO_SERVICE_CLIENT_IDS = 'internal';
@@ -191,5 +192,73 @@ test('an Agent can open the transaction of their client, and the view is audited
       [['Read', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', userId]],
     );
     assert.equal((await call('/api/transactions/not-a-uuid', 'agent')).status, 400);
+  });
+});
+
+const OWN_CLIENT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const OTHER_CLIENT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+test('client transactions: 401 without a token, 403 for an Admin', async () => {
+  await withServer(async (call) => {
+    const path = `/api/clients/${OWN_CLIENT}/transactions`;
+    assert.equal((await call(path)).status, 401);
+    assert.equal((await call(path, 'admin')).status, 403);
+  });
+});
+
+test('an Agent reads the transactions of their own client, and the view is audited', async () => {
+  await withServer(async (call) => {
+    const before = audits.length;
+    const res = await call(`/api/clients/${OWN_CLIENT}/transactions?pageSize=5`, 'agent');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.totalItems, 1);
+    assert.equal(body.items[0].clientId, OWN_CLIENT);
+    assert.deepEqual(
+      audits.slice(before).map((a) => [a.crudAction, a.entityId, a.agentId]),
+      [['Read', OWN_CLIENT, userId]],
+    );
+  });
+});
+
+test('an Agent cannot read another Agent\'s client, and nothing is audited', async () => {
+  await withServer(async (call) => {
+    const before = audits.length;
+    assert.equal((await call(`/api/clients/${OTHER_CLIENT}/transactions`, 'agent')).status, 403);
+    assert.equal(audits.length, before);
+  });
+});
+
+test('an internal service token reads a client\'s transactions, audited under its own client id', async () => {
+  await withServer(async (call) => {
+    const before = audits.length;
+    const res = await call(`/api/clients/${OTHER_CLIENT}/transactions?page=1&pageSize=10`, 'service');
+    assert.equal(res.status, 200);
+    assert.deepEqual(
+      audits.slice(before).map((a) => [a.crudAction, a.entityId, a.agentId]),
+      [['Read', OTHER_CLIENT, 'internal']],
+    );
+  });
+});
+
+test('client transactions: a malformed client id or filter gives 400', async () => {
+  await withServer(async (call) => {
+    assert.equal((await call('/api/clients/not-a-uuid/transactions', 'agent')).status, 400);
+    assert.equal((await call(`/api/clients/${OWN_CLIENT}/transactions?status=Done`, 'agent')).status, 400);
+    assert.equal((await call(`/api/clients/${OWN_CLIENT}/transactions?clientId=${OTHER_CLIENT}`, 'agent')).status, 400);
+  });
+});
+
+test('listing the client route for service tokens does not open any other route to them', async () => {
+  await withServer(async (call) => {
+    for (const path of [
+      '/api/transactions/cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      '/api/admin/transactions',
+      '/api/admin/ingestion-batches',
+      `/api/clients/${OWN_CLIENT}`,
+      `/api/clients/${OWN_CLIENT}/accounts`,
+    ]) {
+      assert.equal((await call(path, 'service')).status, 403, path);
+    }
   });
 });

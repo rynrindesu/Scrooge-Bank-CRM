@@ -15,9 +15,14 @@ Feature routes are added one at a time.
 | GET | `/api/admin/ingestion-batches/{batchId}` | Admin | One batch with its checksum and per-record rejection reasons |
 | GET | `/api/transactions/{transactionId}` | Agent (client assigned to them) | One transaction, with its ingestion source file and ingestion time |
 | GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date |
+| GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), or an internal service | One client's transactions across all their accounts, newest first by transaction date |
 
-Each successful read by an Admin writes a `Read` entry to the audit log (who looked, and the batch ID,
-`ingestion-batches:list`, `transactions:list` or the transaction ID), in the same transaction as the read. Refused or failed requests write none.
+Each successful read writes a `Read` entry to the audit log (who looked, and the batch ID,
+`ingestion-batches:list`, `transactions:list`, the transaction ID or the client ID), in the same transaction as the read. Refused or failed requests write none.
+
+`/api/clients/{clientId}/transactions` is the only route that accepts service tokens (the
+interaction-service client snapshot). A service caller skips the assigned-Agent check, because the
+caller has already made it, and its read is audited under the service's client ID. Admins are refused.
 
 List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults to 20 (max 100).
 `from` and `to` take a UTC date or timestamp; a date alone covers the whole day.
@@ -86,7 +91,7 @@ clean up leftovers with `npm run db:clean-test --workspace @crm/ingestion`.
 |---|---|
 | `tests/pagination.test.js` | Query-string checks: defaults, limits, filters, dates |
 | `tests/ingestion-batches.test.js` | The two batch-history handlers against a fake database |
-| `tests/transactions.test.js` | The all-transactions and single-transaction handlers: shape, order, filters as parameters, access, audit |
+| `tests/transactions.test.js` | The all-transactions, single-transaction and client-transactions handlers: shape, order, filters as parameters, access, audit |
 | `tests/client-access.test.js` | The "is this client assigned to this Agent" check, with a fake client-service |
 | `tests/app.test.js` | Access rules over HTTP: 401, 403, 404, Admin allowed |
 | `tests/integration/ingestion-batches.integration.test.js` | The real SQL: order, paging, filters, details, injection attempts, and the audit entries for reads |
