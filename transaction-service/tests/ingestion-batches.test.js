@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const { createIngestionBatchRoutes } = require('../src/routes/ingestion-batches');
 
 const batchId = '11111111-1111-4111-8111-111111111111';
+const ADMIN = '22222222-2222-4222-8222-222222222222';
 const row = {
   batch_id: batchId,
   source_file: 'raw/transactions/2026/10/04/transactions_20261004.csv',
@@ -33,6 +34,7 @@ const row = {
 /** A fake db that records every statement and answers count and page queries. */
 function fakeDb({ rows = [row], total = rows.length } = {}) {
   const calls = [];
+  const audits = [];
   const answer = (sql, params) => {
     calls.push({ sql, params });
     if (/count\(\*\)/.test(sql)) return { rows: [{ count: total }] };
@@ -41,8 +43,13 @@ function fakeDb({ rows = [row], total = rows.length } = {}) {
   };
   return {
     calls,
+    audits,
     query: async (sql, params) => answer(sql, params),
     withTransaction: async (fn) => fn({ query: async (sql, params) => answer(sql, params) }),
+    writeAudit: async (tx, entry) => {
+      assert.equal(typeof tx.query, 'function', 'the audit entry is written with the transaction');
+      audits.push(entry);
+    },
   };
 }
 
@@ -52,7 +59,7 @@ function fakeRes() {
 
 async function runList(db, query = {}) {
   const res = fakeRes();
-  await createIngestionBatchRoutes({ db }).list({ query }, res);
+  await createIngestionBatchRoutes({ db }).list({ query, user: { userId: ADMIN } }, res);
   return res.body;
 }
 
@@ -120,7 +127,7 @@ test('a failed run keeps its null file and its error message', async () => {
 
 test('detail returns the batch with checksum and rejection details', async () => {
   const res = fakeRes();
-  await createIngestionBatchRoutes({ db: fakeDb() }).detail({ params: { batchId } }, res);
+  await createIngestionBatchRoutes({ db: fakeDb() }).detail({ params: { batchId }, user: { userId: ADMIN } }, res);
   assert.equal(res.body.checksum, 'a'.repeat(64));
   assert.deepEqual(res.body.rejectionDetails, row.rejection_details);
   assert.equal(res.body.recordsRejected, 2);
@@ -129,21 +136,70 @@ test('detail returns the batch with checksum and rejection details', async () =>
 test('detail copes with rejection details stored as text, and with none', async () => {
   const asText = { ...row, rejection_details: JSON.stringify(row.rejection_details) };
   const res1 = fakeRes();
-  await createIngestionBatchRoutes({ db: fakeDb({ rows: [asText] }) }).detail({ params: { batchId } }, res1);
+  await createIngestionBatchRoutes({ db: fakeDb({ rows: [asText] }) }).detail({ params: { batchId }, user: { userId: ADMIN } }, res1);
   assert.equal(res1.body.rejectionDetails.length, 1);
   const res2 = fakeRes();
   await createIngestionBatchRoutes({ db: fakeDb({ rows: [{ ...row, rejection_details: null }] }) })
-    .detail({ params: { batchId } }, res2);
+    .detail({ params: { batchId }, user: { userId: ADMIN } }, res2);
   assert.deepEqual(res2.body.rejectionDetails, []);
 });
 
 test('detail: an unknown batch is NOT_FOUND and a malformed id is VALIDATION_FAILED', async () => {
   const routes = createIngestionBatchRoutes({ db: fakeDb({ rows: [] }) });
-  await assert.rejects(routes.detail({ params: { batchId } }, fakeRes()), { code: 'NOT_FOUND' });
+  await assert.rejects(routes.detail({ params: { batchId }, user: { userId: ADMIN } }, fakeRes()), { code: 'NOT_FOUND' });
   const db = fakeDb();
   await assert.rejects(
-    createIngestionBatchRoutes({ db }).detail({ params: { batchId: "1; DROP TABLE x" } }, fakeRes()),
+    createIngestionBatchRoutes({ db }).detail({ params: { batchId: "1; DROP TABLE x" }, user: { userId: ADMIN } }, fakeRes()),
     { code: 'VALIDATION_FAILED' },
   );
   assert.equal(db.calls.length, 0);
+});
+
+test('reading the list writes one Read audit entry for the Admin, in the same transaction', async () => {
+  const db = fakeDb();
+  await runList(db, { status: 'Failed' });
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: 'ingestion-batches:list', agentId: ADMIN }]);
+});
+
+test('a refused list request writes no audit entry', async () => {
+  const db = fakeDb();
+  await assert.rejects(runList(db, { status: 'Done' }), { code: 'VALIDATION_FAILED' });
+  assert.deepEqual(db.audits, []);
+});
+
+test('opening a batch writes a Read audit entry with the batch id', async () => {
+  const db = fakeDb();
+  const res = fakeRes();
+  await createIngestionBatchRoutes({ db }).detail({ params: { batchId }, user: { userId: ADMIN } }, res);
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: batchId, agentId: ADMIN }]);
+  assert.equal(res.body.batchId, batchId);
+});
+
+test('a batch that is not found, or a malformed id, writes no audit entry', async () => {
+  const missing = fakeDb({ rows: [] });
+  await assert.rejects(
+    createIngestionBatchRoutes({ db: missing }).detail({ params: { batchId }, user: { userId: ADMIN } }, fakeRes()),
+    { code: 'NOT_FOUND' },
+  );
+  assert.deepEqual(missing.audits, []);
+
+  const malformed = fakeDb();
+  await assert.rejects(
+    createIngestionBatchRoutes({ db: malformed }).detail({ params: { batchId: 'nope' }, user: { userId: ADMIN } }, fakeRes()),
+    { code: 'VALIDATION_FAILED' },
+  );
+  assert.deepEqual(malformed.audits, []);
+});
+
+test('if the audit entry cannot be written the read fails, and nothing is returned', async () => {
+  const db = fakeDb();
+  db.writeAudit = async () => {
+    throw new Error('audit_log is not writable');
+  };
+  const res = fakeRes();
+  await assert.rejects(
+    createIngestionBatchRoutes({ db }).detail({ params: { batchId }, user: { userId: ADMIN } }, res),
+    /audit_log is not writable/,
+  );
+  assert.equal(res.body, undefined);
 });

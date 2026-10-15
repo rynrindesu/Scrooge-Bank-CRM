@@ -168,7 +168,16 @@ test("a Successful file commits its transactions, its batch and its audit entry 
     const audit = (await query("SELECT * FROM transactions.audit_log")).rows;
     assert.equal(audit.length, 1);
     assert.deepEqual([audit[0].crud_action, audit[0].entity_id, audit[0].agent_id], ["Create", saved.batchId, "system:ingestion"]);
-    assert.deepEqual(JSON.parse(audit[0].after_value), { sourceFile: null, status: "Successful", recordsAccepted: 2, recordsRejected: 0 });
+    assert.deepEqual(JSON.parse(audit[0].after_value), {
+        sourceFile: null,
+        status: "Successful",
+        recordsProcessed: 2,
+        recordsAccepted: 2,
+        recordsRejected: 0,
+        startTime: START.toISOString(),
+        endTime: END.toISOString(),
+        errorMessage: null,
+    });
 });
 
 test("a PartiallySuccessful file stores its accepted rows and its rejection details, and audits the requester", { timeout: 30000 }, async () => {
@@ -323,6 +332,7 @@ function fakeSftp(files) {
         events,
         sftp: {
             async listFiles() { return files.map((x) => x.file); },
+            async listUnsupportedFiles() { return []; },
             async download(f) { events.push(`download ${f.name}`); return files.find((x) => x.file.name === f.name).content; },
             async close() {},
         },

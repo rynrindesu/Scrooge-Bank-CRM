@@ -35,7 +35,7 @@ const csv = (...lines) => Buffer.from(`${HEADER}\n${lines.join("\n")}\n`);
 const f = (date) => ({ name: `transactions_${date.replaceAll("-", "")}.csv`, fileDate: date });
 
 /** An SFTP stand-in that serves `files` ({ file, content }) in the order given and records what happens. */
-function fakeSftp(files, { failDownload, failList } = {}) {
+function fakeSftp(files, { failDownload, failList, unsupported = [], failUnsupportedList } = {}) {
     const events = [];
     return {
         events,
@@ -44,6 +44,11 @@ function fakeSftp(files, { failDownload, failList } = {}) {
                 events.push("list");
                 if (failList) throw failList;
                 return files.map((x) => x.file);
+            },
+            async listUnsupportedFiles() {
+                events.push("list unsupported");
+                if (failUnsupportedList) throw failUnsupportedList;
+                return unsupported;
             },
             async download(file) {
                 events.push(`download ${file.name}`);
@@ -73,6 +78,8 @@ function setup({
     rawStore,
     findBatchByChecksum,
     ingestedChecksums = [],
+    findBatchByMessage,
+    recordedMessages = [],
 } = {}) {
     const lines = [];
     const logger = createLogger({ service: "test", write: (l) => lines.push(JSON.parse(l)) });
@@ -116,6 +123,9 @@ function setup({
                 checksumChecks.push(checksum);
                 return ingestedChecksums.includes(checksum) ? { batchId: "earlier-batch" } : null;
             }),
+        findBatchByMessage:
+            findBatchByMessage ||
+            (async (message) => (recordedMessages.includes(message) ? { batchId: "earlier-unsupported-batch" } : null)),
         rawStore: rawStore || {
             async putRawFile({ fileName, content }) {
                 events.push(`upload ${fileName}`);
@@ -146,6 +156,7 @@ test("connects, reads each file oldest first, and closes the connection", async 
     assert.deepEqual(events, [
         "connect crmfeed",
         "list",
+        "list unsupported",
         "download transactions_20261002.csv",
         "checksum lookup",
         "upload transactions_20261002.csv",
@@ -232,7 +243,7 @@ test("finding no files is not an error", async () => {
     const { processMessage, lines, events } = setup({ files: [] });
     await processMessage(MESSAGE);
     assert.equal(find(lines, "Transaction files found")[0].fileCount, 0);
-    assert.deepEqual(events, ["connect crmfeed", "list", "close"]);
+    assert.deepEqual(events, ["connect crmfeed", "list", "list unsupported", "close"]);
 });
 
 test("logs contain no credentials and no transaction data", async () => {
@@ -490,7 +501,7 @@ test("a database error while checking records is stored with fixed wording, neve
     await processMessage(MESSAGE);
 
     assert.equal(saves[0].summary.status, "Failed");
-    assert.equal(saves[0].summary.errorMessage, "The file could not be checked because of a system error");
+    assert.equal(saves[0].summary.errorMessage, "The database could not be reached");
     assert.doesNotMatch(JSON.stringify([saves, lines]), /SECRET-TXN-ID|duplicate key|transaction_pkey/);
 });
 
@@ -510,7 +521,7 @@ test("a failed save records a separate Failed batch and stops, whatever the data
 
     assert.equal(saves.length, 1, "only the Failed batch was saved: the rolled-back one left nothing");
     assert.equal(saves[0].summary.status, "Failed");
-    assert.equal(saves[0].summary.errorMessage, "The transactions could not be saved because of a system error");
+    assert.equal(saves[0].summary.errorMessage, "The database failed while saving the transactions");
     assert.deepEqual([saves[0].summary.recordsProcessed, saves[0].summary.recordsAccepted], [0, 0]);
     assert.match(saves[0].checksum, /^[0-9a-f]{64}$/);
     assert.ok(!events.includes("download transactions_20261004.csv"), "the run stopped");
@@ -904,7 +915,7 @@ test("a failed checksum lookup is a system failure, not 'not ingested yet': noth
 
     assert.equal(saves.length, 1);
     assert.equal(saves[0].summary.status, "Failed");
-    assert.equal(saves[0].summary.errorMessage, "The file could not be checked against earlier batches because of a system error");
+    assert.equal(saves[0].summary.errorMessage, "The database could not be reached");
     assert.equal(saves[0].checksum, sha256Hex(content));
     assert.equal(saves[0].sourceFile, null);
     assert.equal(uploads.length, 0);
@@ -930,8 +941,8 @@ test("a failure after the upload keeps the S3 key in the Failed batch: account l
     const key = keyFor("transactions_20261004.csv");
     const cases = [
         ["account lookup unavailable", { lookupAccounts: async () => { throw new AccountLookupError("unavailable", "The account lookup request failed"); } }, "The account lookup request failed"],
-        ["database check fails", { findExistingIds: async () => { throw Object.assign(new Error("x"), { code: "08006" }); } }, "The file could not be checked because of a system error"],
-        ["save fails", { saveBatch: async (batch, ok) => { if (batch.summary.status !== "Failed") throw Object.assign(new Error("x"), { code: "23505" }); return ok(batch); } }, "The transactions could not be saved because of a system error"],
+        ["database check fails", { findExistingIds: async () => { throw Object.assign(new Error("x"), { code: "08006" }); } }, "The database could not be reached"],
+        ["save fails", { saveBatch: async (batch, ok) => { if (batch.summary.status !== "Failed") throw Object.assign(new Error("x"), { code: "23505" }); return ok(batch); } }, "The database failed while saving the transactions"],
     ];
     for (const [name, options, message] of cases) {
         const { processMessage, saves, uploads } = setup({ files: [{ file: f("2026-10-04"), content }], ...options });
@@ -977,4 +988,141 @@ test("a listing entry whose name has no real date is ignored with a warning, not
     assert.deepEqual(saves.map((b) => b.summary.status), ["Successful"], "no Failed batch for the ignored name");
     assert.equal(find(lines, "Ignoring a file whose name is not a valid transaction file name").length, 1);
     assert.equal(find(lines, "Ingestion stopped by a system failure").length, 0);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Unsupported files: a file in /outbound/ that is not a transaction file
+// ---------------------------------------------------------------------------------------------
+
+const UNSUPPORTED_MESSAGE = (name) => `Unsupported file name or format: "${name}". Expected transactions_YYYYMMDD.csv`;
+
+test("an unsupported file is recorded as a Failed batch with its name in the message, and nothing is downloaded for it", async () => {
+    const { processMessage, saves, events } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        sftpOptions: { unsupported: [{ name: "transactions_20261340.csv" }] },
+    });
+    await processMessage(MESSAGE);
+
+    const unsupported = saves.filter((b) => b.summary.errorMessage === UNSUPPORTED_MESSAGE("transactions_20261340.csv"));
+    assert.equal(unsupported.length, 1);
+    const [batch] = unsupported;
+    assert.equal(batch.summary.status, "Failed");
+    assert.deepEqual(
+        [batch.summary.recordsProcessed, batch.summary.recordsAccepted, batch.summary.recordsRejected],
+        [0, 0, 0],
+    );
+    assert.deepEqual([batch.sourceFile, batch.checksum, batch.triggeredBy], [null, null, "EventDriven"]);
+    assert.ok(!events.includes("download transactions_20261340.csv"), "the unsupported file is never downloaded");
+});
+
+test("the supported files are still ingested after an unsupported file is recorded", async () => {
+    const { processMessage, saves } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        sftpOptions: { unsupported: [{ name: "notes.txt" }] },
+    });
+    await processMessage(MESSAGE);
+
+    assert.deepEqual(saves.map((b) => b.summary.status), ["Failed", "Successful"]);
+    assert.equal(saves[1].sourceFile, buildRawKey("transactions_20261004.csv"));
+});
+
+test("an unsupported file already recorded by an earlier run is not recorded again", async () => {
+    const { processMessage, saves } = setup({
+        sftpOptions: { unsupported: [{ name: "notes.txt" }] },
+        recordedMessages: [UNSUPPORTED_MESSAGE("notes.txt")],
+    });
+    await processMessage(MESSAGE);
+    assert.equal(saves.length, 0);
+});
+
+test("the file name is sanitised and shortened before it is stored", async () => {
+    const hostile = `x'; DROP TABLE y; --<script>${"a".repeat(200)}.csv`;
+    const { processMessage, saves } = setup({ sftpOptions: { unsupported: [{ name: hostile }] } });
+    await processMessage(MESSAGE);
+
+    const message = saves[0].summary.errorMessage;
+    assert.match(message, /^Unsupported file name or format: "[A-Za-z0-9._ ?-]{1,100}(\.\.\.)?"\. Expected /);
+    assert.doesNotMatch(message, /[<>';]/);
+});
+
+test("a manual re-trigger records the file under the requester, like any other batch", async () => {
+    const { processMessage, saves } = setup({ sftpOptions: { unsupported: [{ name: "notes.txt" }] } });
+    await processMessage({ triggeredBy: "Admin", requestedBy: "admin-user-7", requestId: MESSAGE.requestId });
+    assert.deepEqual([saves[0].triggeredBy, saves[0].requestedBy], ["Admin", "admin-user-7"]);
+});
+
+test("no more than 50 new unsupported files are recorded in one run, and the rest are logged as deferred", async () => {
+    const unsupported = Array.from({ length: 53 }, (_, i) => ({ name: `stray-${String(i).padStart(2, "0")}.txt` }));
+    const { processMessage, saves, lines } = setup({ sftpOptions: { unsupported } });
+    await processMessage(MESSAGE);
+
+    assert.equal(saves.length, 50);
+    assert.equal(find(lines, "More unsupported files than one run records")[0].deferredCount, 3);
+});
+
+test("an unsupported file that cannot be listed or saved never stops the run or fails the message", async () => {
+    const files = [{ file: f("2026-10-04"), content: csv(line(1)) }];
+
+    const listing = setup({ files, sftpOptions: { failUnsupportedList: new SftpError("list", "Could not list files") } });
+    await assert.doesNotReject(listing.processMessage(MESSAGE));
+    assert.deepEqual(listing.saves.map((b) => b.summary.status), ["Successful"]);
+    assert.equal(find(listing.lines, "Unsupported files could not be listed").length, 1);
+
+    let first = true;
+    const saving = setup({
+        files,
+        sftpOptions: { unsupported: [{ name: "notes.txt" }] },
+        saveBatch: async (batch, save) => {
+            if (first) {
+                first = false;
+                throw new Error("database is down: password=pa55");
+            }
+            return save(batch);
+        },
+    });
+    await assert.doesNotReject(saving.processMessage(MESSAGE));
+    assert.deepEqual(saving.saves.map((b) => b.summary.status), ["Successful"], "the supported file was still ingested");
+    assert.equal(find(saving.lines, "An unsupported file could not be recorded").length, 1);
+    assert.doesNotMatch(JSON.stringify(saving.lines), /pa55/);
+});
+
+test("with no unsupported files nothing extra is recorded or logged", async () => {
+    const { processMessage, saves, lines } = setup({ files: [{ file: f("2026-10-04"), content: csv(line(1)) }] });
+    await processMessage(MESSAGE);
+    assert.equal(saves.length, 1);
+    assert.equal(find(lines, "Unsupported file recorded").length, 0);
+});
+
+test("a database failure names the database, with only a category: unreachable, or failed while doing something", async () => {
+    const files = [{ file: f("2026-10-04"), content: csv(line(1)) }];
+    const cases = [
+        ["a refused connection", { code: "ECONNREFUSED" }, "The database could not be reached"],
+        ["a timeout", { code: "ETIMEDOUT" }, "The database could not be reached"],
+        ["a server shutdown", { code: "57P01" }, "The database could not be reached"],
+        ["too many connections", { code: "53300" }, "The database could not be reached"],
+        ["a lost connection", { code: "08006" }, "The database could not be reached"],
+        ["a deadlock", { code: "40P01" }, "The database failed while checking the file's transactions"],
+    ];
+    for (const [name, props, expected] of cases) {
+        const { processMessage, saves, lines } = setup({
+            files,
+            findExistingIds: async () => {
+                throw Object.assign(new Error("SECRET-DRIVER-TEXT password=pa55"), props);
+            },
+        });
+        await processMessage(MESSAGE);
+        assert.equal(saves[0].summary.errorMessage, expected, name);
+        assert.doesNotMatch(JSON.stringify([saves, lines]), /SECRET-DRIVER-TEXT|pa55/, name);
+    }
+});
+
+test("an error that is not a database error is not blamed on the database", async () => {
+    const { processMessage, saves } = setup({
+        files: [{ file: f("2026-10-04"), content: csv(line(1)) }],
+        findExistingIds: async () => {
+            throw new TypeError("cannot read properties of undefined");
+        },
+    });
+    await processMessage(MESSAGE);
+    assert.equal(saves[0].summary.errorMessage, "The file could not be checked because of a system error");
 });

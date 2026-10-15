@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { fileDateFromName, selectTransactionFiles } = require("../src/sftp/files");
+const { fileDateFromName, selectTransactionFiles, selectUnsupportedFiles } = require("../src/sftp/files");
 
 const file = (name, type = "-") => ({ name, type });
 
@@ -100,3 +100,41 @@ test("returns an empty list when nothing matches, and does not modify its input"
     assert.equal(JSON.stringify(listing), before);
 });
 
+
+test("unsupported files are the regular files that are not transaction files, by name", () => {
+    const entries = [
+        file("transactions_20261001.csv"),
+        file("transactions_20261340.csv"), // a date that does not exist
+        file("Transactions_20261007.csv"), // wrong case
+        file("transactions_20261002.xlsx"),
+        file("notes.txt"),
+        file("archive", "d"), // a directory
+        file("transactions_20261003.csv", "l"), // a link
+    ];
+    assert.deepEqual(selectUnsupportedFiles(entries), [
+        { name: "Transactions_20261007.csv" },
+        { name: "notes.txt" },
+        { name: "transactions_20261002.xlsx" },
+        { name: "transactions_20261340.csv" },
+    ]);
+});
+
+test("a .tmp file is still being written by the server, so it is not reported as unsupported", () => {
+    assert.deepEqual(selectUnsupportedFiles([file("transactions_20261004.csv.tmp"), file("upload.TMP")]), []);
+});
+
+test("no unsupported files, and entries that are not objects with a name, give an empty list", () => {
+    assert.deepEqual(selectUnsupportedFiles([file("transactions_20261004.csv")]), []);
+    assert.deepEqual(selectUnsupportedFiles([null, undefined, { type: "-" }, { name: 5, type: "-" }]), []);
+    assert.deepEqual(selectUnsupportedFiles([]), []);
+});
+
+test("the two selections never overlap: a regular file is transaction, unsupported, or a .tmp, never two", () => {
+    const entries = [file("transactions_20261004.csv"), file("x.txt"), file("transactions_20261340.csv"), file("a.tmp")];
+    const names = (list) => list.map((e) => e.name);
+    const transaction = names(selectTransactionFiles(entries));
+    const unsupported = names(selectUnsupportedFiles(entries));
+    assert.deepEqual(transaction, ["transactions_20261004.csv"]);
+    assert.deepEqual(unsupported, ["transactions_20261340.csv", "x.txt"]);
+    assert.deepEqual(transaction.filter((n) => unsupported.includes(n)), []);
+});

@@ -63,6 +63,20 @@ async function withClient(user, fn) {
 }
 const admin = (sql) => withClient("postgres", (c) => c.query(sql));
 
+/**
+ * The team's setup SQL is written for psql: it includes another file with \ir and reads passwords with \getenv and
+ * :'name'. The pg driver runs plain SQL only, so this puts the text of included files in place, and gives every
+ * \getenv variable the local development password "localdev" (the password the Lambda below logs in with).
+ */
+function readPsqlFile(name, seen = new Set()) {
+    if (seen.has(name)) throw new Error(`${name} includes itself`);
+    let text = fs.readFileSync(path.join(SQL_DIR, name), "utf8");
+    text = text.replace(/^\\ir\s+(\S+)\s*$/gm, (_, file) => readPsqlFile(file, new Set([...seen, name])));
+    const variables = new Set();
+    text = text.replace(/^\\getenv\s+(\w+)\s+\w+\s*$/gm, (_, variable) => (variables.add(variable), ""));
+    return text.replace(/:'(\w+)'/g, (whole, variable) => (variables.has(variable) ? "'localdev'" : whole));
+}
+
 /** The bundle as a separate program with an almost empty environment: only what the Lambda is configured with. */
 function invoke(args = [], envOverrides = {}) {
     const env = {
@@ -116,11 +130,18 @@ async function waitForSshServer(timeoutMs = 30000) {
     throw new Error(`No SFTP server answered on ${SFTP_HOST}:${SFTP_PORT}. Start the local container first:\n  npm run sftp:up --workspace @crm/ingestion`);
 }
 
+// Batches and audit entries for unsupported file names (the stray files in the fixture folder) are left out of
+// these helpers, so the counts and lists below are about the transaction files.
+const NOT_UNSUPPORTED = "COALESCE(error_message, '') NOT LIKE 'Unsupported file name or format:%'";
 const batches = async () =>
-    (await admin("SELECT * FROM transactions.ingestion_batch ORDER BY source_file NULLS FIRST, created_at")).rows;
+    (await admin(`SELECT * FROM transactions.ingestion_batch WHERE ${NOT_UNSUPPORTED} ORDER BY source_file NULLS FIRST, created_at`)).rows;
 const counts = async () => {
-    const one = async (table) => (await admin(`SELECT count(*)::int AS n FROM transactions.${table}`)).rows[0].n;
-    return { batches: await one("ingestion_batch"), transactions: await one("transaction"), audits: await one("audit_log") };
+    const one = async (table, where = "TRUE") => (await admin(`SELECT count(*)::int AS n FROM transactions.${table} WHERE ${where}`)).rows[0].n;
+    return {
+        batches: await one("ingestion_batch", NOT_UNSUPPORTED),
+        transactions: await one("transaction"),
+        audits: await one("audit_log", "after_value NOT LIKE '%Unsupported file name or format:%'"),
+    };
 };
 
 test.before(async () => {
@@ -132,8 +153,8 @@ test.before(async () => {
     server = await startIsolatedPostgres();
     assert.notEqual(server.port, 5432);
     await withClient("postgres", async (client) => {
-        await client.query(fs.readFileSync(path.join(SQL_DIR, "setup-schemas.sql"), "utf8"));
-        await client.query(fs.readFileSync(path.join(SQL_DIR, "local-passwords.sql"), "utf8"));
+        await client.query(readPsqlFile("setup-schemas.sql"));
+        await client.query(readPsqlFile("local-passwords.sql"));
     });
     // The migrations run as the service's own user, as they must (otherwise the Lambda would not own its tables).
     await withClient("transactions_svc", async (client) => {

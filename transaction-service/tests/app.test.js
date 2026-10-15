@@ -33,11 +33,15 @@ const batchRow = {
   records_rejected: 0, triggered_by: 'EventDriven', error_message: 'SFTP connection failed',
   checksum: null, rejection_details: [],
 };
+const audits = [];
 const fakeDb = {
   query: async () => ({ rows: [batchRow] }),
   withTransaction: async (fn) => fn({
     query: async (sql) => (/count\(\*\)/.test(sql) ? { rows: [{ count: 1 }] } : { rows: [batchRow] }),
   }),
+  writeAudit: async (tx, entry) => {
+    audits.push(entry);
+  },
 };
 
 async function withServer(fn) {
@@ -106,5 +110,10 @@ test('an Admin can list and open an ingestion batch', async () => {
     assert.equal(one.status, 200);
     assert.deepEqual((await one.json()).rejectionDetails, []);
     assert.equal((await call('/api/admin/ingestion-batches?status=Done', 'admin')).status, 400);
+    // Each successful read by the Admin was audited, with the Admin's id from the token.
+    assert.deepEqual(audits.map((a) => [a.crudAction, a.entityId, a.agentId]), [
+      ['Read', 'ingestion-batches:list', '22222222-2222-4222-8222-222222222222'],
+      ['Read', '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'],
+    ]);
   });
 });

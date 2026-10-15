@@ -9,8 +9,13 @@
  * already running. Nothing here calls AWS. Tokens are fakes.
  *
  * Checks what the unit tests can only fake: that the SQL runs, the newest-first order, the
- * paging and the filters return the right rows, that jsonb comes back as an array, and that
- * an attempt to inject SQL through a filter is refused.
+ * paging and the filters return the right rows, that jsonb comes back as an array, that
+ * an attempt to inject SQL through a filter is refused, and that each successful read leaves a
+ * "Read" entry in the audit log (and a refused one leaves none).
+ *
+ * THE audit_log TABLE BELOW IS A TEST-ONLY STAND-IN for the database team's table, which
+ * infrastructure/sql/setup-schemas.sql creates (a service migration must not). It has the
+ * columns the shared writeAudit() writes.
  *
  * Needs Docker running (and the postgres image, pulled on first use).
  *   npm run test:integration --workspace transaction-service
@@ -23,6 +28,14 @@ const path = require('node:path');
 const shared = require('@crm/shared');
 const { resetConfigForTests } = require('@crm/shared/config');
 const { createApp } = require('../../src/app');
+// The ingestion Lambda's own code for writing a batch, so this test checks the two halves together.
+const {
+  saveIngestionBatch,
+  buildBatchSummary,
+  buildFailedSummary,
+  buildUnsupportedFileSummary,
+  databaseFailureMessage,
+} = require('../../lambdas/ingestion/src/db/ingestion-batch');
 const {
   startIsolatedPostgres,
   containerExists,
@@ -91,6 +104,16 @@ test.before(async () => {
   const files = fs.readdirSync(MIGRATIONS).filter((name) => name.endsWith('.sql')).sort();
   assert.ok(files.length >= 2, 'the migrations are found');
   for (const file of files) await shared.query(fs.readFileSync(path.join(MIGRATIONS, file), 'utf8'));
+  await shared.query(`
+    CREATE TABLE transactions.audit_log (
+      log_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      crud_action text NOT NULL,
+      entity_id text NOT NULL,
+      attribute_name text,
+      before_value text,
+      after_value text,
+      agent_id text NOT NULL,
+      date_time timestamptz NOT NULL DEFAULT now())`);
 
   for (const b of BATCHES) {
     await shared.query(
@@ -232,4 +255,75 @@ test('SQL injection through a filter is refused and changes nothing', async () =
   for (const attempt of attempts) assert.equal((await call(attempt)).status, 400, attempt);
   const { rows } = await shared.query('SELECT count(*)::integer AS count FROM ingestion_batch');
   assert.equal(rows[0].count, 5);
+});
+
+const auditRows = async () =>
+  (await shared.query('SELECT crud_action, entity_id, agent_id FROM audit_log ORDER BY date_time, log_id')).rows;
+
+test('each successful read is audited: who looked, at what', async () => {
+  const before = (await auditRows()).length;
+  await call(`${LIST}?status=Failed`);
+  await call(`${LIST}/${id(2)}`);
+  const added = (await auditRows()).slice(before);
+  assert.deepEqual(added, [
+    { crud_action: 'Read', entity_id: 'ingestion-batches:list', agent_id: payloads.admin.sub },
+    { crud_action: 'Read', entity_id: id(2), agent_id: payloads.admin.sub },
+  ]);
+});
+
+test('a refused or failed read leaves no audit entry', async () => {
+  const before = (await auditRows()).length;
+  await call(`${LIST}?status=Done`); // 400
+  await call(`${LIST}/${id(99)}`); // 404
+  await call(`${LIST}/not-a-uuid`); // 400
+  await call(LIST, 'agent'); // 403
+  assert.equal((await auditRows()).length, before);
+});
+
+test('batches written by the ingestion Lambda code are read back by the API, and both leave audit entries', async () => {
+  const startTime = new Date('2026-11-01T18:00:03Z');
+  const endTime = new Date('2026-11-01T18:00:09Z');
+  const save = (batch) =>
+    saveIngestionBatch({ triggeredBy: 'EventDriven', requestedBy: null, startTime, endTime, ...batch });
+
+  const rejected = [{ row: 3, transactionId: 'dddddddd-0000-4000-8000-000000000001', reasons: ['amount: must be greater than zero'] }];
+  const withRejections = await save({
+    summary: buildBatchSummary({ accepted: [{ rowNumber: 1 }], rejected }),
+    records: [],
+    sourceFile: 'raw/transactions/2026/11/01/transactions_20261101.csv',
+    checksum: 'e'.repeat(64),
+  });
+  const unsupported = await save({ summary: buildUnsupportedFileSummary('README.txt') });
+  const dbDown = await save({
+    summary: buildFailedSummary(databaseFailureMessage({ code: 'ECONNREFUSED' }, 'saving the transactions', 'generic')),
+  });
+
+  // The API shows them, with the failure reasons exactly as the Lambda stored them.
+  const detail = await call(`${LIST}/${withRejections.batchId}`);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.status, 'PartiallySuccessful');
+  assert.deepEqual(detail.body.rejectionDetails, rejected);
+  assert.equal(detail.body.startTime, '2026-11-01T18:00:03.000Z');
+
+  const failed = await call(`${LIST}?status=Failed&from=2026-11-01&to=2026-11-01`);
+  const messages = failed.body.items.map((item) => item.errorMessage).sort();
+  assert.deepEqual(messages, [
+    'The database could not be reached',
+    'Unsupported file name or format: "README.txt". Expected transactions_YYYYMMDD.csv',
+  ]);
+  assert.ok(failed.body.items.every((item) => item.sourceFile === null));
+
+  // One table holds both kinds of entry: the Lambda's Create for each batch, the API's Read for each look.
+  const { rows } = await shared.query(
+    "SELECT crud_action, entity_id, agent_id, after_value FROM audit_log WHERE entity_id = ANY($1) ORDER BY date_time, log_id",
+    [[withRejections.batchId, unsupported.batchId, dbDown.batchId]],
+  );
+  const creates = rows.filter((r) => r.crud_action === 'Create');
+  assert.deepEqual(creates.map((r) => r.agent_id), ['system:ingestion', 'system:ingestion', 'system:ingestion']);
+  const afterValue = JSON.parse(creates.find((r) => r.entity_id === withRejections.batchId).after_value);
+  assert.deepEqual(
+    [afterValue.status, afterValue.recordsProcessed, afterValue.recordsRejected, afterValue.errorMessage],
+    ['PartiallySuccessful', 2, 1, null],
+  );
+  assert.ok(rows.some((r) => r.crud_action === 'Read' && r.entity_id === withRejections.batchId), 'opening it was audited too');
 });
