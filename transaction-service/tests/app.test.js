@@ -39,8 +39,17 @@ const txRow = {
   date: new Date('2026-10-04T08:30:00Z'), status: 'Completed', batch_id: batchRow.batch_id,
 };
 const audits = [];
+const fakeAccess = {
+  // The Agent in the token is assigned to client aaaaaaaa-... and to no other.
+  canViewClient: async (user, clientId) =>
+    user.userId === userId && clientId === 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+};
 const fakeDb = {
-  query: async () => ({ rows: [batchRow] }),
+  query: async (sql) => ({
+    rows: /FROM transaction t/.test(sql)
+      ? [{ ...txRow, source_file: 'raw/transactions/2026/10/04/transactions_20261004.csv', created_at: new Date('2026-10-04T18:00:09Z') }]
+      : [batchRow],
+  }),
   withTransaction: async (fn) => fn({
     query: async (sql) => {
       if (/count\(\*\)/.test(sql)) return { rows: [{ count: 1 }] };
@@ -53,7 +62,7 @@ const fakeDb = {
 };
 
 async function withServer(fn) {
-  const app = createApp({ db: fakeDb, verifier, checkActive: async () => true });
+  const app = createApp({ db: fakeDb, verifier, checkActive: async () => true, clientAccess: fakeAccess });
   const server = await new Promise((resolve, reject) => {
     const s = app.listen(0, '127.0.0.1', (err) => (err ? reject(err) : resolve(s)));
   });
@@ -156,5 +165,31 @@ test('an Admin can list transactions, and the read is audited', async () => {
       audits.slice(before).map((a) => [a.crudAction, a.entityId, a.agentId]),
       [['Read', 'transactions:list', '22222222-2222-4222-8222-222222222222']],
     );
+  });
+});
+
+test('transaction detail is for Agents: 401 without a token, 403 for an Admin or a service token', async () => {
+  await withServer(async (call) => {
+    const path = '/api/transactions/cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    assert.equal((await call(path)).status, 401);
+    assert.equal((await call(path, 'admin')).status, 403);
+    assert.equal((await call(path, 'service')).status, 403);
+  });
+});
+
+test('an Agent can open the transaction of their client, and the view is audited', async () => {
+  await withServer(async (call) => {
+    const before = audits.length;
+    const res = await call('/api/transactions/cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'agent');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.transactionId, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
+    assert.equal(body.sourceFile, 'raw/transactions/2026/10/04/transactions_20261004.csv');
+    assert.equal(body.ingestedAt, '2026-10-04T18:00:09.000Z');
+    assert.deepEqual(
+      audits.slice(before).map((a) => [a.crudAction, a.entityId, a.agentId]),
+      [['Read', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', userId]],
+    );
+    assert.equal((await call('/api/transactions/not-a-uuid', 'agent')).status, 400);
   });
 });

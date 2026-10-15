@@ -7,17 +7,21 @@
  * lib/mappers.js. The Admin-only role check is applied where the route is registered.
  */
 const { parseListQuery } = require('../lib/pagination');
-const { transactionItem } = require('../lib/mappers');
+const { AppError } = require('@crm/shared');
+const { transactionItem, transactionDetail } = require('../lib/mappers');
+const { createClientAccess } = require('../lib/client-access');
 
 const STATUSES = ['Completed', 'Pending', 'Failed'];
 const TYPES = ['Deposit', 'Withdrawal'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const COLUMNS = 'transaction_id, client_id, account_id, transaction_type, amount, date, status, batch_id';
 
 /**
- * @param {{ db: { withTransaction: Function, writeAudit: Function } }} deps
+ * @param {{ db: { query: Function, withTransaction: Function, writeAudit: Function },
+ *           clientAccess?: { canViewClient: Function } }} deps
  */
-function createTransactionRoutes({ db }) {
+function createTransactionRoutes({ db, clientAccess = createClientAccess() }) {
   async function list(req, res) {
     const { page, pageSize, offset, filters, from, to } = parseListQuery(req.query, {
       enums: { status: STATUSES, transactionType: TYPES },
@@ -61,7 +65,41 @@ function createTransactionRoutes({ db }) {
     res.json({ items: rows.map(transactionItem), page, pageSize, totalItems: total });
   }
 
-  return { list };
+  /**
+   * One transaction, for the Agent its client is assigned to. Every transaction belongs to a batch
+   * (batch_id is NOT NULL), so the batch is joined with a plain JOIN.
+   */
+  async function detail(req, res) {
+    const { transactionId } = req.params;
+    if (!UUID.test(transactionId)) {
+      throw new AppError('VALIDATION_FAILED', 'Check the supplied fields', [
+        { field: 'transactionId', issue: 'must be a UUID' },
+      ]);
+    }
+
+    const { rows } = await db.query(
+      `SELECT t.transaction_id, t.client_id, t.account_id, t.transaction_type, t.amount, t.date, t.status,
+              t.batch_id, t.created_at, b.source_file
+       FROM transaction t
+       JOIN ingestion_batch b ON b.batch_id = t.batch_id
+       WHERE t.transaction_id = $1`,
+      [transactionId],
+    );
+    if (!rows[0]) throw new AppError('NOT_FOUND', 'Transaction not found');
+
+    // Asked before anything is returned or audited. No database transaction is open during the call.
+    if (!(await clientAccess.canViewClient(req.user, rows[0].client_id))) {
+      throw new AppError('FORBIDDEN', 'You do not have access to this transaction');
+    }
+
+    // Viewing is logged. If the entry cannot be written, nothing is returned.
+    await db.withTransaction((tx) =>
+      db.writeAudit(tx, { crudAction: 'Read', entityId: transactionId.toLowerCase(), agentId: req.user.userId }),
+    );
+    res.json(transactionDetail(rows[0]));
+  }
+
+  return { list, detail };
 }
 
 module.exports = { createTransactionRoutes, STATUSES, TYPES };

@@ -7,11 +7,13 @@
  *   - amounts stay decimal strings, and there is no currency (the table has none)
  *   - bad input is refused before any query runs
  *   - each successful read writes one Read audit entry, and a refused one writes none
- * No real database or web server is used.
+ * The single-transaction handler is checked at the end of the file. No real database, web server
+ * or client-service is used.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createTransactionRoutes } = require('../src/routes/transactions');
+const { AppError } = require('@crm/shared');
 
 const ADMIN = '22222222-2222-4222-8222-222222222222';
 const CLIENT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -143,4 +145,115 @@ test('if the audit entry cannot be written the read fails and nothing is returne
     throw new Error('audit_log is not writable');
   };
   await assert.rejects(run(db), /audit_log is not writable/);
+});
+
+// ---------------------------------------------------------------------------------------------
+// One transaction: GET /api/transactions/{transactionId}
+// ---------------------------------------------------------------------------------------------
+
+const AGENT = { userId: '33333333-3333-4333-8333-333333333333' };
+const detailRow = { ...row, source_file: 'raw/transactions/2026/10/04/transactions_20261004.csv', created_at: new Date('2026-10-04T18:00:09Z') };
+
+function detailDb({ rows = [detailRow] } = {}) {
+  const calls = [];
+  const audits = [];
+  const order = [];
+  return {
+    calls,
+    audits,
+    order,
+    query: async (sql, params) => {
+      order.push('read');
+      calls.push({ sql, params });
+      return { rows };
+    },
+    withTransaction: async (fn) => fn({ query: async () => ({ rows: [] }) }),
+    writeAudit: async (tx, entry) => {
+      assert.equal(typeof tx.query, 'function');
+      order.push('audit');
+      audits.push(entry);
+    },
+  };
+}
+const allow = (answer) => ({ canViewClient: async (user, clientId) => (typeof answer === 'function' ? answer(user, clientId) : answer) });
+
+async function runDetail(db, clientAccess, transactionId = row.transaction_id, user = AGENT) {
+  const res = { body: undefined, json(b) { this.body = b; return this; } };
+  await createTransactionRoutes({ db, clientAccess }).detail({ params: { transactionId }, user }, res);
+  return res.body;
+}
+
+test('detail returns the transaction with its source file and when it was ingested', async () => {
+  const body = await runDetail(detailDb(), allow(true));
+  assert.deepEqual(body, {
+    transactionId: row.transaction_id,
+    clientId: CLIENT,
+    accountId: ACCOUNT,
+    transactionType: 'Deposit',
+    amount: '250.00',
+    date: '2026-10-04T08:30:00.000Z',
+    status: 'Completed',
+    batchId: row.batch_id,
+    sourceFile: 'raw/transactions/2026/10/04/transactions_20261004.csv',
+    ingestedAt: '2026-10-04T18:00:09.000Z',
+  });
+});
+
+test('detail joins the batch with a plain JOIN and passes the id as a parameter', async () => {
+  const db = detailDb();
+  await runDetail(db, allow(true));
+  assert.match(db.calls[0].sql, /FROM transaction t\s+JOIN ingestion_batch b ON b\.batch_id = t\.batch_id/);
+  assert.doesNotMatch(db.calls[0].sql, /LEFT JOIN/i);
+  assert.deepEqual(db.calls[0].params, [row.transaction_id]);
+});
+
+test('a null source file is returned as null, not assumed present', async () => {
+  const body = await runDetail(detailDb({ rows: [{ ...detailRow, source_file: null }] }), allow(true));
+  assert.equal(body.sourceFile, null);
+});
+
+test('the access check is asked about the transaction\'s client, for the Agent making the request', async () => {
+  const asked = [];
+  await runDetail(detailDb(), allow((user, clientId) => (asked.push([user.userId, clientId]), true)));
+  assert.deepEqual(asked, [[AGENT.userId, CLIENT]]);
+});
+
+test('viewing is logged: a Read entry with the transaction id and the Agent, written after the access check', async () => {
+  const db = detailDb();
+  await runDetail(db, allow(true));
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: row.transaction_id, agentId: AGENT.userId }]);
+  assert.deepEqual(db.order, ['read', 'audit']);
+});
+
+test('another Agent\'s client is FORBIDDEN, and nothing is logged', async () => {
+  const db = detailDb();
+  await assert.rejects(runDetail(db, allow(false)), { code: 'FORBIDDEN' });
+  assert.deepEqual(db.audits, []);
+});
+
+test('an unknown transaction is NOT_FOUND, the access check is not asked, and nothing is logged', async () => {
+  const db = detailDb({ rows: [] });
+  let asked = 0;
+  await assert.rejects(runDetail(db, allow(() => (asked += 1, true))), { code: 'NOT_FOUND' });
+  assert.equal(asked, 0);
+  assert.deepEqual(db.audits, []);
+});
+
+test('a malformed id is VALIDATION_FAILED before the database is touched', async () => {
+  const db = detailDb();
+  await assert.rejects(runDetail(db, allow(true), "1'; DROP TABLE transaction; --"), { code: 'VALIDATION_FAILED' });
+  assert.equal(db.calls.length, 0);
+});
+
+test('a client-service outage is passed on, with nothing logged and nothing returned', async () => {
+  const db = detailDb();
+  const down = { canViewClient: async () => { throw new AppError('DEPENDENCY_UNAVAILABLE', 'client-service is unavailable'); } };
+  await assert.rejects(runDetail(db, down), { code: 'DEPENDENCY_UNAVAILABLE' });
+  assert.deepEqual(db.audits, []);
+});
+
+test('if the audit entry cannot be written, nothing is returned', async () => {
+  const db = detailDb();
+  db.writeAudit = async () => { throw new Error('audit_log is not writable'); };
+  await assert.rejects(runDetail(db, allow(true)), /audit_log is not writable/);
 });

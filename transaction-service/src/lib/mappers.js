@@ -62,4 +62,22 @@ function transactionItem(row) {
   };
 }
 
-module.exports = { iso, batchSummary, batchDetail, transactionItem };
+/**
+ * One transaction plus its ingestion source.
+ *
+ * `sourceFile` is expected to be present for any normally ingested transaction, because a batch
+ * that saved transactions was written after its raw file reached S3. The database column
+ * (`ingestion_batch.source_file`) is nullable, though, since batches that failed before the upload
+ * have no file, so a null is passed through as null rather than assumed away.
+ *
+ * `ingestedAt` is when the row was saved.
+ */
+function transactionDetail(row) {
+  return {
+    ...transactionItem(row),
+    sourceFile: row.source_file ?? null,
+    ingestedAt: iso(row.created_at),
+  };
+}
+
+module.exports = { iso, batchSummary, batchDetail, transactionItem, transactionDetail };

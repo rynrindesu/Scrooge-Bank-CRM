@@ -32,12 +32,19 @@ const ENV_NAMES = ["DB_HOST", "DB_PORT", "DB_NAME", "DB_SCHEMA", "DB_SECRET_ARN"
 let server;
 let savedEnv;
 
-/** Put a transaction into the table, with just the columns it needs. */
+/**
+ * Put a transaction into the table, with just the columns it needs. Every transaction belongs to a batch
+ * (batch_id is NOT NULL), so it gets a minimal earlier batch to point at.
+ */
 async function insertTransaction(transactionId, { schema = "transactions" } = {}) {
+    const { rows } = await query(
+        `INSERT INTO ${schema}.ingestion_batch (start_time, end_time, status, triggered_by)
+         VALUES ('2026-10-04T08:00:00Z', '2026-10-04T08:00:01Z', 'Successful', 'EventDriven') RETURNING batch_id`,
+    );
     await query(
-        `INSERT INTO ${schema}.transaction (transaction_id, client_id, account_id, transaction_type, amount, date, status)
-         VALUES ($1, $2, $3, 'Deposit', 10.00, '2026-10-04T08:30:00Z', 'Completed')`,
-        [transactionId, CLIENT, ACCOUNT],
+        `INSERT INTO ${schema}.transaction (transaction_id, client_id, account_id, transaction_type, amount, date, status, batch_id)
+         VALUES ($1, $2, $3, 'Deposit', 10.00, '2026-10-04T08:30:00Z', 'Completed', $4)`,
+        [transactionId, CLIENT, ACCOUNT, rows[0].batch_id],
     );
 }
 

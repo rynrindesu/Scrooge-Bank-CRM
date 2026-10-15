@@ -126,7 +126,12 @@ test.before(async () => {
   }
 
   // The real app and the real shared database layer. Only the token check is faked.
-  const app = createApp({ db: shared, verifier, checkActive: async () => true });
+  // client-service is not part of this test: the Agent in the token is assigned to CLIENT_A only.
+  const clientAccess = {
+    canViewClient: async (user, clientId) =>
+      user.userId === payloads.agent.sub && clientId === 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  };
+  const app = createApp({ db: shared, verifier, checkActive: async () => true, clientAccess });
   httpServer = await new Promise((resolve, reject) => {
     const s = app.listen(0, '127.0.0.1', (err) => (err ? reject(err) : resolve(s)));
   });
@@ -345,8 +350,8 @@ const TRANSACTIONS = [
   { n: 2, client: CLIENT_A, account: ACCOUNT_A1, type: 'Withdrawal', amount: '1234567890123.45', date: '2026-10-02T09:00:00Z', status: 'Completed', batch: id(1) },
   { n: 3, client: CLIENT_B, account: ACCOUNT_B1, type: 'Deposit', amount: '500.00', date: '2026-10-03T09:00:00Z', status: 'Pending', batch: id(2) },
   { n: 4, client: CLIENT_B, account: ACCOUNT_B1, type: 'Withdrawal', amount: '75.50', date: '2026-10-04T09:00:00Z', status: 'Failed', batch: id(2) },
-  { n: 5, client: CLIENT_A, account: ACCOUNT_A1, type: 'Deposit', amount: '10.00', date: '2026-10-04T09:00:00Z', status: 'Completed', batch: null },
-  { n: 6, client: CLIENT_B, account: ACCOUNT_B1, type: 'Deposit', amount: '20.00', date: '2026-10-04T09:00:00Z', status: 'Completed', batch: null },
+  { n: 5, client: CLIENT_A, account: ACCOUNT_A1, type: 'Deposit', amount: '10.00', date: '2026-10-04T09:00:00Z', status: 'Completed', batch: id(3) },
+  { n: 6, client: CLIENT_B, account: ACCOUNT_B1, type: 'Deposit', amount: '20.00', date: '2026-10-04T09:00:00Z', status: 'Completed', batch: id(4) },
 ];
 const NEWEST_FIRST_TXN = [tid(6), tid(5), tid(4), tid(3), tid(2), tid(1)];
 
@@ -382,7 +387,7 @@ test('all transactions: every client, newest first, ties broken by id, with the 
     status: 'Failed',
     batchId: id(2),
   });
-  assert.equal(res.body.items.find((i) => i.transactionId === tid(5)).batchId, null);
+  assert.equal(res.body.items.find((i) => i.transactionId === tid(5)).batchId, id(3));
 });
 
 test('amounts come back exactly, as strings', async () => {
@@ -480,4 +485,76 @@ test('transactions saved by the ingestion Lambda code appear in the API with the
     [tid(102), '19.99', 'Pending', '2026-12-01T17:45:10.000Z', saved.batchId],
     [tid(101), '250.00', 'Completed', '2026-12-01T08:30:00.000Z', saved.batchId],
   ]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// One transaction: GET /api/transactions/{transactionId}
+// ---------------------------------------------------------------------------------------------
+
+const ONE = '/api/transactions';
+
+test('transaction detail: the batch is joined, so source file and ingestion time are present', async () => {
+  await seedTransactions();
+  const res = await call(`${ONE}/${tid(1)}`, 'agent');
+  assert.equal(res.status, 200);
+  const batch = (await shared.query('SELECT source_file, created_at FROM ingestion_batch WHERE batch_id = $1', [id(1)])).rows[0];
+  const stored = (await shared.query('SELECT created_at FROM transaction WHERE transaction_id = $1', [tid(1)])).rows[0];
+  assert.deepEqual(res.body, {
+    transactionId: tid(1),
+    clientId: CLIENT_A,
+    accountId: ACCOUNT_A1,
+    transactionType: 'Deposit',
+    amount: '0.10',
+    date: '2026-10-01T09:00:00.000Z',
+    status: 'Completed',
+    batchId: id(1),
+    sourceFile: batch.source_file,
+    ingestedAt: stored.created_at.toISOString(),
+  });
+  assert.equal(batch.source_file, 'raw/transactions/2026/10/01/transactions_20261001.csv');
+});
+
+test('transaction detail: a batch with no source file comes back as sourceFile null, not as an error', async () => {
+  await seedTransactions();
+  // The schema allows ingestion_batch.source_file to be NULL, so the API must not assume it is set.
+  // tid(5) is CLIENT_A's (assigned to the Agent) and points at batch id(3).
+  await shared.query('UPDATE ingestion_batch SET source_file = NULL WHERE batch_id = $1', [id(3)]);
+  const res = await call(`${ONE}/${tid(5)}`, 'agent');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.batchId, id(3));
+  assert.equal(res.body.sourceFile, null);
+});
+
+test('transaction detail: every transaction has a batch, because the column is NOT NULL', async () => {
+  await seedTransactions();
+  await assert.rejects(
+    shared.query(
+      `INSERT INTO transaction (transaction_id, client_id, account_id, transaction_type, amount, date, status)
+       VALUES ($1, $2, $3, 'Deposit', 1.00, now(), 'Completed')`,
+      [tid(900), CLIENT_A, ACCOUNT_A1],
+    ),
+    (err) => err.code === '23502',
+  );
+});
+
+test('transaction detail: access follows the assignment, and Admins are refused', async () => {
+  await seedTransactions();
+  assert.equal((await call(`${ONE}/${tid(1)}`, 'agent')).status, 200); // CLIENT_A, assigned
+  assert.equal((await call(`${ONE}/${tid(3)}`, 'agent')).status, 403); // CLIENT_B, someone else's
+  assert.equal((await call(`${ONE}/${tid(1)}`, 'admin')).status, 403); // Admins have no per-client access
+});
+
+test('transaction detail: unknown is 404 and malformed is 400', async () => {
+  assert.equal((await call(`${ONE}/${tid(999)}`, 'agent')).status, 404);
+  assert.equal((await call(`${ONE}/nope`, 'agent')).status, 400);
+});
+
+test('transaction detail: a view is audited with the Agent, and a refusal is not', async () => {
+  await seedTransactions();
+  const before = (await auditRows()).length;
+  await call(`${ONE}/${tid(2)}`, 'agent'); // 200
+  await call(`${ONE}/${tid(3)}`, 'agent'); // 403
+  await call(`${ONE}/${tid(999)}`, 'agent'); // 404
+  const added = (await auditRows()).slice(before);
+  assert.deepEqual(added, [{ crud_action: 'Read', entity_id: tid(2), agent_id: payloads.agent.sub }]);
 });
