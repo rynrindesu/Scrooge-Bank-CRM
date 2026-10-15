@@ -13,9 +13,10 @@ Feature routes are added one at a time.
 | GET | `/health` | public | Health check |
 | GET | `/api/admin/ingestion-batches?status=&from=&to=&page=&pageSize=` | Admin | Ingestion batch history (one batch = one ingested file), newest first |
 | GET | `/api/admin/ingestion-batches/{batchId}` | Admin | One batch with its checksum and per-record rejection reasons |
+| GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date |
 
-Each successful read by an Admin writes a `Read` entry to the audit log (who looked, and the batch ID or
-`ingestion-batches:list`), in the same transaction as the read. Refused or failed requests write none.
+Each successful read by an Admin writes a `Read` entry to the audit log (who looked, and the batch ID,
+`ingestion-batches:list` or `transactions:list`), in the same transaction as the read. Refused or failed requests write none.
 
 List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults to 20 (max 100).
 `from` and `to` take a UTC date or timestamp; a date alone covers the whole day.
@@ -83,7 +84,8 @@ clean up leftovers with `npm run db:clean-test --workspace @crm/ingestion`.
 | File | What it checks |
 |---|---|
 | `tests/pagination.test.js` | Query-string checks: defaults, limits, filters, dates |
-| `tests/ingestion-batches.test.js` | The two handlers against a fake database |
+| `tests/ingestion-batches.test.js` | The two batch-history handlers against a fake database |
+| `tests/transactions.test.js` | The all-transactions handler: shape, order, filters as parameters, audit |
 | `tests/app.test.js` | Access rules over HTTP: 401, 403, 404, Admin allowed |
 | `tests/integration/ingestion-batches.integration.test.js` | The real SQL: order, paging, filters, details, injection attempts, and the audit entries for reads |
 

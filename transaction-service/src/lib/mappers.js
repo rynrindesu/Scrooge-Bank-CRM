@@ -45,4 +45,21 @@ function batchDetail(row) {
   };
 }
 
-module.exports = { iso, batchSummary, batchDetail };
+/**
+ * One transaction row. `amount` stays the decimal string the database returns (money is never a
+ * float).
+ */
+function transactionItem(row) {
+  return {
+    transactionId: row.transaction_id,
+    clientId: row.client_id,
+    accountId: row.account_id,
+    transactionType: row.transaction_type,
+    amount: String(row.amount),
+    date: iso(row.date),
+    status: row.status,
+    batchId: row.batch_id ?? null,
+  };
+}
+
+module.exports = { iso, batchSummary, batchDetail, transactionItem };

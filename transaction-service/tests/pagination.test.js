@@ -85,3 +85,19 @@ test('from and to are not accepted unless dateRange is on', () => {
     { field: 'from', issue: 'is not a supported filter' },
   ]);
 });
+
+test('uuid filters are accepted in any case, kept in lower case, and refused when malformed', () => {
+  const spec2 = { uuids: ['clientId', 'accountId'] };
+  const upper = 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
+  const q = parseListQuery({ clientId: upper }, spec2);
+  assert.deepEqual(q.filters, { clientId: upper.toLowerCase() });
+  for (const bad of ['not-a-uuid', "1' OR '1'='1", '', ['a', 'b'], { a: 1 }]) {
+    assert.deepEqual(problemsOf({ accountId: bad }, spec2), [{ field: 'accountId', issue: 'must be a UUID' }]);
+  }
+});
+
+test('a uuid filter that was not declared is an unsupported filter', () => {
+  assert.deepEqual(problemsOf({ clientId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { enums: {} }), [
+    { field: 'clientId', issue: 'is not a supported filter' },
+  ]);
+});

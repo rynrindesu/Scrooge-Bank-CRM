@@ -327,3 +327,157 @@ test('batches written by the ingestion Lambda code are read back by the API, and
   );
   assert.ok(rows.some((r) => r.crud_action === 'Read' && r.entity_id === withRejections.batchId), 'opening it was audited too');
 });
+
+// ---------------------------------------------------------------------------------------------
+// All transactions: GET /api/admin/transactions
+// ---------------------------------------------------------------------------------------------
+
+const TXN = '/api/admin/transactions';
+const tid = (n) => `dddddddd-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const CLIENT_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const CLIENT_B = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const ACCOUNT_A1 = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1';
+const ACCOUNT_B1 = 'b1b1b1b1-b1b1-4b1b-8b1b-b1b1b1b1b1b1';
+
+// Newest first is 6, 5 and 4 (same instant, so the id breaks the tie), then 3, 2, 1.
+const TRANSACTIONS = [
+  { n: 1, client: CLIENT_A, account: ACCOUNT_A1, type: 'Deposit', amount: '0.10', date: '2026-10-01T09:00:00Z', status: 'Completed', batch: id(1) },
+  { n: 2, client: CLIENT_A, account: ACCOUNT_A1, type: 'Withdrawal', amount: '1234567890123.45', date: '2026-10-02T09:00:00Z', status: 'Completed', batch: id(1) },
+  { n: 3, client: CLIENT_B, account: ACCOUNT_B1, type: 'Deposit', amount: '500.00', date: '2026-10-03T09:00:00Z', status: 'Pending', batch: id(2) },
+  { n: 4, client: CLIENT_B, account: ACCOUNT_B1, type: 'Withdrawal', amount: '75.50', date: '2026-10-04T09:00:00Z', status: 'Failed', batch: id(2) },
+  { n: 5, client: CLIENT_A, account: ACCOUNT_A1, type: 'Deposit', amount: '10.00', date: '2026-10-04T09:00:00Z', status: 'Completed', batch: null },
+  { n: 6, client: CLIENT_B, account: ACCOUNT_B1, type: 'Deposit', amount: '20.00', date: '2026-10-04T09:00:00Z', status: 'Completed', batch: null },
+];
+const NEWEST_FIRST_TXN = [tid(6), tid(5), tid(4), tid(3), tid(2), tid(1)];
+
+let transactionsSeeded;
+function seedTransactions() {
+  transactionsSeeded ??= (async () => {
+    for (const t of TRANSACTIONS) {
+      await shared.query(
+        `INSERT INTO transaction (transaction_id, client_id, account_id, transaction_type, amount, date, status, batch_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [tid(t.n), t.client, t.account, t.type, t.amount, t.date, t.status, t.batch],
+      );
+    }
+  })();
+  return transactionsSeeded;
+}
+const txIds = (res) => res.body.items.map((item) => item.transactionId);
+
+test('all transactions: every client, newest first, ties broken by id, with the agreed fields', async () => {
+  await seedTransactions();
+  const res = await call(TXN);
+  assert.equal(res.status, 200);
+  assert.deepEqual(txIds(res), NEWEST_FIRST_TXN);
+  assert.deepEqual({ page: res.body.page, pageSize: res.body.pageSize, totalItems: res.body.totalItems },
+    { page: 1, pageSize: 20, totalItems: 6 });
+  assert.deepEqual(res.body.items.find((i) => i.transactionId === tid(4)), {
+    transactionId: tid(4),
+    clientId: CLIENT_B,
+    accountId: ACCOUNT_B1,
+    transactionType: 'Withdrawal',
+    amount: '75.50',
+    date: '2026-10-04T09:00:00.000Z',
+    status: 'Failed',
+    batchId: id(2),
+  });
+  assert.equal(res.body.items.find((i) => i.transactionId === tid(5)).batchId, null);
+});
+
+test('amounts come back exactly, as strings', async () => {
+  await seedTransactions();
+  const amounts = Object.fromEntries((await call(TXN)).body.items.map((i) => [i.transactionId, i.amount]));
+  assert.equal(amounts[tid(1)], '0.10');
+  assert.equal(amounts[tid(2)], '1234567890123.45');
+  assert.equal(amounts[tid(3)], '500.00');
+});
+
+test('all transactions: paging returns the right slice and the full total', async () => {
+  await seedTransactions();
+  assert.deepEqual(txIds(await call(`${TXN}?pageSize=4&page=1`)), [tid(6), tid(5), tid(4), tid(3)]);
+  const page2 = await call(`${TXN}?pageSize=4&page=2`);
+  assert.deepEqual(txIds(page2), [tid(2), tid(1)]);
+  assert.equal(page2.body.totalItems, 6);
+  assert.deepEqual((await call(`${TXN}?pageSize=4&page=9`)).body, { items: [], page: 9, pageSize: 4, totalItems: 6 });
+});
+
+test('all transactions: each filter returns only matching rows, with a matching total', async () => {
+  await seedTransactions();
+  assert.deepEqual(txIds(await call(`${TXN}?status=Completed`)), [tid(6), tid(5), tid(2), tid(1)]);
+  assert.deepEqual(txIds(await call(`${TXN}?status=Pending`)), [tid(3)]);
+  assert.deepEqual(txIds(await call(`${TXN}?transactionType=Withdrawal`)), [tid(4), tid(2)]);
+  const byClient = await call(`${TXN}?clientId=${CLIENT_B}`);
+  assert.deepEqual(txIds(byClient), [tid(6), tid(4), tid(3)]);
+  assert.equal(byClient.body.totalItems, 3);
+  assert.deepEqual(txIds(await call(`${TXN}?clientId=${CLIENT_B.toUpperCase()}`)), [tid(6), tid(4), tid(3)]);
+  assert.deepEqual(txIds(await call(`${TXN}?accountId=${ACCOUNT_A1}`)), [tid(5), tid(2), tid(1)]);
+});
+
+test('all transactions: from and to use the transaction date and cover whole days', async () => {
+  await seedTransactions();
+  assert.deepEqual(txIds(await call(`${TXN}?from=2026-10-02&to=2026-10-03`)), [tid(3), tid(2)]);
+  assert.deepEqual(txIds(await call(`${TXN}?from=2026-10-04&to=2026-10-04`)), [tid(6), tid(5), tid(4)]);
+  assert.deepEqual(txIds(await call(`${TXN}?from=2026-10-04T09:00:00Z`)), [tid(6), tid(5), tid(4)]);
+  assert.deepEqual(txIds(await call(`${TXN}?to=2026-10-01T09:00:00Z`)), [tid(1)]);
+});
+
+test('all transactions: filters combine', async () => {
+  await seedTransactions();
+  assert.deepEqual(txIds(await call(`${TXN}?clientId=${CLIENT_A}&status=Completed&transactionType=Deposit`)), [tid(5), tid(1)]);
+  assert.deepEqual(txIds(await call(`${TXN}?clientId=${CLIENT_B}&from=2026-10-04&pageSize=1&page=2`)), [tid(4)]);
+  assert.deepEqual((await call(`${TXN}?clientId=${CLIENT_A}&status=Pending`)).body.items, []);
+});
+
+test('all transactions: bad input is 400, an Agent is 403, and injection changes nothing', async () => {
+  await seedTransactions();
+  for (const attempt of [
+    `${TXN}?status=Done`,
+    `${TXN}?clientId=not-a-uuid`,
+    `${TXN}?accountId=${encodeURIComponent("x'; DROP TABLE transaction; --")}`,
+    `${TXN}?status=${encodeURIComponent("Failed' OR '1'='1")}`,
+    `${TXN}?from=2026-02-30`,
+    `${TXN}?pageSize=101`,
+  ]) {
+    assert.equal((await call(attempt)).status, 400, attempt);
+  }
+  assert.equal((await call(TXN, 'agent')).status, 403);
+  const { rows } = await shared.query('SELECT count(*)::integer AS count FROM transaction');
+  assert.equal(rows[0].count, 6);
+});
+
+test('all transactions: each successful read is audited, and a refused one is not', async () => {
+  await seedTransactions();
+  const before = (await auditRows()).length;
+  await call(`${TXN}?status=Failed`);
+  await call(`${TXN}?status=Done`); // 400
+  await call(TXN, 'agent'); // 403
+  const added = (await auditRows()).slice(before);
+  assert.deepEqual(added, [{ crud_action: 'Read', entity_id: 'transactions:list', agent_id: payloads.admin.sub }]);
+});
+
+test('transactions saved by the ingestion Lambda code appear in the API with the same values', async () => {
+  await seedTransactions();
+  const records = [
+    { transactionId: tid(101), clientId: CLIENT_A, accountId: ACCOUNT_A1, transactionType: 'Deposit',
+      amount: '250.00', date: '2026-12-01T08:30:00.000Z', status: 'Completed', rowNumber: 1 },
+    { transactionId: tid(102), clientId: CLIENT_B, accountId: ACCOUNT_B1, transactionType: 'Withdrawal',
+      amount: '19.99', date: '2026-12-01T17:45:10.000Z', status: 'Pending', rowNumber: 2 },
+  ];
+  const saved = await saveIngestionBatch({
+    summary: buildBatchSummary({ accepted: records, rejected: [] }),
+    records,
+    sourceFile: 'raw/transactions/2026/12/01/transactions_20261201.csv',
+    checksum: 'f'.repeat(64),
+    triggeredBy: 'EventDriven',
+    requestedBy: null,
+    startTime: new Date('2026-12-01T18:00:00Z'),
+    endTime: new Date('2026-12-01T18:00:05Z'),
+  });
+
+  const res = await call(`${TXN}?from=2026-12-01&to=2026-12-01`);
+  assert.deepEqual(res.body.items.map((i) => [i.transactionId, i.amount, i.status, i.date, i.batchId]), [
+    [tid(102), '19.99', 'Pending', '2026-12-01T17:45:10.000Z', saved.batchId],
+    [tid(101), '250.00', 'Completed', '2026-12-01T08:30:00.000Z', saved.batchId],
+  ]);
+});

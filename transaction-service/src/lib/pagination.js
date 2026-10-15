@@ -11,6 +11,7 @@ const MAX_PAGE_SIZE = 100;
 const MAX_PAGE = 1000000;
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Validates page numbers
 function positiveInt(value, field, fallback, max, problems) {
@@ -63,15 +64,22 @@ function parseDate(value, field, { endOfDay }, problems) {
  * Validates the query string of a list endpoint.
  *
  * @param {object} query  req.query
- * @param {{ enums?: Record<string, string[]>, dateRange?: boolean }} [spec]
- *   enums: filter name to its allowed values. dateRange: also accept `from` and `to`.
+ * @param {{ enums?: Record<string, string[]>, uuids?: string[], dateRange?: boolean }} [spec]
+ *   enums: filter name to its allowed values. uuids: names of filters that must be a UUID (kept in
+ *   lower case). dateRange: also accept `from` and `to`.
  * @returns {{ page, pageSize, offset, filters, from, to }}
  * @throws AppError VALIDATION_FAILED listing every problem, never echoing the supplied values
  */
-function parseListQuery(query, { enums = {}, dateRange = false } = {}) {
+function parseListQuery(query, { enums = {}, uuids = [], dateRange = false } = {}) {
   const problems = [];
   const input = query && typeof query === 'object' ? query : {};
-  const allowed = new Set(['page', 'pageSize', ...Object.keys(enums), ...(dateRange ? ['from', 'to'] : [])]);
+  const allowed = new Set([
+    'page',
+    'pageSize',
+    ...Object.keys(enums),
+    ...uuids,
+    ...(dateRange ? ['from', 'to'] : []),
+  ]);
   for (const key of Object.keys(input)) {
     if (!allowed.has(key)) problems.push({ field: key, issue: 'is not a supported filter' });
   }
@@ -87,6 +95,16 @@ function parseListQuery(query, { enums = {}, dateRange = false } = {}) {
       problems.push({ field: name, issue: `must be one of ${values.join(', ')}` });
     } else {
       filters[name] = value;
+    }
+  }
+
+  for (const name of uuids) {
+    const value = input[name];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !UUID.test(value)) {
+      problems.push({ field: name, issue: 'must be a UUID' });
+    } else {
+      filters[name] = value.toLowerCase();
     }
   }
 

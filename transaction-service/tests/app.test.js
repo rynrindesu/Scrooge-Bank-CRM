@@ -33,11 +33,19 @@ const batchRow = {
   records_rejected: 0, triggered_by: 'EventDriven', error_message: 'SFTP connection failed',
   checksum: null, rejection_details: [],
 };
+const txRow = {
+  transaction_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', client_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  account_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', transaction_type: 'Deposit', amount: '250.00',
+  date: new Date('2026-10-04T08:30:00Z'), status: 'Completed', batch_id: batchRow.batch_id,
+};
 const audits = [];
 const fakeDb = {
   query: async () => ({ rows: [batchRow] }),
   withTransaction: async (fn) => fn({
-    query: async (sql) => (/count\(\*\)/.test(sql) ? { rows: [{ count: 1 }] } : { rows: [batchRow] }),
+    query: async (sql) => {
+      if (/count\(\*\)/.test(sql)) return { rows: [{ count: 1 }] };
+      return { rows: /FROM transaction\b/.test(sql) ? [txRow] : [batchRow] };
+    },
   }),
   writeAudit: async (tx, entry) => {
     audits.push(entry);
@@ -115,5 +123,38 @@ test('an Admin can list and open an ingestion batch', async () => {
       ['Read', 'ingestion-batches:list', '22222222-2222-4222-8222-222222222222'],
       ['Read', '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'],
     ]);
+  });
+});
+
+test('all transactions is Admin only', async () => {
+  await withServer(async (call) => {
+    assert.equal((await call('/api/admin/transactions')).status, 401);
+    assert.equal((await call('/api/admin/transactions', 'agent')).status, 403);
+    assert.equal((await call('/api/admin/transactions', 'service')).status, 403);
+  });
+});
+
+test('an Admin can list transactions, and the read is audited', async () => {
+  await withServer(async (call) => {
+    const before = audits.length;
+    const res = await call('/api/admin/transactions?status=Completed&transactionType=Deposit', 'admin');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.totalItems, 1);
+    assert.deepEqual(body.items[0], {
+      transactionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      clientId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      accountId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      transactionType: 'Deposit',
+      amount: '250.00',
+      date: '2026-10-04T08:30:00.000Z',
+      status: 'Completed',
+      batchId: '11111111-1111-4111-8111-111111111111',
+    });
+    assert.equal((await call('/api/admin/transactions?clientId=nope', 'admin')).status, 400);
+    assert.deepEqual(
+      audits.slice(before).map((a) => [a.crudAction, a.entityId, a.agentId]),
+      [['Read', 'transactions:list', '22222222-2222-4222-8222-222222222222']],
+    );
   });
 });

@@ -13,6 +13,8 @@ const shared = require('@crm/shared');
 function createApp({ db = shared, verifier, checkActive } = {}) {
   const { createIngestionBatchRoutes } = require('./routes/ingestion-batches');
   const batches = createIngestionBatchRoutes({ db });
+  const { createTransactionRoutes } = require('./routes/transactions');
+  const transactions = createTransactionRoutes({ db });
   const app = express();
   app.disable('x-powered-by');
   app.use(shared.cors());
@@ -29,6 +31,7 @@ function createApp({ db = shared, verifier, checkActive } = {}) {
   // Feature routes are registered here, each wrapped in shared.asyncHandler().
   app.get('/api/admin/ingestion-batches', shared.requireRole('Admin'), shared.asyncHandler(batches.list));
   app.get('/api/admin/ingestion-batches/:batchId', shared.requireRole('Admin'), shared.asyncHandler(batches.detail));
+  app.get('/api/admin/transactions', shared.requireRole('Admin'), shared.asyncHandler(transactions.list));
 
   app.use(shared.notFoundHandler());
   app.use(shared.errorHandler());
