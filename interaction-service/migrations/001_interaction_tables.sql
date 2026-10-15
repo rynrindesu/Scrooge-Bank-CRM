@@ -1,3 +1,5 @@
+SET search_path TO interactions, public;
+
 CREATE TABLE interaction (
   interaction_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   client_id uuid NOT NULL,
