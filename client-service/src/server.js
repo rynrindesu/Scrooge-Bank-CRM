@@ -18,7 +18,7 @@ async function main() {
 
   const app = createApp();
   const server = await new Promise((resolve, reject) => {
-    const listener = app.listen(port, process.env.HOST || '127.0.0.1', error => {
+    const listener = app.listen(port, process.env.HOST || '0.0.0.0', error => {
       if (error) return reject(error);
       shared.logger.info('Client service started', { port });
       resolve(listener);
