@@ -9,6 +9,7 @@
  *   - an Admin can list batches and open one, and a bad filter gives 400
  *   - a client's transactions: an assigned Agent or an internal service, never an Admin
  *   - an account's transactions: an assigned Agent only
+ *   - the audit trail: Admin only
  * Does not check the details of the data; the other two test files do that.
  */
 process.env.COGNITO_SERVICE_CLIENT_IDS = 'internal';
@@ -49,6 +50,10 @@ const fakeAccess = {
 const OWN_ACCOUNT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const OTHER_ACCOUNT = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const EMPTY_ACCOUNT = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const auditRow = {
+  log_id: 'eeeeeeee-0000-4000-8000-000000000001', crud_action: 'Read', entity_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  agent_id: userId, attribute_name: null, before_value: null, after_value: null, timestamp: '2026-10-04T08:30:01.123456Z',
+};
 const fakeDb = {
   query: async (sql, params) => ({
     rows: /^SELECT client_id FROM transaction WHERE account_id/.test(sql)
@@ -61,6 +66,7 @@ const fakeDb = {
   withTransaction: async (fn) => fn({
     query: async (sql) => {
       if (/count\(\*\)/.test(sql)) return { rows: [{ count: 1 }] };
+      if (/FROM audit_log/.test(sql)) return { rows: [auditRow] };
       return { rows: /FROM transaction\b/.test(sql) ? [txRow] : [batchRow] };
     },
   }),
@@ -314,5 +320,30 @@ test('account transactions: a malformed id or an unsupported filter gives 400', 
   await withServer(async (call) => {
     assert.equal((await call('/api/accounts/nope/transactions', 'agent')).status, 400);
     assert.equal((await call(`/api/accounts/${OWN_ACCOUNT}/transactions?accountId=${OWN_ACCOUNT}`, 'agent')).status, 400);
+  });
+});
+
+test('the audit trail is Admin only: 401 without a token, 403 for an Agent or a service token', async () => {
+  await withServer(async (call) => {
+    assert.equal((await call('/api/admin/transactions/audit')).status, 401);
+    assert.equal((await call('/api/admin/transactions/audit', 'agent')).status, 403);
+    assert.equal((await call('/api/admin/transactions/audit', 'service')).status, 403);
+  });
+});
+
+test('an Admin reads the audit trail, and reading it is itself audited', async () => {
+  await withServer(async (call) => {
+    const before = audits.length;
+    const res = await call('/api/admin/transactions/audit?action=Read&pageSize=5', 'admin');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.items[0].logId, auditRow.log_id);
+    assert.equal(body.nextCursor, null);
+    assert.deepEqual(
+      audits.slice(before).map((a) => [a.crudAction, a.entityId, a.agentId]),
+      [['Read', 'audit:list', userId]],
+    );
+    assert.equal((await call('/api/admin/transactions/audit?action=Nope', 'admin')).status, 400);
+    assert.equal((await call('/api/admin/transactions/audit?cursor=nope', 'admin')).status, 400);
   });
 });

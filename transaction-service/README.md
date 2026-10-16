@@ -14,18 +14,19 @@ Feature routes are added one at a time.
 | GET | `/api/admin/ingestion-batches?status=&from=&to=&page=&pageSize=` | Admin | Ingestion batch history (one batch = one ingested file), newest first |
 | GET | `/api/admin/ingestion-batches/{batchId}` | Admin | One batch with its checksum and per-record rejection reasons |
 | GET | `/api/transactions/{transactionId}` | Agent (client assigned to them) | One transaction, with its ingestion source file and ingestion time |
+| GET | `/api/admin/transactions/audit?action=&actorId=&targetId=&from=&to=&pageSize=&cursor=` | Admin | This service's audit trail, newest first, with cursor paging. Reading it is itself logged (`audit:list`) |
 | GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date |
 | GET | `/api/accounts/{accountId}/transactions?status=&transactionType=&from=&to=&page=&pageSize=` | Agent (client assigned to them) | One account's transactions, newest first by transaction date |
 | GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), or an internal service | One client's transactions across all their accounts, newest first by transaction date |
 
 Each successful read writes a `Read` entry to the audit log (who looked, and the batch ID,
-`ingestion-batches:list`, `transactions:list`, the transaction ID, the client ID or the account ID), in the same transaction as the read. Refused or failed requests write none.
+`ingestion-batches:list`, `transactions:list`, `audit:list`, the transaction ID, the client ID or the account ID), in the same transaction as the read. Refused or failed requests write none.
 
 `/api/clients/{clientId}/transactions` is the only route that accepts service tokens (the
 interaction-service client snapshot). A service caller skips the assigned-Agent check, because the
 caller has already made it, and its read is audited under the service's client ID. Admins are refused.
 
-List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults to 20 (max 100).
+List responses are `{ items, page, pageSize, totalItems }`. The audit trail is the exception: `{ items, pageSize, nextCursor }`, where `nextCursor` is `null` on the last page, and `pageSize` defaults to 25. `pageSize` defaults to 20 (max 100).
 `from` and `to` take a UTC date or timestamp; a date alone covers the whole day.
 
 ## Layout
@@ -93,6 +94,7 @@ clean up leftovers with `npm run db:clean-test --workspace @crm/ingestion`.
 | `tests/pagination.test.js` | Query-string checks: defaults, limits, filters, dates |
 | `tests/ingestion-batches.test.js` | The two batch-history handlers against a fake database |
 | `tests/transactions.test.js` | The all-transactions, single-transaction, client-transactions and account-transactions handlers: shape, order, filters as parameters, access, audit |
+| `tests/audit.test.js` | The audit trail handler: shape, cursor paging, filters as parameters, the entry written for reading it |
 | `tests/client-access.test.js` | The "is this client assigned to this Agent" check, with a fake client-service |
 | `tests/app.test.js` | Access rules over HTTP: 401, 403, 404, Admin allowed |
 | `tests/integration/ingestion-batches.integration.test.js` | The real SQL: order, paging, filters, details, injection attempts, and the audit entries for reads |

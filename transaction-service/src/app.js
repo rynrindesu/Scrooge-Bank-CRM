@@ -13,6 +13,8 @@ const shared = require('@crm/shared');
 function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   const { createIngestionBatchRoutes } = require('./routes/ingestion-batches');
   const batches = createIngestionBatchRoutes({ db });
+  const { createAuditRoutes } = require('./routes/audit');
+  const audit = createAuditRoutes({ db });
   const { createTransactionRoutes } = require('./routes/transactions');
   const transactions = createTransactionRoutes({ db, ...(clientAccess && { clientAccess }) });
   // A signed-in Agent or an internal service. Admins have no per-client access, so they are refused.
@@ -36,6 +38,7 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   // Feature routes are registered here, each wrapped in shared.asyncHandler().
   app.get('/api/admin/ingestion-batches', shared.requireRole('Admin'), shared.asyncHandler(batches.list));
   app.get('/api/admin/ingestion-batches/:batchId', shared.requireRole('Admin'), shared.asyncHandler(batches.detail));
+  app.get('/api/admin/transactions/audit', shared.requireRole('Admin'), shared.asyncHandler(audit.list));
   app.get('/api/admin/transactions', shared.requireRole('Admin'), shared.asyncHandler(transactions.list));
   app.get('/api/clients/:clientId/transactions', agentOrService, shared.asyncHandler(transactions.clientList));
   app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent'), shared.asyncHandler(transactions.accountList));

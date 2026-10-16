@@ -677,3 +677,94 @@ test('account transactions: a view is audited with the Agent, and refusals and e
   const added = (await auditRows()).slice(before);
   assert.deepEqual(added, [{ crud_action: 'Read', entity_id: ACCOUNT_A1, agent_id: payloads.agent.sub }]);
 });
+
+// ---------------------------------------------------------------------------------------------
+// The audit trail: GET /api/admin/transactions/audit
+// ---------------------------------------------------------------------------------------------
+
+const AUDIT = '/api/admin/transactions/audit';
+
+test('audit trail: cursor paging visits every earlier entry once, newest first, with no gaps or repeats', async () => {
+  await seedTransactions();
+  await call(`${ONE}/${tid(1)}`, 'agent'); // make sure there are several entries
+  const { rows } = await shared.query('SELECT log_id FROM audit_log');
+  const expected = new Set(rows.map((r) => r.log_id));
+  assert.ok(expected.size >= 5);
+
+  const seen = [];
+  let url = `${AUDIT}?pageSize=2`;
+  for (let guard = 0; guard < 100; guard += 1) {
+    const res = await call(url);
+    assert.equal(res.status, 200);
+    seen.push(...res.body.items.map((i) => i.logId));
+    if (!res.body.nextCursor) break;
+    url = `${AUDIT}?pageSize=2&cursor=${res.body.nextCursor}`;
+  }
+  // The entries written by reading the trail itself are newer than the first page, so they are not part of it.
+  assert.deepEqual(new Set(seen), expected);
+  assert.equal(seen.length, expected.size);
+});
+
+test('audit trail: an entry has the agreed fields, and timestamps are ISO UTC with microseconds', async () => {
+  const res = await call(`${AUDIT}?action=Read&targetId=${tid(1)}&pageSize=1`);
+  assert.equal(res.status, 200);
+  const item = res.body.items[0];
+  assert.deepEqual(Object.keys(item).sort(), ['action', 'actorId', 'afterValue', 'attributeName', 'beforeValue', 'logId', 'targetId', 'timestamp']);
+  assert.equal(item.action, 'Read');
+  assert.equal(item.targetId, tid(1));
+  assert.equal(item.actorId, payloads.agent.sub);
+  assert.match(item.timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
+});
+
+test('audit trail: filters narrow the result, and a date range excludes entries outside it', async () => {
+  const byAction = await call(`${AUDIT}?action=Create&pageSize=100`);
+  assert.ok(byAction.body.items.length > 0);
+  assert.ok(byAction.body.items.every((i) => i.action === 'Create'));
+  const byActor = await call(`${AUDIT}?actorId=${payloads.agent.sub}&pageSize=100`);
+  assert.ok(byActor.body.items.length > 0);
+  assert.ok(byActor.body.items.every((i) => i.actorId === payloads.agent.sub));
+  assert.deepEqual((await call(`${AUDIT}?from=2001-01-01&to=2001-01-02`)).body.items, []);
+});
+
+test('audit trail: Agents and service tokens are refused, and bad input or a forged cursor is 400', async () => {
+  assert.equal((await call(AUDIT, 'agent')).status, 403);
+  assert.equal((await call(AUDIT, 'service')).status, 403);
+  assert.equal((await call(`${AUDIT}?action=Drop`)).status, 400);
+  assert.equal((await call(`${AUDIT}?cursor=nope`)).status, 400);
+  const forged = Buffer.from(JSON.stringify({ at: '2026-10-04T08:30:01.123456Z', id: "1' OR '1'='1" })).toString('base64url');
+  assert.equal((await call(`${AUDIT}?cursor=${forged}`)).status, 400);
+});
+
+test('audit trail: SQL injection through a filter returns nothing and changes nothing', async () => {
+  const before = (await shared.query('SELECT count(*)::integer AS n FROM audit_log WHERE crud_action <> $1', ['Read'])).rows[0].n;
+  const res = await call(`${AUDIT}?targetId=${encodeURIComponent("x'; DELETE FROM audit_log; --")}`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.items, []);
+  const after = (await shared.query('SELECT count(*)::integer AS n FROM audit_log WHERE crud_action <> $1', ['Read'])).rows[0].n;
+  assert.equal(after, before);
+});
+
+test('audit trail: reading it is itself audited, and a refused read is not', async () => {
+  const before = (await auditRows()).length;
+  const ok = await call(`${AUDIT}?pageSize=3`);
+  await call(AUDIT, 'agent'); // 403
+  await call(`${AUDIT}?action=Drop`); // 400
+  const newest = (await shared.query(
+    `SELECT crud_action, entity_id, agent_id, after_value FROM audit_log WHERE entity_id = 'audit:list' ORDER BY date_time DESC, log_id DESC LIMIT 1`,
+  )).rows[0];
+  assert.equal(newest.crud_action, 'Read');
+  assert.equal(newest.agent_id, payloads.admin.sub);
+  assert.deepEqual(JSON.parse(newest.after_value), { event: 'AUDIT_VIEWED', recordsReturned: ok.body.items.length });
+  assert.equal((await auditRows()).length, before + 1);
+});
+
+test('audit trail: from is inclusive and to is exclusive, so an entry on the boundary is in exactly one range', async () => {
+  await shared.query(
+    `INSERT INTO audit_log (crud_action, entity_id, agent_id, date_time)
+     VALUES ('Read', 'boundary-test', 'test:boundary', '2030-01-01T00:00:00Z')`,
+  );
+  const ids = async (query) => (await call(`${AUDIT}?targetId=boundary-test&${query}`)).body.items.length;
+  assert.equal(await ids('from=2029-12-31T00:00:00Z&to=2030-01-01T00:00:00Z'), 0); // to is exclusive
+  assert.equal(await ids('from=2030-01-01T00:00:00Z&to=2030-01-02T00:00:00Z'), 1); // from is inclusive
+  assert.equal(await ids('from=2029-12-31&to=2030-01-01'), 0); // a date alone is the start of that day
+});

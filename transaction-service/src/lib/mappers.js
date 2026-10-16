@@ -80,4 +80,21 @@ function transactionDetail(row) {
   };
 }
 
-module.exports = { iso, batchSummary, batchDetail, transactionItem, transactionDetail };
+/**
+ * One audit_log row. `timestamp` is already ISO 8601 UTC with microseconds (the query formats it,
+ * so the cursor can use it exactly). The before and after values are the stored text.
+ */
+function auditEntry(row) {
+  return {
+    logId: row.log_id,
+    action: row.crud_action,
+    timestamp: row.timestamp,
+    actorId: row.agent_id,
+    targetId: row.entity_id,
+    attributeName: row.attribute_name ?? null,
+    beforeValue: row.before_value ?? null,
+    afterValue: row.after_value ?? null,
+  };
+}
+
+module.exports = { iso, batchSummary, batchDetail, transactionItem, transactionDetail, auditEntry };

@@ -120,4 +120,4 @@ function parseListQuery(query, { enums = {}, uuids = [], dateRange = false } = {
   return { page, pageSize, offset: (page - 1) * pageSize, filters, from, to };
 }
 
-module.exports = { parseListQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE };
+module.exports = { parseListQuery, positiveInt, parseDate, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE };
