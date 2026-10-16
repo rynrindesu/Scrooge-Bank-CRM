@@ -3,7 +3,7 @@ Description: >-
   crm-compute. ECR repositories, ECS cluster on EC2 (2x t3.medium,
   ECS-optimised AL2023), capacity provider, ALB with HTTPS listener, one target
   group per service and routing table, WAF web ACL on the ALB,
-  app security groups and database access. Deploy with --role-arn crm-cfn-deploy and CAPABILITY_IAM.
+  app security groups and database access. Deploy with --role-arn crm-cfn-deploy and CAPABILITY_NAMED_IAM.
 
 Parameters:
   CertificateExport:
