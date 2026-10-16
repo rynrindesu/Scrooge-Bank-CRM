@@ -31,7 +31,13 @@ Parameters:
     Default: http://localhost:5173/
     Description: CRM entry page linked in invitations. Use the deployed frontend HTTPS URL for remote users.
     AllowedPattern: '(https://|http://localhost:)[^<>"\s\x27]+'
+  ProductionFrontendOrigin:
+    Type: String
+    Default: ''
+    Description: Optional HTTPS frontend origin; adds production redirects while retaining the existing development URLs.
+    AllowedPattern: '(^$|https://[A-Za-z0-9.-]+(:[0-9]+)?)'
 Conditions:
+  HasProductionFrontend: !Not [!Equals [!Ref ProductionFrontendOrigin, '']]
   HasRecoveryAudit: !Not [!Equals [!Ref RecoveryAuditFunctionArn, '']]
   ShouldCreateTaskPolicy: !Equals [!Ref CreateTaskPolicy, 'true']
 Resources:
@@ -103,8 +109,14 @@ Resources:
       AllowedOAuthFlows: [code]
       AllowedOAuthScopes: [openid, email, aws.cognito.signin.user.admin]
       SupportedIdentityProviders: [COGNITO]
-      CallbackURLs: [!Ref CallbackUrl]
-      LogoutURLs: [!Ref LogoutUrl]
+      CallbackURLs: !If
+        - HasProductionFrontend
+        - [!Ref CallbackUrl, !Sub '${ProductionFrontendOrigin}/auth/callback']
+        - [!Ref CallbackUrl]
+      LogoutURLs: !If
+        - HasProductionFrontend
+        - [!Ref LogoutUrl, !Sub '${ProductionFrontendOrigin}/']
+        - [!Ref LogoutUrl]
       ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
       AccessTokenValidity: 15
       IdTokenValidity: 15
