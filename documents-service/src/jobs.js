@@ -74,7 +74,41 @@ function createJobs({ storage, db = shared }) {
     return toJob(rows[0]);
   }
 
-  return { create, get };
+  /**
+   * GET /api/onboarding/jobs: the "Pending verification" dashboard list (IDT-95),
+   * e.g. ?status=ManualReview,ExtractionReady. Agents list only their own jobs
+   * (agentId defaults to them); Admins may list any agent's jobs, or everyone's.
+   * Oldest first, so the job that has waited longest is at the top.
+   */
+  async function list(actor, { statuses, agentId, page, pageSize }) {
+    if (actor.role !== 'Admin') {
+      if (agentId && agentId !== actor.userId)
+        throw new AppError('FORBIDDEN', 'Agents can only list their own onboarding jobs');
+      agentId = actor.userId;
+    }
+    const params = [];
+    const where = [];
+    if (agentId) where.push(`created_by = $${params.push(agentId)}`);
+    if (statuses) where.push(`status = ANY($${params.push(statuses)}::text[])`);
+    const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    // count(*) OVER () gives the total before LIMIT in the same query, so the
+    // page and totalItems come from one snapshot.
+    const { rows } = await db.query(
+      `SELECT *, count(*) OVER () AS total_items FROM onboarding_job ${filter}
+       ORDER BY created_at, job_id
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, pageSize, (page - 1) * pageSize],
+    );
+    let totalItems = rows.length ? Number(rows[0].total_items) : 0;
+    // A page past the end has no row to carry the total, so count it separately.
+    if (!rows.length && page > 1) {
+      const count = await db.query(`SELECT count(*)::integer AS total FROM onboarding_job ${filter}`, params);
+      totalItems = count.rows[0].total;
+    }
+    return { items: rows.map(toJob), page, pageSize, totalItems };
+  }
+
+  return { create, get, list };
 }
 
 module.exports = { createJobs, toJob };

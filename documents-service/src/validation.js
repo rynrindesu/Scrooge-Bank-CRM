@@ -2,6 +2,7 @@
 const { AppError } = require('@crm/shared');
 
 const DOC_TYPES = ['NRIC', 'Passport'];
+const STATUSES = ['Open', 'ExtractionPending', 'ManualReview', 'ExtractionReady', 'Confirmed', 'Discarded'];
 
 // Client fields (Feature 2) that an NRIC or passport doesn't provide, so the
 // agent types them in before uploading. The identity fields come from
@@ -52,4 +53,35 @@ function createJobInput(body) {
   return { docType: body.docType, manualFields: manualFields(body.manualFields) };
 }
 
-module.exports = { DOC_TYPES, MANUAL_FIELDS, invalid, uuid, createJobInput };
+/** STD-API-08 paging value: a positive integer up to `max`, or `fallback` when absent. */
+function pageNumber(value, field, fallback, max) {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) invalid(field, 'must be a positive integer');
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n > max) invalid(field, `must be at most ${max}`);
+  return n;
+}
+
+/**
+ * GET /api/onboarding/jobs query: ?status=ManualReview,ExtractionReady&agentId=&page=&pageSize=.
+ * status is a comma-separated list (as in the spec's dashboard call); omitted means every status.
+ */
+function listJobsQuery(query) {
+  for (const key of Object.keys(query))
+    if (!['status', 'agentId', 'page', 'pageSize'].includes(key)) invalid(key, 'is not a supported filter');
+  let statuses = null;
+  if (query.status !== undefined) {
+    if (typeof query.status !== 'string') invalid('status', 'must be given once, as a comma-separated list');
+    statuses = [...new Set(query.status.split(',').map((s) => s.trim()))];
+    for (const status of statuses)
+      if (!STATUSES.includes(status)) invalid('status', `must be a comma-separated list of ${STATUSES.join(', ')}`);
+  }
+  return {
+    statuses,
+    agentId: query.agentId === undefined ? null : uuid(query.agentId, 'agentId'),
+    page: pageNumber(query.page, 'page', 1, 1000000),
+    pageSize: pageNumber(query.pageSize, 'pageSize', 20, 100),
+  };
+}
+
+module.exports = { DOC_TYPES, STATUSES, MANUAL_FIELDS, invalid, uuid, createJobInput, listJobsQuery };
