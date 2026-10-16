@@ -623,6 +623,7 @@ Resources:
             Values:
               - /api/users*
               - /api/auth/*
+              - /api/user-audit
       Actions:
         - { Type: forward, TargetGroupArn: !Ref UserServiceTargetGroup }
 
