@@ -8,6 +8,7 @@ const {
   withTransaction, writeAudit, auditChanges,
 } = db;
 const { validateGoal, validateInteraction, validateTask, nextComplaintStatus } = require('./validation');
+const { getClientSnapshot } = require('./snapshot');
 
 const PAGE_SIZE_DEFAULT = 20;
 const PAGE_SIZE_MAX = 100;
@@ -287,6 +288,8 @@ function createApp({ database = db } = {}) {
     );
     res.json({ items: result.rows });
   }));
+
+  app.get('/api/clients/:clientId/snapshot', requireRole('Agent', 'Admin'), asyncHandler(getClientSnapshot));
 
   app.use(notFoundHandler());
   app.use(errorHandler());
