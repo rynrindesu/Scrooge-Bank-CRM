@@ -9,25 +9,10 @@ const { validateClientUpdate } = require('../src/clients/validation');
 const { maskAuditValue } = require('../src/clients/audit-mask');
 const { AGENT_A, auth, serve } = require('./helpers');
 const { fakeDb, applyUpdate } = require('./fake-db');
+const { CLIENT_ID, storedClient } = require('./client-fixtures');
 
-const CLIENT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const path = `/api/clients/${CLIENT_ID}`;
 const now = new Date('2026-10-13T12:00:00Z');
-
-function storedClient(overrides = {}) {
-  return {
-    clientId: CLIENT_ID, fullName: 'Example Client', assignedAgentId: AGENT_A,
-    email: 'old@example.test', phoneNumber: '+6591112222', status: 'Active',
-    verificationStatus: 'Verified', createdAt: '2026-01-01T00:00:00.000Z',
-    firstName: null, lastName: null, createdBy: AGENT_A, onboardingJobId: null,
-    identityType: 'NRIC', identityNumber: 'S1234567D', dateOfBirth: '1990-01-02',
-    gender: 'Female', countryOfBirth: null, nationality: null, address: '123 Example Road',
-    city: 'Singapore', state: 'Singapore', country: 'Singapore', postalCode: '123456',
-    employmentStatus: 'Student', occupation: null, employerName: null,
-    sourceOfIncome: 'Family Support', annualIncomeBracket: 'Below SGD 30,000',
-    updatedAt: '2026-01-01T00:00:00.000Z', ...overrides
-  };
-}
 
 // Answers the update's locked read and UPDATE like PostgreSQL would for one client row.
 function clientDb(row = storedClient(), { failUpdate } = {}) {

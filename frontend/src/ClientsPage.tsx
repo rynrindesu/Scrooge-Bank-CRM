@@ -5,6 +5,8 @@ import * as clientApi from './api/clients.js'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
 import { EditClientForm } from './EditClientForm'
+import { ReasonDialog } from './ReasonDialog'
+import { canManageClient } from './client-actions.js'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -27,6 +29,7 @@ type ClientProfile = ClientSummary & {
   address: string; city: string; state: string; country: string; postalCode: string
   employmentStatus: string; occupation: string | null; employerName: string | null
   sourceOfIncome: string; annualIncomeBracket: string; identityType: string; identityNumber: string
+  deactivationReason: string | null
 }
 type ClientPage = { items: ClientSummary[]; page: number; pageSize: number; totalItems: number }
 const PAGE_SIZE = 20
@@ -140,7 +143,7 @@ function ClientList({ api, page, onPage, onSelect, onRetry, onCreate }: { api: t
 }
 
 function Status({ status }: { status: ClientSummary['status'] }) {
-  return <Badge tone={status === 'Active' ? 'signal' : 'neutral'}>{status === 'Deactivated' ? 'Deleted' : status}</Badge>
+  return <Badge tone={status === 'Active' ? 'signal' : 'neutral'}>{status}</Badge>
 }
 function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return <div role="alert" className="p-5 space-y-3"><p className="text-sm text-danger">{message}</p><Button onClick={onRetry}>Retry</Button></div>
@@ -155,8 +158,9 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
   const { data: client, error, loading } = useClientResource<ClientProfile>(load)
   const [showDetails, setShowDetails] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [deactivating, setDeactivating] = useState(false)
   // Hidden for other roles and states; the API enforces the same rules.
-  const canEdit = agent.role === 'agent' && client?.status === 'Active'
+  const canEdit = canManageClient(agent, client)
   useEffect(() => {
     if (!showDetails) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowDetails(false) }
@@ -171,18 +175,18 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
     {error && <LoadError message={error} onRetry={onRetry} />}
     {client && editing && <EditClientForm client={client} api={api} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRetry() }} />}
     {client && !editing && <>
-      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button>{canEdit && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Edit</Button>}<Button size="sm" variant="danger" disabled>Delete</Button></div>}>
+      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button>{canEdit && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Edit</Button>}{canEdit && <Button size="sm" variant="danger" onClick={() => setDeactivating(true)}>Deactivate</Button>}</div>}>
         <div className="p-5">
           <div className="flex items-start gap-4">
             <div className="w-16 h-16 shrink-0 border border-line bg-panel-2 flex items-center justify-center font-mono text-xl font-semibold text-signal">{initials}</div>
             <div className="min-w-0"><h1 className="text-2xl font-mono font-semibold text-fg break-words">{client.fullName}</h1>
               <div className="font-mono text-[11px] text-fg-dim mt-1">Relationship agent: {agent.name} · onboarded {dateText(client.createdAt)}</div>
               <div className="flex flex-wrap gap-2 mt-2"><Status status={client.status} /><Badge tone={client.verificationStatus === 'Verified' ? 'signal' : client.verificationStatus === 'Rejected' ? 'danger' : 'amber'}>{client.verificationStatus}</Badge></div>
+              {client.status === 'Deactivated' && client.deactivationReason && <p className="mt-2 text-xs text-fg-dim break-words whitespace-pre-line"><span className="font-mono uppercase tracking-[0.12em] text-fg-faint">Deactivation reason · </span>{client.deactivationReason}</p>}
               <div className="font-mono text-[11px] text-fg-faint mt-3">Churn Risk · Not available yet</div>
             </div>
           </div>
           <div className="mt-4"><Details client={client} personalOnly /></div>
-          <p className="mt-3 text-xs text-fg-faint">Deletion is not available yet.</p>
         </div>
       </Panel>
       <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agentId={agent.id} api={api} />
@@ -191,6 +195,10 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
           <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim">{title} <span className="text-fg-faint">—</span></h2><p className="mt-5 font-mono text-[11px] text-fg-faint">Not available yet</p>
         </section>)}
       </div>
+      {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
+        explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}
+        onConfirm={reason => api.deactivateClient(client.clientId, reason)}
+        onDone={() => { setDeactivating(false); onRetry() }} onClose={() => setDeactivating(false)} />}
       {showDetails && <Modal title={`Client Details · ${client.fullName}`} onClose={() => setShowDetails(false)} wide centered viewport>
         <Details client={client} />
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setShowDetails(false)}>Close</Button>{canEdit && <Button variant="primary" onClick={() => { setShowDetails(false); setEditing(true) }}>Edit</Button>}</div>

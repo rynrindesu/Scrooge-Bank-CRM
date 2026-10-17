@@ -40,6 +40,7 @@ const PROFILE_COLUMNS = `
   employer_name AS "employerName",
   source_of_income AS "sourceOfIncome",
   annual_income_bracket AS "annualIncomeBracket",
+  deactivation_reason AS "deactivationReason",
   updated_at AS "updatedAt"
 `;
 
@@ -268,6 +269,50 @@ function createClients(db = shared, storage = createDocumentStorage()) {
         }
     }
 
+    async function deactivateClient({ agentId, clientId, reason }) {
+        try {
+            return await db.withTransaction(async (tx) => {
+                const { rows } = await tx.query(
+                    `SELECT ${PROFILE_COLUMNS}
+         FROM clients.client
+         WHERE client_id = $1 AND assigned_agent_id = $2
+         FOR UPDATE`,
+                    [clientId, agentId],
+                );
+                const before = rows[0];
+                if (!before)
+                    throw new shared.AppError("NOT_FOUND", "Client not found");
+                if (before.status === "Deactivated")
+                    throw new shared.AppError(
+                        "INVALID_STATE",
+                        "This client is already deactivated.",
+                    );
+                // Retained, not deleted: the agent's active list filters on status.
+                const updated = await tx.query(
+                    `UPDATE clients.client
+         SET status = 'Deactivated', deactivation_reason = $2
+         WHERE client_id = $1 RETURNING ${PROFILE_COLUMNS}`,
+                    [clientId, reason],
+                );
+                const after = updated.rows[0];
+                await shared.auditChanges(tx, {
+                    entityId: clientId,
+                    agentId,
+                    before,
+                    after,
+                    fields: ["status", "deactivationReason"],
+                });
+                return after;
+            });
+        } catch (error) {
+            if (error instanceof shared.AppError) throw error;
+            throw new shared.AppError(
+                "DEPENDENCY_UNAVAILABLE",
+                "Deactivation could not be confirmed. Reload the client and try again.",
+            );
+        }
+    }
+
     async function createManual({
         agentId,
         idempotencyKey,
@@ -479,6 +524,7 @@ function createClients(db = shared, storage = createDocumentStorage()) {
         listAssigned,
         getAssigned,
         updateClient,
+        deactivateClient,
         createManual,
         createAccount,
         listAccounts,

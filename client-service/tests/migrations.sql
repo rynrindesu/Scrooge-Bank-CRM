@@ -1,4 +1,4 @@
--- SQL integration checks for a disposable database after shared setup + migration 001 applied as clients_svc.
+-- SQL integration checks for a disposable database after shared setup + all migrations applied as clients_svc.
 -- Run with psql -X -v ON_ERROR_STOP=1 -f this-file.sql as its test administrator.
 -- Test data and helper functions are rolled back. Never target shared/live data.
 \set ON_ERROR_STOP on
@@ -165,7 +165,8 @@ BEGIN
     PERFORM pg_temp.expect_error('DELETE FROM clients.audit_log', '42501');
     PERFORM pg_temp.expect_error('TRUNCATE clients.audit_log', '42501');
     PERFORM pg_temp.expect_error('DELETE FROM clients.client', 'P1001');
-    PERFORM pg_temp.expect_error('TRUNCATE clients.client, clients.client_document', 'P1001');
+    -- account references client, so it must be listed for the trigger (not the FK) to answer.
+    PERFORM pg_temp.expect_error('TRUNCATE clients.client, clients.client_document, clients.account', 'P1001');
 
     -- Failed audit insert must roll back the client inserted in the same unit.
     BEGIN
@@ -269,6 +270,25 @@ BEGIN
     RAISE NOTICE 'Document SQL integration checks passed';
 END;
 $document_tests$;
+
+-- 002: deactivation keeps the row and requires a 1-500 character reason.
+DO $deactivation_tests$
+DECLARE target UUID;
+BEGIN
+    target := pg_temp.new_client('{"email":"deactivation@example.invalid"}');
+    PERFORM pg_temp.expect_error(format(
+        'UPDATE clients.client SET status = %L WHERE client_id = %L', 'Deactivated', target), '23514');
+    PERFORM pg_temp.expect_error(format(
+        'UPDATE clients.client SET status = %L, deactivation_reason = %L WHERE client_id = %L',
+        'Deactivated', '   ', target), '23514');
+    PERFORM pg_temp.expect_error(format(
+        'UPDATE clients.client SET status = %L, deactivation_reason = %L WHERE client_id = %L',
+        'Deactivated', repeat('x', 501), target), '23514');
+    UPDATE clients.client SET status = 'Deactivated', deactivation_reason = 'Moved overseas'
+        WHERE client_id = target;
+    RAISE NOTICE 'Deactivation SQL checks passed';
+END;
+$deactivation_tests$;
 RESET ROLE;
 
 -- The retention trigger also rejects deletion by the administrator.

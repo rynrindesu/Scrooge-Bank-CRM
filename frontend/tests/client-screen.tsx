@@ -37,6 +37,13 @@ function Fixture() {
       edits.set(clientId, { ...edits.get(clientId), ...changes })
       return { clientId, ...changes }
     },
+    async deactivateClient(clientId: string, reason: string) {
+      setCalls(previous => [...previous, 'DEACTIVATE'])
+      await delay(300)
+      if (scenario === 'already deactivated') throw Object.assign(new Error('This client is already deactivated.'), { status: 409, code: 'INVALID_STATE' })
+      edits.set(clientId, { ...edits.get(clientId), status: 'Deactivated', deactivationReason: reason })
+      return { clientId, status: 'Deactivated', deactivationReason: reason }
+    },
     async createClient(input: Record<string, any>, _file: File | null, key: string) {
       if (!_file) throw Object.assign(new Error('Select an identity document.'), { status: 400 })
       setCalls(previous => [...previous, `CREATE key=${key}`])
@@ -72,7 +79,7 @@ function Fixture() {
       if (scenario === 'list error') throw new Error('fixture failure')
       if (scenario === 'expired') throw Object.assign(new Error('expired'), { status: 401 })
       if (scenario === 'empty') return { items: [], page, pageSize, totalItems: 0 }
-      const all = [...created.values(), ...clients].filter(client => client.status === 'Active')
+      const all = [...created.values(), ...clients].map(client => ({ ...client, ...edits.get(client.clientId) })).filter(client => client.status === 'Active')
       const offset = (page - 1) * pageSize
       return { items: all.slice(offset, offset + pageSize), page, pageSize, totalItems: all.length }
     },
@@ -96,7 +103,7 @@ function Fixture() {
     <div className="border-b border-amber p-3 text-xs space-y-2">
       <p>SCREEN TEST · Synthetic fixtures only · No backend or AWS calls</p>
       <label>Scenario <select aria-label="Scenario" value={scenario} className="bg-panel border border-line p-1" onChange={event => { setScenario(event.target.value); setVersion(value => value + 1); setCalls([]) }}>
-        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response', 'duplicate update'].map(value => <option key={value}>{value}</option>)}
+        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response', 'duplicate update', 'already deactivated'].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <button className="ml-4 underline" onClick={() => { setVersion(value => value + 1); setCalls([]) }}>Reset screen</button>
       <output className="block" aria-label="Request trace">{calls.join(' | ') || 'No requests'}</output>

@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
-import { listClients, getClient, updateClient, createClient, createAccount, listAccounts } from '../src/api/clients.js';
+import { listClients, getClient, updateClient, deactivateClient, createClient, createAccount, listAccounts } from '../src/api/clients.js';
 
 let calls;
 const tokens = { accessToken: 'agent-token', refreshToken: 'refresh-token', expiresIn: 900, user: { userId: 'agent-a' } };
@@ -221,4 +221,14 @@ test('client update sends only the given changes with PUT and surfaces API error
     await assert.rejects(updateClient('id', { email: 'x' }), { status: 400, code: 'VALIDATION_FAILED', details: [{ field: 'email', issue: 'Enter a valid email address.' }] });
     auth.clearSession();
     await assert.rejects(updateClient('id', { city: 'Jurong' }), { status: 401 });
+});
+test('client deactivation sends the reason with PUT to the deactivate route', async () => {
+    await signIn();
+    stubFetch({ clientId: 'id', status: 'Deactivated', deactivationReason: 'Moved' });
+    assert.equal((await deactivateClient('id/x', 'Moved')).status, 'Deactivated');
+    assert.equal(calls[0].url, 'http://localhost:3002/api/clients/id%2Fx/deactivate');
+    assert.equal(calls[0].method, 'PUT');
+    assert.equal(calls[0].body, JSON.stringify({ reason: 'Moved' }));
+    globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'INVALID_STATE', message: 'This client is already deactivated.' } }) });
+    await assert.rejects(deactivateClient('id', 'Again'), { status: 409, code: 'INVALID_STATE', message: 'This client is already deactivated.' });
 });

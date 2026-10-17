@@ -102,7 +102,7 @@ test('client GET endpoints against PostgreSQL as clients_svc', {
   });
 
   await t.test('deactivated clients are excluded from both items and totalItems', async () => {
-    await pool.query("UPDATE clients.client SET status='Deactivated' WHERE client_id = ANY($1)", [[ids[0], ids[2]]]);
+    await pool.query("UPDATE clients.client SET status='Deactivated', deactivation_reason='Test deactivation' WHERE client_id = ANY($1)", [[ids[0], ids[2]]]);
     try {
       const result = await call('/api/clients');
       assert.equal(result.status, 200);
@@ -407,7 +407,7 @@ test('account creation and listing against PostgreSQL', {
       verificationStatus: ['Pending', 'Rejected'].includes(state) ? state : 'Verified', source: 'ManualUpload'
     }));
   }
-  await pool.query("UPDATE clients.client SET status='Deactivated' WHERE client_id=$1", [ids.Deactivated]);
+  await pool.query("UPDATE clients.client SET status='Deactivated', deactivation_reason='Test deactivation' WHERE client_id=$1", [ids.Deactivated]);
   const call = await serve(t, createApp({ ...auth, db }));
   const payload = { type: 'Savings', currency: 'SGD', branchId: 'BR-012' };
   const post = (clientId, key = randomUUID(), body = payload, token = 'agentA') => call(`/api/clients/${clientId}/accounts`, token, 'POST', {

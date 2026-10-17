@@ -158,6 +158,20 @@ function checkClientUpdate(record, changes) {
   if (['employmentStatus', 'occupation', 'employerName'].some(field => field in changes)) checkEmployment(record);
 }
 
+// Deactivation and account closure take { reason }, kept in the record and the audit.
+function validateReason(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid('reason', 'A reason is required.');
+  for (const field of Object.keys(raw)) {
+    if (field !== 'reason') invalid(field, 'This field is not accepted.');
+  }
+  if (typeof raw.reason !== 'string' || !raw.reason.trim()) invalid('reason', 'A reason is required.');
+  const reason = raw.reason.trim();
+  if (reason.length > 500) invalid('reason', 'Enter a reason of 500 characters or fewer.');
+  // Line breaks are allowed in a written reason; other control characters are not.
+  if (/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]/.test(reason)) invalid('reason', 'Remove control characters from the reason.');
+  return reason;
+}
+
 function validateAccountInput(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid('payload', 'Account details are required.');
   for (const field of Object.keys(raw)) {
@@ -172,5 +186,5 @@ function validateAccountInput(raw) {
 
 module.exports = {
   choices, editableFields, validateClientInput, validateClientUpdate, checkClientUpdate,
-  validateAccountInput
+  validateReason, validateAccountInput
 };

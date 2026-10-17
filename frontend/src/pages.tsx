@@ -686,7 +686,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           <div className="flex gap-2">
             <Button size="sm" variant="ghost" onClick={() => setDetailsMode('view')}>View Full Details</Button>
             {canEdit && <Button size="sm" variant="ghost" onClick={() => setDetailsMode('edit')}>Edit</Button>}
-            {canEdit && client.status !== 'Deactivated' && <Button size="sm" variant="danger" onClick={() => setConfirmDeleteClient(true)}>Delete</Button>}
+            {canEdit && client.status !== 'Deactivated' && <Button size="sm" variant="danger" onClick={() => setConfirmDeleteClient(true)}>Deactivate</Button>}
           </div>
         }>
           <div className="p-5">
@@ -700,7 +700,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
                   </div>
                   {/* Sits on the right of the header; contents are left-aligned within it */}
                   <div className="flex flex-col items-start gap-1.5">
-                    <Badge tone={client.status === 'Active' ? 'signal' : 'neutral'}>{client.status === 'Deactivated' ? 'Deleted' : client.status}</Badge>
+                    <Badge tone={client.status === 'Active' ? 'signal' : 'neutral'}>{client.status}</Badge>
                     {/* Churn risk summary — the full analysis lives on the Churn Risk page */}
                     {risk && !deactivated && (
                       <div className="mt-2 flex flex-col items-start gap-1 text-left">
@@ -1039,9 +1039,9 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
       {showLog && <Modal title={`Log Interaction · ${client.id}`} onClose={() => { setShowLog(false); setLogGoalId(null) }} wide centered><LogInteractionForm clients={[client]} presetGoalId={logGoalId} onSubmit={(d, goal) => { logInteraction(d, goal); setShowLog(false); setLogGoalId(null) }} /></Modal>}
       {confirmDeleteClient && (
         <ConfirmDialog
-          title="Delete Client"
-          message={`Delete ${client.firstName} ${client.lastName}? This cannot be undone. The profile, accounts and history are retained for audit purposes.`}
-          confirmLabel="Delete Client"
+          title="Deactivate Client"
+          message={`Deactivate ${client.firstName} ${client.lastName}? They will be removed from the active list. The profile, accounts and history are kept for records.`}
+          confirmLabel="Deactivate Client"
           destructive
           onClose={() => setConfirmDeleteClient(false)}
           onConfirm={() => { setConfirmDeleteClient(false); deleteClient(client.id) }}

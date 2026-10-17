@@ -103,8 +103,8 @@ the current backend only accepts Agents.
   It uses `POST /api/clients` and opens the saved profile only after a confirmed
   response. The Agent must review the details and any attached document before submitting.
 - Accounts, automated onboarding, document viewing, goals, interactions, tasks,
-  transactions, case summaries and churn risk retain placeholders. Review and
-  Delete remain disabled. Unavailable counts are dashes, not fabricated zeroes.
+  transactions, case summaries and churn risk retain placeholders. Review remains
+  disabled. Unavailable counts are dashes, not fabricated zeroes.
 - Edit (Agents, Active clients only) opens `src/EditClientForm.tsx`; see below.
 - Empty, loading, retry, inaccessible-profile and expired-session states are
   explicit. Navigation cancels requests and ignores late responses. Returning
@@ -169,6 +169,16 @@ enabled once something changes and sends only the changed fields (computed in
 reloads from the API; Cancel discards the changes. Validation issues appear under
 their fields, a duplicate email/phone message appears on both contact fields, and
 other 400/409 messages appear at the top of the form.
+
+### Deactivating a client
+
+There is no client delete. Deactivate (Agents, Active clients only) opens
+`ReasonDialog.tsx`, which explains that the client leaves the active list but is
+kept for records, and requires a reason of up to 500 characters with a live count.
+Confirm stays disabled until a reason is entered and while the request is in flight.
+On success the profile reloads, showing the Deactivated badge and the reason, and
+Edit and Deactivate are hidden. API messages for 400/409 stay inside the dialog.
+Visibility rules and dialog error handling live in `src/client-actions.js`.
 
 ### Manual client creation
 

@@ -1,0 +1,28 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { REASON_MAX, canManageClient, reasonFailure, reasonReady } from '../src/client-actions.js';
+
+const agent = { id: 'a', role: 'agent' };
+
+test('Edit and Deactivate are shown only to Agents on Active clients', () => {
+    assert.equal(canManageClient(agent, { status: 'Active' }), true);
+    assert.equal(canManageClient(agent, { status: 'Deactivated' }), false);
+    assert.equal(canManageClient({ role: 'admin' }, { status: 'Active' }), false);
+    assert.equal(canManageClient({ role: 'root_admin' }, { status: 'Active' }), false);
+    assert.equal(canManageClient(agent, null), false);
+});
+
+test('confirm stays disabled until a non-blank reason within 500 characters is entered', () => {
+    assert.equal(REASON_MAX, 500);
+    for (const reason of ['', '   ', undefined, 'x'.repeat(501)]) assert.equal(reasonReady(reason), false, String(reason));
+    for (const reason of ['x', '  Moved overseas  ', 'x'.repeat(500)]) assert.equal(reasonReady(reason), true);
+});
+
+test('reason dialog failures show the API message, the reason issue, or the unavailable text', () => {
+    assert.equal(reasonFailure({ status: 409, code: 'INVALID_STATE', message: 'This client is already deactivated.' }), 'This client is already deactivated.');
+    assert.equal(reasonFailure({ status: 400, message: 'Check the highlighted fields.', details: [{ field: 'reason', issue: 'A reason is required.' }] }), 'A reason is required.');
+    assert.equal(reasonFailure({ status: 400, message: 'Check the highlighted fields.', details: [] }), 'Check the highlighted fields.');
+    assert.equal(reasonFailure({ status: 503 }, 'Try later.'), 'Try later.');
+    assert.equal(reasonFailure({ status: 404 }), 'This client is no longer assigned to you.');
+    assert.match(reasonFailure(new Error('network')), /could not be confirmed/);
+});

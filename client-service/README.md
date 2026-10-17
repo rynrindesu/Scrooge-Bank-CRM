@@ -22,7 +22,10 @@ Client Service owns five tables in the `clients` schema:
 | `audit_log` | Records of client-related actions |
 
 Migration `001_clients.sql` creates the client, document metadata, retry-result
-and account tables, together with their retention triggers.
+and account tables, together with their retention triggers. Migration
+`002_client_deactivation.sql` adds `client.deactivation_reason` (1–500 characters),
+required whenever `status = 'Deactivated'`. Apply migrations in number order as
+`clients_svc`, each in a transaction.
 Shared schema setup creates the audit table. The upload/onboarding
 workflow and its confirmation contract still need to be agreed with Documents Service.
 
@@ -208,6 +211,22 @@ four digits; `dateOfBirth` and `postalCode` are hidden). Employment and income
 values are recorded as-is. A request that changes nothing returns 200 with the
 client and writes no audit rows. Success returns 200 with the updated profile.
 
+### Client deactivation
+
+`PUT /api/clients/:clientId/deactivate` takes JSON `{ "reason": "..." }`. Only the
+client's assigned Agent may call it (another Agent's client returns 404; Admins get 403).
+The reason is trimmed and must be 1–500 characters; line breaks are allowed, other
+control characters and extra fields are rejected with 400. An already deactivated
+client returns 409 `INVALID_STATE`.
+
+The client row is locked and set to `status = 'Deactivated'` with its
+`deactivationReason`; nothing is deleted. Two `Update` audit rows (`status` and
+`deactivationReason`, with before/after values) commit in the same transaction.
+Success returns 200 with the updated profile. A deactivated client leaves the
+Agent's `GET /api/clients` list, which only returns Active clients, but
+`GET /api/clients/:clientId` still returns it (with `deactivationReason`). It can no
+longer be updated or have accounts opened.
+
 ### Account creation and listing
 
 `POST /api/clients/:clientId/accounts` accepts JSON and an `Idempotency-Key` UUID
@@ -324,16 +343,18 @@ npm test --workspace client-service
 The default run checks HTTP authentication, roles, client/file validation and S3
 retry behaviour using simulated credentials/storage; it does not call Cognito or AWS.
 
-The PostgreSQL test additionally requires a fresh disposable database named
-`clients_api_test`, with shared setup and migration `001` applied as `clients_svc`, accessible through
+The PostgreSQL tests additionally require a fresh disposable database named
+`clients_api_test`, with shared setup and all migrations applied as `clients_svc`, accessible through
 a private Unix socket at `/tmp/crm-client-api.<suffix>` on port 55440. Set
 `CLIENT_TEST_SOCKET` to that directory when running the same command. It inserts
 test fixtures as `clients_svc`; never use a project database. Without the socket
-setting, this integration test is explicitly skipped.
+setting, these integration tests are explicitly skipped. The integration files share
+one database and some check exact counts, so run them one file at a time
+(`node --test --test-concurrency=1 tests/*.integration.test.js` in `client-service`).
 
 Run `client-service/tests/migrations.sql` against that disposable database as
 its test administrator using `psql -X -v ON_ERROR_STOP=1 -f
 client-service/tests/migrations.sql` with the same connection settings. It
-requires migration `001` and rolls back its fixtures. It checks client and
+requires all migrations and rolls back its fixtures. It checks client and
 document constraints, retention triggers, audit-table permissions, and transaction rollback when a
 document or audit insert fails. These tests do not upload files or call AWS.

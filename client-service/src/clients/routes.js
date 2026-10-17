@@ -10,6 +10,11 @@ function createClientsRouter(controller) {
     router.get("/", shared.requireRole("Agent"), controller.list);
     router.get("/:clientId", shared.requireRole("Agent"), controller.get);
     router.put("/:clientId", shared.requireRole("Agent"), controller.update);
+    router.put(
+        "/:clientId/deactivate",
+        shared.requireRole("Agent"),
+        controller.deactivate,
+    );
     router.get(
         "/:clientId/accounts",
         shared.requireRole("Agent"),

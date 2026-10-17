@@ -9,6 +9,7 @@ const { submissionKey } = require("../middleware/idempotency");
 const {
     validateClientInput,
     validateClientUpdate,
+    validateReason,
     validateAccountInput,
 } = require("./validation");
 const { validateDocument } = require("../documents/service");
@@ -36,6 +37,22 @@ function createClientsController(service) {
                 agentId: req.user.userId,
                 clientId,
                 changes,
+            }),
+        );
+    }
+
+    async function deactivate(req, res) {
+        if (Object.keys(req.query).length)
+            invalid("query", "Query parameters are not accepted.");
+        if (!req.is("application/json"))
+            invalid("payload", "Submit the reason as application/json.");
+        const clientId = clientIdParameter(req.params.clientId).toLowerCase();
+        const reason = validateReason(req.body);
+        res.json(
+            await service.deactivateClient({
+                agentId: req.user.userId,
+                clientId,
+                reason,
             }),
         );
     }
@@ -94,7 +111,15 @@ function createClientsController(service) {
         res.status(201).json(result);
     }
 
-    return { list, get, update, create, listAccounts, createAccount };
+    return {
+        list,
+        get,
+        update,
+        deactivate,
+        create,
+        listAccounts,
+        createAccount,
+    };
 }
 
 module.exports = { createClientsController };
