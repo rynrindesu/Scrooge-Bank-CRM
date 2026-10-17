@@ -8,7 +8,7 @@ const {
   withTransaction, writeAudit, auditChanges,
 } = db;
 const { validateGoal, validateInteraction, validateTask, nextComplaintStatus } = require('./validation');
-const { getClientSnapshot } = require('./snapshot');
+const { createSnapshotHandler } = require('./snapshot');
 
 const PAGE_SIZE_DEFAULT = 20;
 const PAGE_SIZE_MAX = 100;
@@ -88,13 +88,14 @@ function defaultDueDate() {
   return date.toISOString().slice(0, 10);
 }
 
-function createApp({ database = db } = {}) {
+function createApp({ database = db, authOptions = {} } = {}) {
   const app = express();
   app.use(cors());
   app.use(requestId());
   app.get('/health', health());
   app.use(express.json());
   app.use(authenticate({
+    ...authOptions,
     serviceRoutes: [
       { method: 'POST', path: '/api/tasks' },
       { method: 'POST', path: '/api/interactions/complaint-counts' },
@@ -289,7 +290,7 @@ function createApp({ database = db } = {}) {
     res.json({ items: result.rows });
   }));
 
-  app.get('/api/clients/:clientId/snapshot', requireRole('Agent', 'Admin'), asyncHandler(getClientSnapshot));
+  app.get('/api/clients/:clientId/snapshot', requireRole('Agent', 'Admin'), asyncHandler(createSnapshotHandler(database)));
 
   app.use(notFoundHandler());
   app.use(errorHandler());
