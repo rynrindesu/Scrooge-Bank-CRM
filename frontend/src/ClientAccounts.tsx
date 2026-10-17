@@ -53,10 +53,11 @@ export function ClientAccounts({ client, agentId, api = clientApi }: {
     sending.current = true; setBusy(true); setError(''); setNotice('')
     let attempt: Draft | undefined
     try {
-      attempt = prepareAccountCreation(agentId, client.clientId, input)
-      setDraft(attempt); setInput(attempt.input)
-      const result = await api.createAccount(client.clientId, attempt.input, attempt.key)
-      clearAccountCreation(agentId, client.clientId, attempt.key)
+      const prepared: Draft = prepareAccountCreation(agentId, client.clientId, input)
+      attempt = prepared
+      setDraft(prepared); setInput(prepared.input)
+      const result = await api.createAccount(client.clientId, prepared.input, prepared.key)
+      clearAccountCreation(agentId, client.clientId, prepared.key)
       if (!active.current) return
       setDraft(null); setInput(initialInput); setShowForm(false)
       setNotice(`Account ${result.accountId} opened successfully.`)

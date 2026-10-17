@@ -49,7 +49,18 @@ npm install
 npm run dev --workspace frontend
 ```
 
-Create a local `frontend/.env` from `.env.example` when connecting to backend services. Only public `VITE_` values belong in this file.
+Create `frontend/.env` from `.env.example`. The default User Service address is the deployed API:
+
+```dotenv
+VITE_API_URL=https://api.itsag3t1.com
+# VITE_API_URL=http://localhost:3001
+```
+
+To use a local User Service, comment out the deployed address and uncomment the
+localhost address. Keep only one `VITE_API_URL` active. Restart Vite after changing
+it, or rebuild and redeploy the frontend for a hosted website. When a local
+frontend calls AWS, its localhost origin also needs matching backend CORS and
+Cognito redirect settings. Only public `VITE_` values belong in this file.
 
 ## Production build
 
