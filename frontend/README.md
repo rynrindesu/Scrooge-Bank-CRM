@@ -1,6 +1,6 @@
 # CRM Frontend
 
-This is the React/Vite frontend for Scrooge Global Bank CRM. Login, session refresh, logout, **Admin Management**, **Agent Management**, **My Profile** and **Audit Trail** use the real user-service API. The dashboard and other screens still use the Figma prototype store.
+This is the React/Vite frontend for Scrooge Global Bank CRM. Login, session refresh, logout, **Admin Management**, **Agent Management**, **My Profile** and **Audit Trail** use the real user-service API. The Agent client list and profile now use Client Service. The dashboard and other unfinished screens still use the Figma prototype store.
 
 ## User management
 
@@ -82,10 +82,112 @@ aws cloudfront create-invalidation --distribution-id <distribution-id> --paths /
 
 The S3 bucket is private. CloudFront reads it through Origin Access Control. The CloudFormation stack also maps 403 and 404 responses to `index.html` so client-side routes survive a browser refresh.
 
-## Client visibility (10 October permission update)
+## Client list and profile
 
-Agents see only clients whose immutable `createdBy` matches their signed-in user ID. Assignment (`agentId`) no longer grants visibility. Manual and document-assisted creation both stamp the signed-in creator; updates cannot change it. The shared view also filters related accounts, transactions, documents, risk, tasks, goals and summaries. Admin client visibility remains unchanged.
+`src/ClientsPage.tsx` keeps the Figma client table, profile header and grouped
+full-details dialog. `pages.tsx` re-exports it for the existing navigation.
+The API returns only the signed-in Agent's assigned clients; original creation
+history does not grant access. Admin client access remains a placeholder because
+the current backend only accepts Agents.
 
-Prototype data is preserved across reloads. Legacy saved clients without a recorded creator are hidden from Agents; do not infer their original creator from their current assignment. Admins can still view them.
+- `src/api/clients.js` calls Client Service using the existing in-memory login
+  session from `src/api/users.js`. No client records or tokens are added to
+  browser storage by these screens.
+- Lists use server pagination (20 rows), with search restricted to the current
+  page's full name, ID and email. No total portfolio count is inferred.
+- Every profile opening calls `GET /api/clients/:clientId`. The backend records
+  the Read audit before responding; the UI does not add a prototype audit entry.
+- Full name is authoritative. Optional first/last names, nationality and country
+  of birth display a dash when absent. Birth dates retain their calendar day.
+- New Client opens `src/NewClientForm.tsx` for manual entry with an optional identity file.
+  It uses `POST /api/clients` and opens the saved profile only after a confirmed
+  response. The Agent must review the details and any attached document before submitting.
+- Accounts, automated onboarding, document viewing, goals, interactions, tasks,
+  transactions, case summaries and churn risk retain placeholders. Review, Edit
+  and Delete remain disabled. Unavailable counts are dashes, not fabricated zeroes.
+- Empty, loading, retry, inaccessible-profile and expired-session states are
+  explicit. Navigation cancels requests and ignores late responses. Returning
+  to the list reloads current assignment rather than reusing a cached profile.
 
-This is a UI rule for browser-stored prototype client data, not server-side isolation. No client-service backend exists in this repo yet. Its API must set `created_by` from the verified caller, preserve it across reassignment, and enforce this filter on every client/detail/related-record endpoint before real client data is used. The user-service's all-Agent read rule and creator-only edit/disable rule are enforced by the backend now.
+The older prototype views elsewhere in the app are not connected to Client
+Service by this change. Their sample clients must not be treated as API data.
+
+### Local connection
+
+Use these public frontend settings (also in `.env.example`):
+
+```dotenv
+VITE_API_URL=http://localhost:3001
+VITE_CLIENT_API_URL=http://localhost:3002
+```
+
+Restart Vite after changing environment values. Start the configured User Service
+and Client Service in separate terminals, then start the frontend, from the repo
+root:
+
+```sh
+npm run dev --workspace user-service
+npm run dev --workspace client-service
+npm run dev --workspace frontend
+```
+
+Each command stays running in its own terminal. Client Service still requires
+its local database/schema and Cognito/service settings; see
+`../client-service/README.md`. Set its `CORS_ALLOWED_ORIGINS` to the exact frontend
+origin, normally `http://localhost:5173`. `localhost` and `127.0.0.1` are different
+origins. Neither frontend setting synchronizes local data with Aurora.
+
+### Validation
+
+```sh
+node --test frontend/tests/*.test.js
+npm run build --workspace frontend
+```
+
+For isolated browser checks with Vite running, open
+`/tests/client-screen.html`. Its banner identifies synthetic fixtures; it makes
+no backend/AWS calls. It exercises the actual screen component through an
+injected test API and is not an entry point in the production build.
+
+Checked through computer use: next/previous pages, current-page search,
+full-details dialog without another profile request, nullable identity fields,
+visible disabled actions, empty lists, list/profile errors and retry, reassigned
+client 404, expired session 401, Admin placeholder with no API call, and leaving
+a slow profile request without displaying its late result. Existing API/auth
+tests verify token reuse, refresh, cancellation and late-session rejection.
+Live Cognito-to-local-backend operation still requires a configured environment.
+
+### Manual client creation
+
+`NewClientForm.tsx` groups personal, contact/address, employment/income and identity
+fields. Full name is required; split names remain optional. Passport nationality
+and employed/self-employed occupation and employer are conditionally required.
+Document upload is optional: no file saves a Pending client without calling S3.
+With a reviewed file the client is Verified. Expiry appears only when a file is
+selected and is required for passports. Files are JPEG, PNG or PDF up to 5 MiB. The backend independently validates
+every field and derives the Agent identity, file metadata and storage address.
+
+`src/api/clients.js` builds FormData with `payload` JSON and an optional `document` file.
+`authenticatedUpload` in `src/api/users.js` uses the current in-memory token and
+refresh/session checks. The existing JSON `request()` helper remains unchanged.
+
+`src/api/client-creation.js` saves only a request fingerprint and submission UUID
+in tab session storage, scoped to the Agent. It never saves form values, file
+contents/names or tokens. An uncertain response retains that key for an exact
+retry. Changing the details/file is blocked while that submission is unresolved;
+the Agent can explicitly clear its reference after checking the client list.
+Reloading requires re-entering the original details and selecting the same file, if one was attached.
+Closing the tab loses the retry reference; check the list before starting again.
+Definitive validation/duplicate errors allow corrections, and confirmed success
+clears the retry record. The button is disabled while submitting.
+
+Only creation with an attached file requires the backend's `CLIENT_DOCUMENTS_BUCKET` and AWS permissions;
+see `../client-service/README.md`. Without them, the form displays the storage
+error and does not claim that the client was created. No AWS secrets belong in
+frontend environment variables.
+
+The synthetic screen fixture also provides `creation error`, `validation error`
+and `lost create response` scenarios. For the latter, submit with or without a specimen document,
+then retry: the request trace should show the same submission key twice and the
+screen should open one created client. Fixture data is in memory and resets on
+page reload; it does not prove real Cognito/S3 connectivity.

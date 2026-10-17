@@ -1,0 +1,225 @@
+import { useCallback, useEffect, useState } from 'react'
+import { useStore } from './store'
+import { Panel, Button, Field, Input, Badge, Modal, Empty, KeyVal } from './ui'
+import * as clientApi from './api/clients.js'
+import { NewClientForm } from './NewClientForm'
+import { ClientAccounts } from './ClientAccounts'
+
+type Agent = { id: string; name: string; role: string }
+type Props = {
+  initialClientId?: string | null
+  initialReturn?: 'risk' | 'tasks'
+  initialInteractionId?: string | null
+  initialJobId?: string | null
+  onInitialClientConsumed?: () => void
+  onReturn?: (to: 'risk' | 'tasks') => void
+  onViewChurnDetails?: (clientId: string) => void
+}
+type ClientSummary = {
+  clientId: string; fullName: string; assignedAgentId: string; email: string
+  phoneNumber: string; status: 'Active' | 'Deactivated'
+  verificationStatus: 'Pending' | 'Verified' | 'Rejected'; createdAt: string
+}
+type ClientProfile = ClientSummary & {
+  firstName: string | null; lastName: string | null; dateOfBirth: string
+  gender: string; countryOfBirth: string | null; nationality: string | null
+  address: string; city: string; state: string; country: string; postalCode: string
+  employmentStatus: string; occupation: string | null; employerName: string | null
+  sourceOfIncome: string; annualIncomeBracket: string; identityType: string; identityNumber: string
+}
+type ClientPage = { items: ClientSummary[]; page: number; pageSize: number; totalItems: number }
+const PAGE_SIZE = 20
+
+function errorMessage(error: unknown) {
+  const status = (error as { status?: number })?.status
+  if (status === 401) return 'Your session has ended. Sign in again to view clients.'
+  if (status === 403) return 'Your account cannot access this client view.'
+  if (status === 404) return 'This client is unavailable or is no longer assigned to you.'
+  return 'Unable to load client information. Please try again.'
+}
+
+function useClientResource<T>(load: (signal: AbortSignal) => Promise<T>) {
+  const [data, setData] = useState<T | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    async function fetchData() {
+      try {
+        const result = await load(controller.signal)
+        if (!controller.signal.aborted) setData(result)
+      } catch (error) {
+        if (!controller.signal.aborted) setError(errorMessage(error))
+      }
+    }
+    fetchData()
+    return () => controller.abort()
+  }, [load])
+  return { data, error, loading: !data && !error }
+}
+
+export function ClientsPage(props: Props) {
+  const { currentUser } = useStore()
+  if (!currentUser) return <Empty label="Sign in to view clients." />
+  return <AssignedClients key={`${currentUser.id}:${currentUser.role}`} agent={currentUser} {...props} />
+}
+
+// API dependency injection lets the screen be exercised with isolated test fixtures.
+// Production always receives the authenticated API module above.
+export function AssignedClients({ agent, api = clientApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn }: Props & { agent: Agent; api?: typeof clientApi }) {
+  const [selected, setSelected] = useState(initialClientId)
+  const [returnTo] = useState(initialClientId ? initialReturn : null)
+  const [page, setPage] = useState(1)
+  const [revision, setRevision] = useState(0)
+  const [creating, setCreating] = useState(false)
+  useEffect(() => {
+    if (initialClientId || initialJobId) onInitialClientConsumed?.()
+  }, [initialClientId, initialJobId, onInitialClientConsumed])
+
+  if (agent.role !== 'agent') return <Panel title="Clients">
+    <Empty label="Client access for administrators is not available yet." />
+    <div className="px-4 pb-4"><Button disabled>View All Clients · Not available yet</Button></div>
+  </Panel>
+
+  function back() {
+    if (returnTo && onReturn) onReturn(returnTo)
+    else {
+      setRevision(value => value + 1)
+      setSelected(null)
+    }
+  }
+  if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
+
+  if (creating) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
+
+  return <ClientList key={`${page}:${revision}`} api={api} page={page} onPage={setPage} onSelect={setSelected} onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)} />
+}
+
+function ClientList({ api, page, onPage, onSelect, onRetry, onCreate }: { api: typeof clientApi; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void }) {
+  const [query, setQuery] = useState('')
+  const load = useCallback((signal: AbortSignal) => api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, page])
+  const { data, error, loading } = useClientResource<ClientPage>(load)
+  const clients = data?.items ?? []
+  const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
+
+  return <div className="enter">
+    <Panel title="Clients" right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button><Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button></div>}>
+      <div className="border-b border-line bg-panel-2 px-3 py-3">
+        <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs</div>
+        <div className="flex justify-between items-center gap-3 border border-line px-3 py-2">
+          <p className="text-xs text-fg-dim">Automated onboarding is not available yet. Use New Client for manual entry.</p><Button size="sm" disabled>Review</Button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
+        <div className="w-full max-w-md"><Field label="Search this page"><Input placeholder="name / id / email…" value={query} disabled={loading || !!error} onChange={event => setQuery(event.target.value)} /></Field></div>
+        {data && <span className="font-mono text-[10px] text-fg-faint">Showing {filtered.length} of {clients.length} on this page</span>}
+      </div>
+      {loading && <p role="status" className="p-6 text-sm text-fg-dim">Loading clients…</p>}
+      {error && <LoadError message={error} onRetry={onRetry} />}
+      {data && <div className="overflow-x-auto"><table className="w-full min-w-[640px] table-fixed text-[13px]">
+        <colgroup><col /><col className="w-28" /><col className="w-36" /><col className="w-10" /></colgroup>
+        <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line">
+          <th className="text-left font-normal px-4 py-2.5">Client</th><th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
+        </tr></thead>
+        <tbody>
+          {filtered.length === 0 && <tr><td colSpan={4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : 'No clients are currently assigned to you'} /></td></tr>}
+          {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
+            <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
+            <td className="px-4 py-3 text-center text-fg-dim" aria-label="Account count not available yet" title="Not available yet">—</td>
+            <td className="px-4 py-3"><Status status={client.status} /></td><td className="px-4 py-3 text-fg-faint" aria-hidden="true">▸</td>
+          </tr>)}
+        </tbody>
+      </table></div>}
+      <div className="flex justify-between items-center gap-3 px-4 py-3 border-t border-line">
+        <Button size="sm" disabled={loading || page === 1} onClick={() => onPage(Math.max(1, page - 1))}>Previous</Button>
+        <span className="font-mono text-[11px] text-fg-dim">Page {page}</span>
+        <Button size="sm" disabled={loading || !!error || !data || data.page >= Math.ceil(data.totalItems / data.pageSize)} onClick={() => onPage(page + 1)}>Next</Button>
+      </div>
+    </Panel>
+  </div>
+}
+
+function Status({ status }: { status: ClientSummary['status'] }) {
+  return <Badge tone={status === 'Active' ? 'signal' : 'neutral'}>{status === 'Deactivated' ? 'Deleted' : status}</Badge>
+}
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return <div role="alert" className="p-5 space-y-3"><p className="text-sm text-danger">{message}</p><Button onClick={onRetry}>Retry</Button></div>
+}
+function dateText(value: string) {
+  // A birth date is a calendar day, not a timestamp in the viewer's timezone.
+  return new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientId: string; agent: Agent; api: typeof clientApi; onBack: () => void; onRetry: () => void; backLabel: string }) {
+  const load = useCallback((signal: AbortSignal) => api.getClient(clientId, { signal }), [api, clientId])
+  const { data: client, error, loading } = useClientResource<ClientProfile>(load)
+  const [showDetails, setShowDetails] = useState(false)
+  useEffect(() => {
+    if (!showDetails) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowDetails(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showDetails])
+  const initials = client?.fullName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase()
+
+  return <div className="enter min-w-0 space-y-4">
+    <button onClick={onBack} className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← {backLabel}</button>
+    {loading && <p role="status" className="p-5 text-fg-dim">Loading client profile…</p>}
+    {error && <LoadError message={error} onRetry={onRetry} />}
+    {client && <>
+      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button><Button size="sm" variant="ghost" disabled>Edit</Button><Button size="sm" variant="danger" disabled>Delete</Button></div>}>
+        <div className="p-5">
+          <div className="flex items-start gap-4">
+            <div className="w-16 h-16 shrink-0 border border-line bg-panel-2 flex items-center justify-center font-mono text-xl font-semibold text-signal">{initials}</div>
+            <div className="min-w-0"><h1 className="text-2xl font-mono font-semibold text-fg break-words">{client.fullName}</h1>
+              <div className="font-mono text-[11px] text-fg-dim mt-1">Relationship agent: {agent.name} · onboarded {dateText(client.createdAt)}</div>
+              <div className="flex flex-wrap gap-2 mt-2"><Status status={client.status} /><Badge tone={client.verificationStatus === 'Verified' ? 'signal' : client.verificationStatus === 'Rejected' ? 'danger' : 'amber'}>{client.verificationStatus}</Badge></div>
+              <div className="font-mono text-[11px] text-fg-faint mt-3">Churn Risk · Not available yet</div>
+            </div>
+          </div>
+          <div className="mt-4"><Details client={client} personalOnly /></div>
+          <p className="mt-3 text-xs text-fg-faint">Editing and deletion are not available yet.</p>
+        </div>
+      </Panel>
+      <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agentId={agent.id} api={api} />
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {['Goals', 'Interactions', 'Tasks', 'Transactions', 'Case Summary'].map(title => <section key={title} className="border border-line bg-panel p-4 min-h-36" aria-label={`${title}: not available yet`}>
+          <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim">{title} <span className="text-fg-faint">—</span></h2><p className="mt-5 font-mono text-[11px] text-fg-faint">Not available yet</p>
+        </section>)}
+      </div>
+      {showDetails && <Modal title={`Client Details · ${client.fullName}`} onClose={() => setShowDetails(false)} wide centered viewport>
+        <Details client={client} />
+        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setShowDetails(false)}>Close</Button><Button variant="primary" disabled>Edit</Button></div>
+      </Modal>}
+    </>}
+  </div>
+}
+
+type DetailField = { key: keyof ClientProfile; label: string; date?: boolean; wide?: boolean }
+const SECTIONS: { title: string; fields: DetailField[] }[] = [
+  { title: 'Personal Details', fields: [
+    { key: 'fullName', label: 'Full Name', wide: true }, { key: 'lastName', label: 'Last Name' }, { key: 'firstName', label: 'First Name' },
+    { key: 'dateOfBirth', label: 'Date of Birth', date: true }, { key: 'gender', label: 'Gender' }, { key: 'countryOfBirth', label: 'Country of Birth' }, { key: 'nationality', label: 'Nationality' }
+  ] },
+  { title: 'Contact Information', fields: [{ key: 'email', label: 'Email Address' }, { key: 'phoneNumber', label: 'Mobile Number' }] },
+  { title: 'Residential Address', fields: [{ key: 'address', label: 'Address', wide: true }, { key: 'city', label: 'City' }, { key: 'state', label: 'State' }, { key: 'country', label: 'Country' }, { key: 'postalCode', label: 'Postal Code' }] },
+  { title: 'Employment & Income Information', fields: [{ key: 'employmentStatus', label: 'Employment Status' }, { key: 'occupation', label: 'Occupation' }, { key: 'employerName', label: 'Employer Name' }, { key: 'sourceOfIncome', label: 'Source of Income' }, { key: 'annualIncomeBracket', label: 'Annual Income Bracket' }] },
+  { title: 'Identity Document', fields: [{ key: 'identityType', label: 'Document Type' }, { key: 'identityNumber', label: 'NRIC / Passport Number' }] }
+]
+
+function Details({ client, personalOnly = false }: { client: ClientProfile; personalOnly?: boolean }) {
+  function display(field: DetailField) {
+    const value = client[field.key]
+    if (!value) return '—'
+    if (field.date) return dateText(value)
+    return value
+  }
+  return <div className="space-y-4">
+    {SECTIONS.filter(section => !personalOnly || section.title === 'Personal Details').map(section => <section key={section.title} className="border border-line-soft">
+      <h4 className="border-b border-line-soft bg-panel-2 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint">{section.title}</h4>
+      <div className="grid sm:grid-cols-2 gap-x-8 px-4 py-1">
+        {section.fields.map(field => <div key={field.key} className={field.wide ? 'sm:col-span-2 break-words' : 'min-w-0 break-words'}><KeyVal k={field.label} v={display(field)} mono={false} /></div>)}
+        {section.title === 'Identity Document' && client.identityType === 'Passport' && ['Country of Issue', 'Date of Issue', 'Expiry Date'].map(label => <KeyVal key={label} k={label} v="Not available yet" />)}
+      </div>
+    </section>)}
+  </div>
+}
