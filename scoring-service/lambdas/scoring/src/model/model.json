@@ -1,0 +1,49 @@
+{
+  "modelVersion": "churn-lr-v1",
+  "trainedAt": "2026-10-18T00:00:00Z",
+  "features": [
+    "days_since_last_txn",
+    "txn_frequency_trend",
+    "net_flow_trend",
+    "failed_txn_rate"
+  ],
+  "mean": [
+    1.2063115781244451,
+    0.9570084898369908,
+    0.5928358908326826,
+    0.04824642384739606
+  ],
+  "std": [
+    3.942356629069329,
+    0.23873002596716508,
+    0.554994861540849,
+    0.06166079276043665
+  ],
+  "coefficients": [
+    0.253301023240743,
+    -1.0674922930365598,
+    -0.4313781318919788,
+    0.28853310486524414
+  ],
+  "intercept": -0.6856307420746004,
+  "thresholds": {
+    "medium": 0.35,
+    "high": 0.71
+  },
+  "metrics": {
+    "auc": 0.8354,
+    "highPrecision": 0.542,
+    "highRecall": 0.5596,
+    "medOrHighRecall": 0.852
+  },
+  "horizonDays": 60,
+  "windowDays": 90,
+  "training": {
+    "clients": 2000,
+    "snapshots": 13857,
+    "churnRate": 0.0842,
+    "seed": 109,
+    "split": "60/20/20 by client (train/validation/test)",
+    "data": "synthetic (simulate.py)"
+  }
+}

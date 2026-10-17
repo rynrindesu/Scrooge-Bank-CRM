@@ -1,0 +1,4 @@
+# simulate.py output: large (about 250 MB) and fully reproducible from the seed. Only the training
+# table is committed, so train.py can be re-run without simulating again.
+data/*
+!data/training.csv

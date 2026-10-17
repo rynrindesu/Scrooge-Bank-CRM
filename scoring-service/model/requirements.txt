@@ -1,0 +1,7 @@
+# Offline training only (scoring-service/model/train.py). Never deployed.
+#   python -m pip install -r scoring-service/model/requirements.txt
+# The committed model.json was trained with scikit-learn 1.9.1 and numpy 2.5.3 (Python 3.13).
+scikit-learn>=1.3
+numpy>=1.24
+# Time zone data for Asia/Singapore; Windows' Python has none built in (Linux/macOS use the OS copy).
+tzdata
