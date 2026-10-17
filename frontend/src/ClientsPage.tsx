@@ -5,6 +5,7 @@ import * as clientApi from './api/clients.js'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
 import { IngestionPage } from './IngestionPage'
+import { AdminTransactionsPage } from './AdminTransactionsPage'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -73,15 +74,17 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [revision, setRevision] = useState(0)
   const [creating, setCreating] = useState(false)
   const [showIngestion, setShowIngestion] = useState(false)
+  const [showTransactions, setShowTransactions] = useState(false)
   useEffect(() => {
     if (initialClientId || initialJobId) onInitialClientConsumed?.()
   }, [initialClientId, initialJobId, onInitialClientConsumed])
 
   if (agent.role !== 'agent') return <>
-    <Panel title="Clients" right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowIngestion(true)}>↻ Transaction Ingestion</Button></div>}>
+    <Panel title="Clients" right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowTransactions(true)}>Transactions</Button><Button size="sm" variant="ghost" onClick={() => setShowIngestion(true)}>↻ Transaction Ingestion</Button></div>}>
       <Empty label="Client access for administrators is not available yet." />
       <div className="px-4 pb-4"><Button disabled>View All Clients · Not available yet</Button></div>
     </Panel>
+    {showTransactions && <Modal title="Transactions" onClose={() => setShowTransactions(false)} wide centered viewport><AdminTransactionsPage /></Modal>}
     {showIngestion && <Modal title="Transaction Ingestion" onClose={() => setShowIngestion(false)} wide centered viewport><IngestionPage /></Modal>}
   </>
 

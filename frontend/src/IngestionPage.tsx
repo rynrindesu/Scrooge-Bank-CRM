@@ -105,21 +105,21 @@ export function IngestionPage() {
           </div>
         ) : !list ? <Empty label="Loading ingestion history…" />
           : batches.length === 0 ? <Empty label={filtered ? 'No ingestion runs match these filters' : 'No ingestion runs yet'} /> : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-[12px]">
-                <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line">
-                  <th className="text-left font-normal px-2 py-2">Batch ID</th><th className="text-left font-normal px-2 py-2">Date / Time</th><th className="text-left font-normal px-2 py-2">Triggered By</th><th className="text-left font-normal px-2 py-2">Status</th>
-                  <th className="text-right font-normal px-2 py-2">Processed</th><th className="text-right font-normal px-2 py-2">Accepted</th><th className="text-right font-normal px-2 py-2">Rejected</th>
+            <div className="overflow-auto max-h-[max(16rem,calc(100vh-26rem))]">
+              <table className="w-full border-separate border-spacing-0 text-[12px]">
+                <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">
+                  <th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Batch ID</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Date / Time</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Triggered By</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Status</th>
+                  <th className="sticky top-0 z-10 bg-panel border-b border-line text-right font-normal px-2 py-2">Processed</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-right font-normal px-2 py-2">Accepted</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-right font-normal px-2 py-2">Rejected</th>
                 </tr></thead>
                 <tbody>{batches.map((b) => (
-                  <tr key={b.batchId} onClick={() => setSelectedId(b.batchId)} className="cursor-pointer border-b border-line-soft hover:bg-panel-2">
-                    <td className="whitespace-nowrap px-2 py-2.5 font-mono text-fg">{b.batchId}</td>
-                    <td className="whitespace-nowrap px-2 py-2.5 font-mono text-fg-dim">{fmtTime(b.startedAt)}</td>
-                    <td className="px-2 py-2.5 text-[12px] text-fg-dim">{b.triggeredBy}</td>
-                    <td className="whitespace-nowrap px-2 py-2.5"><Badge tone={ingestionTone(b.status)}>{b.status}</Badge></td>
-                    <td className="px-2 py-2.5 text-right font-mono tnum text-fg-dim">{b.processed}</td>
-                    <td className="px-2 py-2.5 text-right font-mono tnum text-signal">{b.accepted}</td>
-                    <td className={`px-2 py-2.5 text-right font-mono tnum ${b.rejected ? 'text-danger' : 'text-fg-faint'}`}>{b.rejected}</td>
+                  <tr key={b.batchId} onClick={() => setSelectedId(b.batchId)} className="cursor-pointer hover:bg-panel-2">
+                    <td className="border-b border-line-soft whitespace-nowrap px-2 py-2.5 font-mono text-fg">{b.batchId}</td>
+                    <td className="border-b border-line-soft whitespace-nowrap px-2 py-2.5 font-mono text-fg-dim">{fmtTime(b.startedAt)}</td>
+                    <td className="border-b border-line-soft px-2 py-2.5 text-[12px] text-fg-dim">{b.triggeredBy}</td>
+                    <td className="border-b border-line-soft whitespace-nowrap px-2 py-2.5"><Badge tone={ingestionTone(b.status)}>{b.status}</Badge></td>
+                    <td className="border-b border-line-soft px-2 py-2.5 text-right font-mono tnum text-fg-dim">{b.processed}</td>
+                    <td className="border-b border-line-soft px-2 py-2.5 text-right font-mono tnum text-signal">{b.accepted}</td>
+                    <td className={`border-b border-line-soft px-2 py-2.5 text-right font-mono tnum ${b.rejected ? 'text-danger' : 'text-fg-faint'}`}>{b.rejected}</td>
                   </tr>
                 ))}</tbody>
               </table>
