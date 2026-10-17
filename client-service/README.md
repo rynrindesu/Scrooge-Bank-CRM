@@ -1,0 +1,315 @@
+# Client Service
+
+Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), account creation/listing under `/api/clients/:clientId/accounts`, and public `GET /health`. Client endpoints require an active, signed-in Agent. Admin and service callers are currently rejected.
+
+Manual creation requires an identity document and saves the client, its document reference,
+Create audits and retry result together. Automated onboarding still depends on agreeing
+document confirmation, trusted actor identity and failure recovery with Documents Service.
+Agents can separately open CRM account records for their active, verified clients.
+Client creation and verification do not automatically open an account. Funding and
+external core-banking provisioning are not implemented.
+
+## Database ownership
+
+Client Service owns five tables in the `clients` schema:
+
+| Table | Purpose |
+| --- | --- |
+| `client` | Client profiles, current Agent assignment and onboarding job reference |
+| `client_document` | Document metadata and references to files stored in S3 |
+| `account` | CRM banking account records linked to a client |
+| `command_result` | Saved submission results for safe retries |
+| `audit_log` | Records of client-related actions |
+
+Migration `001_clients.sql` creates the client, document metadata, retry-result
+and account tables, together with their retention triggers.
+Shared schema setup creates the audit table. The upload/onboarding
+workflow and its confirmation contract still need to be agreed with Documents Service.
+
+The document table stores a bucket, object key and optional version ID, not the
+file itself. Inserting a row does not upload a file to S3. A required `client_id`
+references an existing client; client and document rows can be inserted in the
+same database transaction. A database rollback does not undo an S3 upload, so
+the confirmation workflow must handle that failure separately.
+
+`uploaded_by` records the historical uploader. Future document endpoints must
+check the client's current `assigned_agent_id` for Agent access. The trusted
+uploader identity for `ClientSubmission` remains part of the pending contract.
+The `clients_svc` role owns the tables created by the migration. Retention triggers
+reject DELETE and TRUNCATE on client, document and account rows with SQLSTATE `P1001`.
+As table owner, this role can disable those triggers. The administrator-owned
+audit table grants the service only INSERT and SELECT access. Document
+viewing endpoints are not implemented. Manual creation is now connected to the
+frontend; existing client GET responses are unchanged.
+
+## Code flow
+
+- `src/server.js`: checks configuration/database availability, opens the HTTP listener and closes connections on shutdown.
+- `src/app.js`: wires global middleware, authentication, the client router and error handlers, with injectable database, authentication and storage dependencies for tests.
+- `src/clients/routes.js`: maps client and account endpoints to controllers and attaches the Agent role check and upload middleware.
+- `src/clients/controller.js`: reads HTTP inputs, validates requests, calls service operations and sends responses. Account requests keep query, content-type and client-ID validation before the submission-key check.
+- `src/clients/service.js`: implements client reads, manual creation and account operations. List and profile reads hold row share locks while their Read audits commit; audit/commit failure prevents returning client data. Account creation checks assignment and verification under a row lock, then commits the account, audit and retry result together. Account listing is also audited.
+- `src/clients/validation.js`: validates and normalizes client and account fields.
+- `src/validation/params.js`: validates client IDs and pagination, and provides the common field-validation error helper.
+- `src/middleware/idempotency.js`: validates submission UUIDs from the `Idempotency-Key` header. Client creation uses its middleware before processing the upload; account creation uses its helper after checking the request format and client ID.
+- `src/middleware/upload.js`: configures multipart parsing, size limits and upload errors.
+- `src/documents/service.js`: checks document signatures, measures file size, computes SHA-256 and inserts document metadata with its Create audit using the client creation transaction.
+- `src/documents/storage.js`: conditionally uploads to S3 and verifies the existing object on a retry. It never deletes files after a failed/uncertain database commit.
+
+The client service exports `createClientRecord(tx, options)` to insert a client,
+handle duplicate email/phone conflicts and write a Create audit containing only
+`{ source }`. Callers supply validated input and trusted actor, assignment and
+source values. `createManual` manages the transaction and retry key, calls this
+helper with `source: 'ManualUpload'`, uploads and records the required document,
+then saves the retry result. Future automated onboarding can reuse the helper;
+its endpoint and additional audit metadata remain to be implemented.
+
+Assignment uses `assigned_agent_id`; `created_by` is historical. A missing or inaccessible profile returns the same 404. Profile responses include identity and income fields; the list only includes summary fields. Responses use `Cache-Control: no-store`.
+
+## Local configuration
+
+From the repository root, run `npm install` to register the workspace. Copy `client-service/.env.example` to `client-service/.env` and replace placeholders locally.
+
+For a fresh database, provision the shared schemas using
+`infrastructure/sql/setup-schemas.sql` with the infrastructure administrator connection.
+Then connect as `clients_svc` and apply `client-service/migrations/001_clients.sql`
+once inside a transaction (for example, using `psql -X -v ON_ERROR_STOP=1
+--single-transaction -f client-service/migrations/001_clients.sql`).
+
+The consolidated initial migration has not been applied to Aurora as of 14 October
+2026. For a local database with the previous client migrations, reset only the
+client-service tables (`account`, `client_document`, `command_result`, `client`)
+and their functions with the local administrator, preserving `clients.audit_log`
+and all other service data. Take a backup first. Ensure
+`clients_svc` has USAGE and CREATE on the clients schema, then apply `001` as
+`clients_svc`. Do not run `docker compose down -v`, which also removes local
+user-service data. Do not rerun the full shared setup against an existing database.
+
+Migrations are not run automatically at application startup. Applying migrations
+locally does not apply them to Aurora. Both migrations and the runtime use
+`clients_svc`. The current users-only Compose setup does not automatically create
+the client tables or set the `clients_svc` password.
+
+| Setting | Meaning |
+| --- | --- |
+| `DB_HOST`, `DB_PORT`, `DB_NAME` | The database this process will actually use. Local data does not sync to Aurora. |
+| `DB_SCHEMA=clients` | Selects the Client Service schema, including its audit table. |
+| `DB_SECRET_ARN=local:DB_SECRET_JSON` | Reads the database login from the local environment value. |
+| `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` | Existing pool and frontend client used to verify the Agent's access token. |
+| `USER_SERVICE_URL` | Address used to check whether the Agent is still active. |
+| `COGNITO_TOKEN_URL`, `COGNITO_SERVICE_SCOPE` | Where the backend obtains its own service token; scope is `crm/internal`. |
+| `SERVICE_CLIENT_SECRET_ARN` | Credentials for that backend service token, separate from the Agent's login. |
+| `COGNITO_SERVICE_CLIENT_IDS` | Identifies machine callers so they cannot be mistaken for human Agents. |
+| `CORS_ALLOWED_ORIGINS` | Browser frontend origins allowed to read responses. |
+| `CLIENT_DOCUMENTS_BUCKET` | Required upload bucket: the Compose-created bucket locally, or the existing private bucket in AWS. |
+| `S3_ENDPOINT` | Local MinIO endpoint; leave unset for AWS S3. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Dummy MinIO credentials locally; use the AWS profile/task role for AWS. |
+
+The default authentication checks User Service on every protected request. User Service must accept the configured machine client and internal scope on its user-status endpoint. Do not disable this check to hide a configuration error.
+
+After configuration, from the repository root:
+
+```sh
+npm run dev --workspace client-service
+```
+
+The local `.env.example` sets `PORT=3002` and `HOST=127.0.0.1`. When `PORT` is
+unset, the server defaults to port 3000. For a container, configure:
+
+```env
+PORT=3000
+HOST=0.0.0.0
+```
+
+For Aurora, use the writer endpoint, actual Secrets Manager ARNs, `DB_SSL=true`,
+and `DB_SSL_CA` pointing to the trusted RDS CA bundle. The ECS task role needs
+permission to read the specified secrets (and decrypt them when required).
+Database network access and the PostgreSQL login are separate from those AWS
+permissions. No infrastructure has been deployed by this change.
+
+## Requests
+
+- `GET /api/clients?page=1&pageSize=20` returns
+`{ items, page, pageSize, totalItems }`. Page starts at 1 and defaults to 1;
+pageSize defaults to 20 and accepts 1–100. Only active clients assigned to the
+signed-in Agent appear in the list and totalItems. An out-of-range page returns
+an empty items array with the same totalItems.
+Each successful list request, including an empty page, commits one Read audit
+with entity ID `clients:list`, the authenticated Agent ID, and only `{ page, pageSize }`
+in after_value. Names, emails and phone numbers are not copied into the audit.
+Audit or transaction failure returns an error instead of client data.
+Only page and pageSize are accepted. Legacy limit/offset parameters, unknown
+filters, duplicate query parameters and invalid numbers return 400.
+Sorting is newest creation first, with client ID breaking ties. Pages can shift
+if data is created, reassigned or deactivated between requests.
+
+- `GET /api/clients/:clientId` returns the profile object after committing its
+Read audit. A malformed UUID returns 400. Authentication failures return 401;
+disallowed roles return 403. Both routes accept a Cognito access token in the
+`Authorization: Bearer ...` header.
+
+### Manual creation
+
+`POST /api/clients` accepts `multipart/form-data` with exactly one text field
+`payload` (JSON client details) and exactly one required file field `document`. It requires an
+`Idempotency-Key` UUID header as well as the Agent access token. The browser
+must let FormData set the multipart Content-Type/boundary.
+
+The payload uses the camelCase profile fields: `fullName`, optional `firstName`
+and `lastName`, `identityType`, `identityNumber`, `dateOfBirth`, `gender`, optional
+`countryOfBirth` and `nationality`, `email`, `phoneNumber`, `address`, `city`,
+`state`, `country`, `postalCode`, `employmentStatus`, optional `occupation` and
+`employerName`, `sourceOfIncome`, `annualIncomeBracket`, optional `expiryDate`,
+and `reviewed: true`. Nationality and expiry are required for passports. Expiry remains optional for NRIC documents.
+Employment checks remain unchanged:
+occupation and employer are required for employed/self-employed clients.
+Age is 18–100, using UTC calendar dates; impossible dates and expired documents
+are rejected. Phone numbers need an explicit +country code. Blank optional
+fields become NULL. The server rejects extra fields, including caller-supplied
+ownership, verification status, S3 addresses and onboarding job IDs.
+
+One JPEG, PNG or PDF, at most 5 MiB, must be attached. The server checks file signatures
+and end markers rather than the filename/browser MIME, and calculates the size
+and SHA-256. This is not malware scanning, full document parsing, or government
+identity verification. NRIC/FIN and passport numbers receive format validation;
+the Agent's explicit review confirms the manual submission. Successful creation
+sets `Active` and `Verified`, with the signed-in Agent as creator, current assignee
+and document uploader. The document source is `ManualUpload`. No bank account is created.
+
+Success is HTTP 201 with `{ clientId, documentId, verificationStatus: "Verified" }`.
+A submission without an identity document returns HTTP 400.
+The same Agent/key/details/file returns the same result without another upload
+or audit. A different payload/file under a completed key returns 409. A replay
+after the client has been reassigned returns 404. Duplicate email/phone returns
+409; validation returns 400; unconfirmed upload/database outcomes return 503.
+Retry an uncertain response with the same key, details and file.
+
+### Account creation and listing
+
+`POST /api/clients/:clientId/accounts` accepts JSON and an `Idempotency-Key` UUID
+header. Only the client's currently assigned, active Agent may call it.
+
+```json
+{ "type": "Savings", "currency": "SGD", "branchId": "BR-012" }
+```
+
+Types are `Savings`, `Checking`, and `Business`; currencies are `SGD`, `USD`, `EUR`,
+and `GBP`. Branch IDs are normalized to uppercase and must contain 1–32 letters,
+digits or hyphens, beginning with a letter or digit. This validates their format;
+there is no branch directory integration. Extra fields (including deposits,
+balances, account IDs, ownership or status) are rejected with 400.
+
+The client must be `Active` and `Verified`; otherwise a new creation returns
+409 `INVALID_STATE`. Missing and other-Agent clients both return 404. A row share
+lock prevents changes to client verification, status or assignment during creation.
+Success returns 201 with `{ accountId, clientId, type, currency, branchId, status,
+openedAt }`. The account UUID, `Active` status, opening time and creator are set
+by the backend. This creates a CRM account record; it does not provision an
+external bank account, move funds or claim a balance.
+
+The account, one Create audit and saved retry result commit together. The audit
+contains only `{ entityType: "Account", clientId }`. Audit failure rolls back the
+creation. Keys are scoped to Agent, client and route. Identical concurrent/repeated
+requests return the same result; changed fields under the same key return 409
+`IDEMPOTENCY_CONFLICT`. An uncertain result returns 503 and must be retried with
+the original key and fields. Replays recheck current assignment and write a Read
+audit, without inserting another account or Create audit. A replay may confirm
+an already-created account even if the client's status or verification later changes.
+
+`GET /api/clients/:clientId/accounts` returns `{ items }`, newest first, after
+committing a Read audit. It requires current Agent assignment, and includes retained
+accounts when a client's status or verification has changed. Query parameters are
+not accepted on either account endpoint. Account closing and the service-token
+account lookup endpoint for transaction ingestion are not implemented here.
+
+The profile's Accounts section lists persisted accounts and offers Open Account
+for active, verified clients. Before sending, the browser saves the key and exact
+account fields in tab session storage, scoped to Agent and client. An uncertain
+submission stays available for retry after reload, with its fields locked. No
+credentials, client personal fields or balances are saved there.
+
+### S3 configuration and recovery
+
+For local uploads, start the existing MinIO Compose service from the repository root:
+
+```sh
+npm run s3:up --workspace @crm/ingestion
+```
+
+This uses `transaction-service/lambdas/ingestion/local/docker-compose.s3.yml`.
+Set these backend variables in `client-service/.env` (also in `.env.example`):
+
+```dotenv
+S3_ENDPOINT=http://127.0.0.1:9100
+CLIENT_DOCUMENTS_BUCKET=crm-ingestion-raw-local
+AWS_REGION=ap-southeast-1
+AWS_ACCESS_KEY_ID=local-dev-minio
+AWS_SECRET_ACCESS_KEY=local-dev-minio-secret
+```
+
+Compose creates that local bucket automatically. If `LOCAL_S3_PORT` is overridden,
+use the same port in `S3_ENDPOINT`. The adapter uses path-style addresses for the
+local endpoint. This shared development bucket is disposable: ingestion tests may
+clear it, and stopping/removing its container loses uploaded files. Use specimen
+documents locally. Unset the endpoint and dummy credentials when using AWS.
+
+For AWS, set `CLIENT_DOCUMENTS_BUCKET` in the backend environment to the existing bucket
+exported as `ClientDocumentsBucketName` by `infrastructure/extraction.yaml`.
+Do not create another bucket for this feature. Only the backend communicates
+with S3, so this upload flow needs no browser-to-S3 CORS configuration.
+
+On your laptop, the AWS SDK uses your configured AWS credentials/profile. On ECS,
+it uses the service task role. That backend identity needs `s3:PutObject` and
+`s3:GetObject` for the bucket's `manual/*` objects, and `kms:GenerateDataKey` and
+`kms:Decrypt` on the bucket's encryption key (subject to its key policy). The
+GetObject permission is needed for HEAD when recovering an already uploaded
+file. The bucket's default encryption is retained. This change does not configure
+credentials, grant AWS permissions, deploy infrastructure or upload test files
+to AWS. Without a bucket setting, creation fails with a storage-configuration error. Automated tests inject storage; there is no
+production switch that silently pretends a file was uploaded.
+
+Keys have the form `manual/<agent UUID>/<submission UUID>/<request hash>.<type>`;
+they contain no names or identity numbers and do not trigger the extraction
+stack's `onboarding/` notification. Conditional writes prevent this code from
+overwriting an object. A retry verifies its stored hash, MIME and length before
+reusing it. `object_version_id` is saved if S3 returns one. Upload time remains
+NULL unless a retry obtains S3's LastModified timestamp.
+
+The SQL transaction remains open during a bounded S3 call (12 seconds total);
+lock waits are capped at 5 seconds and individual SQL statements at 20 seconds.
+This serializes concurrent copies of the same submission and rolls back the
+client, document and audit rows together on failure. An S3 upload cannot be
+rolled back by PostgreSQL. No immediate file deletion is attempted, because the
+database COMMIT may have succeeded even if its acknowledgement was lost.
+
+Recovery is to retry the original submission. Abandoned uploads remain private
+until an administrator reconciles them: pause manual creation and wait for
+in-flight requests to finish, identify the affected submission's object keys,
+check `clients.client_document` for references and `clients.command_result` for
+completed submissions, then separately approve cleanup of confirmed unreferenced
+objects (including versions if versioning is enabled). Do not apply a blanket
+expiry rule to `manual/`; it also contains retained client documents. This release
+does not include an automatic cleanup worker, and does not prune retry records.
+
+## Tests
+
+```sh
+npm test --workspace client-service
+```
+
+The default run checks HTTP authentication, roles, client/file validation and S3
+retry behaviour using simulated credentials/storage; it does not call Cognito or AWS.
+
+The PostgreSQL test additionally requires a fresh disposable database named
+`clients_api_test`, with shared setup and migration `001` applied as `clients_svc`, accessible through
+a private Unix socket at `/tmp/crm-client-api.<suffix>` on port 55440. Set
+`CLIENT_TEST_SOCKET` to that directory when running the same command. It inserts
+test fixtures as `clients_svc`; never use a project database. Without the socket
+setting, this integration test is explicitly skipped.
+
+Run `client-service/tests/migrations.sql` against that disposable database as
+its test administrator using `psql -X -v ON_ERROR_STOP=1 -f
+client-service/tests/migrations.sql` with the same connection settings. It
+requires migration `001` and rolls back its fixtures. It checks client and
+document constraints, retention triggers, audit-table permissions, and transaction rollback when a
+document or audit insert fails. These tests do not upload files or call AWS.
