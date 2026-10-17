@@ -2,3 +2,6 @@
 # table is committed, so train.py can be re-run without simulating again.
 data/*
 !data/training.csv
+# plot.py output, regenerated from training.csv and model.json
+figures/
+tables/
