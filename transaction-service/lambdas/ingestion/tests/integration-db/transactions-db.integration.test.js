@@ -176,7 +176,7 @@ test("a CSV checked against the real table: an existing transaction is rejected 
 
     assert.deepEqual(result.accepted.map((r) => r.rowNumber), [1, 4]);
     assert.deepEqual(result.rejected, [
-        { row: 2, transactionId: id(70), reasons: ["transactionId: already exists"] },
-        { row: 3, transactionId: null, reasons: ["row: expected 7 fields but found 2"] },
+        { row: 2, transactionId: id(70), accountId: ACCOUNT, reasons: ["transactionId: already exists"] },
+        { row: 3, transactionId: null, accountId: null, reasons: ["row: expected 7 fields but found 2"] },
     ]);
 });

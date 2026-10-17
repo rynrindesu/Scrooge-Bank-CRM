@@ -381,7 +381,7 @@ test("a run saves each file's outcome: a valid file, a wrong header, and a file 
     assert.match(byStatus.Failed.error_message, /^The header must contain exactly these columns/);
     assert.deepEqual([byStatus.PartiallySuccessful.records_accepted, byStatus.PartiallySuccessful.records_rejected], [1, 1]);
     assert.deepEqual(byStatus.PartiallySuccessful.rejection_details, [
-        { row: 2, transactionId: id(1), reasons: ["transactionId: already exists"] },
+        { row: 2, transactionId: id(1), accountId: ACCOUNT, reasons: ["transactionId: already exists"] },
     ]);
     assert.deepEqual(
         (await query("SELECT source_file FROM transactions.ingestion_batch ORDER BY source_file")).rows.map((r) => r.source_file),

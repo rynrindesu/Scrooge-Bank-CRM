@@ -92,7 +92,7 @@ function checkAmount(value, reasons) {
     }
 }
 
-/** Validate one row. Returns { record } when valid, otherwise { transactionId, reasons }. */
+/** Validate one row. Returns { record } when valid, otherwise { transactionId, accountId, reasons }. */
 function validateRow(fields, context, seenIds) {
     const reasons = [];
 
@@ -123,7 +123,10 @@ function validateRow(fields, context, seenIds) {
         seenIds.add(transactionId);
     }
 
-    if (reasons.length > 0) return { transactionId, reasons };
+    // Like transactionId, the accountId of a rejected row is kept only when it is a real UUID, so text from
+    // the file that is not an ID is never stored or shown.
+    const accountId = UUID.test(fields.accountId) ? fields.accountId.toLowerCase() : null;
+    if (reasons.length > 0) return { transactionId, accountId, reasons };
     return {
         record: {
             transactionId,
@@ -142,7 +145,7 @@ function validateRow(fields, context, seenIds) {
  * @param {{ fileDate: string, now: Date }} context  fileDate is the YYYY-MM-DD from the file name
  * @returns {{ recordsProcessed: number,
  *             accepted: Array<object>,
- *             rejected: Array<{ row: number, transactionId: string|null, reasons: string[] }> }}
+ *             rejected: Array<{ row: number, transactionId: string|null, accountId: string|null, reasons: string[] }> }}
  *   `rejected` is the shape stored in ingestion_batch.rejection_details.
  *
  * Validate all rows in the CSV file.
@@ -164,6 +167,7 @@ function validateRecords(rows, context) {
             rejected.push({
                 row: rowNumber,
                 transactionId: null,
+                accountId: null,
                 reasons: [`row: expected ${COLUMNS.length} fields but found ${fieldCount}`],
             });
             continue;
@@ -175,6 +179,7 @@ function validateRecords(rows, context) {
             rejected.push({
                 row: rowNumber,
                 transactionId: result.transactionId,
+                accountId: result.accountId,
                 reasons: result.reasons,
             });
         }

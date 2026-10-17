@@ -107,6 +107,7 @@ async function applyExternalChecks({ accepted, rejected }, { lookupAccounts, fin
             newlyRejected.push({
                 row: record.rowNumber,
                 transactionId: record.transactionId,
+                accountId: record.accountId,
                 reasons,
             });
         }
