@@ -26,6 +26,12 @@ const asOfFormat = new Intl.DateTimeFormat('en-SG', {
     timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric'
 });
 
+/** A timestamp as a Singapore calendar date, e.g. "25 Jan 2024". */
+export function formatSgDate(value) {
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? asOfFormat.format(new Date(time)) : '—';
+}
+
 /**
  * "Balance as of 16 Oct 2026" for the accounts panel, using the earliest
  * balanceAsOf. Null (hide the line) when no account has a balance.
@@ -35,5 +41,5 @@ export function balanceAsOfLabel(accounts) {
     const times = withBalance.map(account => account.balanceAsOf)
         .filter(value => typeof value === 'string' && Number.isFinite(Date.parse(value)))
         .sort((a, b) => Date.parse(a) - Date.parse(b));
-    return times.length ? `Balance as of ${asOfFormat.format(new Date(times[0]))}` : null;
+    return times.length ? `Balance as of ${formatSgDate(times[0])}` : null;
 }

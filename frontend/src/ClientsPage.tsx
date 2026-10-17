@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useStore } from './store'
-import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui'
+import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal, DashCard } from './ui'
 import * as clientApi from './api/clients.js'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
@@ -153,6 +153,10 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
   </div>
 }
 
+function Placeholder({ title }: { title: string }) {
+  return <DashCard title={title}><div className="font-mono text-[11px] text-fg-faint">Not available yet</div></DashCard>
+}
+
 function Status({ status }: { status: ClientSummary['status'] }) {
   return <Badge tone={status === 'Active' ? 'signal' : 'neutral'}>{status}</Badge>
 }
@@ -190,21 +194,30 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
         <div className="p-5">
           <div className="flex items-start gap-4">
             <div className="w-16 h-16 shrink-0 border border-line bg-panel-2 flex items-center justify-center font-mono text-xl font-semibold text-signal">{initials}</div>
-            <div className="min-w-0"><h1 className="text-2xl font-mono font-semibold text-fg break-words">{client.fullName}</h1>
-              <div className="font-mono text-[11px] text-fg-dim mt-1">{agent.role === 'agent' ? `Relationship agent: ${agent.name}` : `Assigned agent: ${client.assignedAgentId}`} · onboarded {dateText(client.createdAt)}</div>
-              <div className="flex flex-wrap gap-2 mt-2"><Status status={client.status} /><Badge tone={client.verificationStatus === 'Verified' ? 'signal' : client.verificationStatus === 'Rejected' ? 'danger' : 'amber'}>{client.verificationStatus}</Badge></div>
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h1 className="text-2xl font-mono font-semibold text-fg break-words">{client.fullName}</h1>
+                  <div className="font-mono text-[11px] text-fg-dim mt-1">{agent.role === 'agent' ? `Relationship agent: ${agent.name}` : `Assigned agent: ${client.assignedAgentId}`} · onboarded {dateText(client.createdAt)}</div>
+                </div>
+                {/* Sits on the right of the header; contents are left-aligned within it */}
+                <div className="flex flex-col items-start gap-1.5">
+                  <div className="flex flex-wrap gap-2"><Status status={client.status} /><Badge tone={client.verificationStatus === 'Verified' ? 'signal' : client.verificationStatus === 'Rejected' ? 'danger' : 'amber'}>{client.verificationStatus}</Badge></div>
+                  <span className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-fg-faint">Churn Risk · Not available yet</span>
+                </div>
+              </div>
               {client.status === 'Deactivated' && client.deactivationReason && <p className="mt-2 text-xs text-fg-dim break-words whitespace-pre-line"><span className="font-mono uppercase tracking-[0.12em] text-fg-faint">Deactivation reason · </span>{client.deactivationReason}</p>}
-              <div className="font-mono text-[11px] text-fg-faint mt-3">Churn Risk · Not available yet</div>
             </div>
           </div>
           <div className="mt-4"><Details client={client} personalOnly /></div>
         </div>
       </Panel>
-      {agent.role === 'agent' && <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />}
+      {/* Client workspace cards. Only Accounts is connected so far (read-only for Admins);
+          the others belong to services that are not built yet and show no sample data. */}
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {['Goals', 'Interactions', 'Tasks', 'Transactions', 'Case Summary'].map(title => <section key={title} className="border border-line bg-panel p-4 min-h-36" aria-label={`${title}: not available yet`}>
-          <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim">{title} <span className="text-fg-faint">—</span></h2><p className="mt-5 font-mono text-[11px] text-fg-faint">Not available yet</p>
-        </section>)}
+        {['Goals', 'Interactions', 'Tasks'].map(title => <Placeholder key={title} title={title} />)}
+        <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
+        {['Transactions', 'Case Summary'].map(title => <Placeholder key={title} title={title} />)}
       </div>
       {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
         explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}

@@ -549,9 +549,20 @@ function createClients(
         }
     }
 
-    async function listAccounts({ clientId, agentId }) {
+    // Agents list their assigned clients' accounts; Admins (no agentId) any client's,
+    // read-only. The read is audited under whoever made it.
+    async function listAccounts({ clientId, agentId, actorId = agentId }) {
         const items = await db.withTransaction(async (tx) => {
-            await assignedClient(tx, clientId, agentId);
+            if (agentId) {
+                await assignedClient(tx, clientId, agentId);
+            } else {
+                const client = await tx.query(
+                    "SELECT client_id FROM clients.client WHERE client_id=$1 FOR SHARE",
+                    [clientId],
+                );
+                if (!client.rowCount)
+                    throw new shared.AppError("NOT_FOUND", "Client not found");
+            }
             const { rows } = await tx.query(
                 `SELECT ${ACCOUNT_COLUMNS} FROM clients.account
         WHERE client_id=$1 ORDER BY opened_at DESC, account_id DESC`,
@@ -560,7 +571,7 @@ function createClients(
             await shared.writeAudit(tx, {
                 crudAction: "Read",
                 entityId: clientId,
-                agentId,
+                agentId: actorId,
                 afterValue: { entityType: "AccountList" },
             });
             return rows;

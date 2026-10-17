@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { balanceAsOfLabel, formatMoney, normalizeAmount } from '../src/money.js';
+import { balanceAsOfLabel, formatMoney, formatSgDate, normalizeAmount } from '../src/money.js';
 
 test('formatMoney adds thousands separators to the string itself, with 2 dp and the currency', () => {
     assert.equal(formatMoney('84210.55', 'SGD'), 'SGD 84,210.55');
@@ -40,4 +40,10 @@ test('the as-of line uses the earliest balanceAsOf in Singapore time, hidden whe
     assert.equal(balanceAsOfLabel([{ balance: '0.00', balanceAsOf: '2026-10-15T16:30:00Z' }]), 'Balance as of 16 Oct 2026');
     assert.equal(balanceAsOfLabel([{ balance: null, balanceAsOf: null }, { balance: null, balanceAsOf: null }]), null);
     assert.equal(balanceAsOfLabel([]), null);
+});
+
+test('opening dates are shown as Singapore calendar dates', () => {
+    assert.equal(formatSgDate('2024-01-25T03:00:00.000Z'), '25 Jan 2024');
+    assert.equal(formatSgDate('2024-01-24T16:30:00.000Z'), '25 Jan 2024', '00:30 in Singapore');
+    assert.equal(formatSgDate('not a date'), '—');
 });

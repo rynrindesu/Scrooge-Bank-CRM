@@ -181,5 +181,7 @@ test('admin client list and profile against PostgreSQL', { skip }, async t => {
   const profile = await call(`/api/clients/${theirs}`, 'admin');
   assert.equal(profile.status, 200);
   assert.equal(profile.body.deactivationReason, 'Admin test');
-  assert.equal((await call(`/api/clients/${theirs}/accounts`, 'admin')).status, 403);
+  const accounts = await call(`/api/clients/${theirs}/accounts`, 'admin');
+  assert.equal(accounts.status, 200);
+  assert.deepEqual(accounts.body.items, []);
 });

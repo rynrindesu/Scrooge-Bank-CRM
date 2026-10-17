@@ -1,7 +1,7 @@
 import { canViewClient } from './client-access.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useStore, type IngestionBatch, fmtMoney, fmtDate, fmtTime, userName, RISK_ANALYSIS_DURATION_MS, COMPLAINT_STATUSES, type ComplaintStatus, type Account, type TaskCompletionResult, type UpdateClientResult, validateClientField, singaporeLocation, GENDER_OPTIONS, type ClientFieldKey, needsFollowUpTask, EXTRACTION_THRESHOLD, type OnboardingJob, type OnboardingJobStatus, goalProgress, type GoalDiscussionInput, type ClientGoal, type InteractionInput, type Client, type RiskLevel, type Task, type Interaction, type Transaction, type User } from './store'
-import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast } from './ui'
+import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast, DashCard } from './ui'
 
 /* Scope helper: Agent visibility follows original creation, not reassignment. */
 function useVisibleClients() {
@@ -559,21 +559,6 @@ function TransactionsView({ accounts, initialAccountId = null, showClient = fals
 }
 
 /* Dashboard card shell — clickable, opens full detail */
-function DashCard({ title, count, tone = 'neutral', onClick, children }: { title: string; count?: React.ReactNode; tone?: Tone; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button onClick={onClick} className="group text-left bg-panel border border-line hover:border-fg-dim transition-colors flex flex-col cursor-pointer">
-      <header className="flex items-center justify-between gap-3 px-4 h-10 border-b border-line">
-        <h2 className="font-mono text-[11px] tracking-[0.18em] uppercase text-fg-dim">{title}</h2>
-        <div className="flex items-center gap-2">
-          {count !== undefined && <span className={`font-mono text-[11px] tnum ${TEXT[tone] ?? 'text-fg-dim'}`}>{count}</span>}
-          <span className="font-mono text-[11px] text-fg-faint group-hover:text-signal transition-colors">↗</span>
-        </div>
-      </header>
-      <div className="p-4 flex-1">{children}</div>
-    </button>
-  )
-}
-
 /* Full client detail — card-grid dashboard; each card expands to full view */
 type CardId = 'goals' | 'interactions' | 'tasks' | 'accounts' | 'txns' | 'summary'
 function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: readOnlyView = false, onViewChurnDetails, initialInteractionId = null }: { client: Client; onBack: () => void; backLabel?: string; readOnly?: boolean; onViewChurnDetails?: (clientId: string) => void; initialInteractionId?: string | null }) {

@@ -30,6 +30,10 @@ function bank({ accounts = [account()], agentId = AGENT_A } = {}) {
       const row = accounts.find(item => item.accountId === params[0]);
       return { rows: row ? [{ client_id: row.clientId }] : [] };
     }
+    if (sql.startsWith('SELECT client_id FROM clients.client')) {
+      // An Admin's read checks only that the client exists.
+      return { rows: params[0] === CLIENT_ID ? [{ client_id: CLIENT_ID }] : [], rowCount: params[0] === CLIENT_ID ? 1 : 0 };
+    }
     if (sql.includes('FROM clients.client') && sql.includes('FOR SHARE')) {
       return { rows: params[0] === CLIENT_ID && params[1] === agentId ? [{ status: 'Active', verification_status: 'Verified' }] : [] };
     }
@@ -189,8 +193,13 @@ test('the account list adds each balance in one call, and nulls when transaction
   assert.equal(down.state.audits.length, 1, 'the Read audit is still written');
 });
 
-test('Admins cannot read a client\'s accounts', async t => {
-  const { call, service } = await setup(t);
-  assert.equal((await call(`/api/clients/${CLIENT_ID}/accounts`, 'admin')).status, 403);
-  assert.equal(service.calls.length, 0);
+test('Admins can read any client\'s accounts with balances, audited as their read, but not close them', async t => {
+  // The client is assigned to AGENT_B, so the Admin read must not depend on assignment.
+  const { call, state } = await setup(t, { agentId: AGENT_B, summaries: { [ACCOUNT_ID]: { netFlow: '0.00' } } });
+  const listed = await call(`/api/clients/${CLIENT_ID}/accounts`, 'admin');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.items[0].balance, '100.10');
+  assert.deepEqual(state.audits.map(audit => [audit.crudAction, audit.entityId, audit.agentId]), [['Read', CLIENT_ID, AGENT_A]]);
+  assert.equal((await call('/api/clients/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee/accounts', 'admin')).status, 404);
+  assert.equal((await call(closePath, 'admin', 'PUT', { body: '{"reason":"x"}', headers: json })).status, 403);
 });

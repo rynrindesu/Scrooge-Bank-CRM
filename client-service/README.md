@@ -203,9 +203,9 @@ query parameters return 400. Both lists share one query function (an `agentId` f
 for Agents, none for Admins) and the same `clients:list` Read audit, which also records
 the status filter when one is used. The full path is registered in Express.
 
-Admins may also `GET /api/clients/:clientId` for any client (audited as their read),
-but not `GET /api/clients/:clientId/accounts`, which stays Agent-only. Edit, deactivate
-and close-account routes remain Agent-only.
+Admins may also `GET /api/clients/:clientId` and `GET /api/clients/:clientId/accounts`
+for any client, read-only (each audited as the Admin's read; a missing client is 404).
+Edit, deactivate, account creation and close-account routes remain Agent-only.
 
 ### Client updates
 
@@ -282,7 +282,7 @@ audit, without inserting another account or Create audit. A replay may confirm
 an already-created account even if the client's status or verification later changes.
 
 `GET /api/clients/:clientId/accounts` returns `{ items }`, newest first, after
-committing a Read audit. It requires current Agent assignment (Admins get 403), and includes retained
+committing a Read audit. Agents need current assignment; Admins can read any client's accounts. It includes retained
 accounts when a client's status or verification has changed. Query parameters are
 not accepted on account endpoints. The service-token account lookup endpoint for
 transaction ingestion is not implemented here.

@@ -75,8 +75,13 @@ function createClientsController(service) {
         if (Object.keys(req.query).length)
             invalid("query", "Query parameters are not accepted.");
         const clientId = clientIdParameter(req.params.clientId).toLowerCase();
+        // Admins read any client's accounts (read-only); Agents only their own clients'.
         res.json(
-            await service.listAccounts({ clientId, agentId: req.user.userId }),
+            await service.listAccounts(
+                req.user.role === "Admin"
+                    ? { clientId, actorId: req.user.userId }
+                    : { clientId, agentId: req.user.userId },
+            ),
         );
     }
 

@@ -173,9 +173,21 @@ other 400/409 messages appear at the top of the form.
 
 ### Accounts panel
 
-`src/ClientAccounts.tsx` loads `GET /api/clients/:clientId/accounts` and is shown to
-Agents only (Admins can open a profile but not its accounts). Each account shows its
-ID, type, currency, status badge and balance in its own currency, for example
+The profile follows the prototype's workspace layout: a header with status and churn
+risk on the right, then six cards (`DashCard` in `src/ui.tsx`). Only Accounts is
+connected; Goals, Interactions, Tasks, Transactions and Case Summary say "Not available
+yet" rather than showing sample data.
+
+`src/ClientAccounts.tsx` loads `GET /api/clients/:clientId/accounts`. Agents can open
+and close accounts on their clients; Admins see the same card, table and details
+read-only, without + Account or Close Account. The Accounts card shows the
+first two accounts; clicking it opens the Accounts window (table with Account ID, Type,
+Opened, Balance, Status and View, plus **+ Account**). View opens Account Details (ID,
+type, status, opening date, initial deposit, current balance, currency, branch, closure
+reason) with **Close Account**. Account IDs are UUIDs, so tables show the first block and
+the details window shows the full ID. The balance trend and View Transactions need
+transaction history and say "Not available yet". Each account shows its
+balance in its own currency, for example
 `SGD 84,210.55` or `-SGD 150.25`. `formatMoney` in `src/money.js` adds separators to
 the decimal string itself; money is never converted to a JS number. A `null` balance
 (transaction-service unavailable) shows "Balance unavailable". One line, "Balance as
@@ -197,7 +209,7 @@ Deactivated; All sends no `status`), an Assigned agent column showing the
 `assignedAgentId` the API returns, and a status badge per row. Paging uses the
 response's `page`, `pageSize` and `totalItems`, and changing the filter returns to
 page 1. New Client and onboarding review are hidden. Opening a row shows the profile
-with no Edit, Deactivate or account actions; the Accounts panel is not shown to Admins.
+with no Edit, Deactivate or account actions; Admins see its accounts read-only.
 The app has no URL routes, so the Admin list is chosen by role rather than by a
 separate route.
 

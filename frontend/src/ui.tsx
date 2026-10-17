@@ -195,6 +195,27 @@ export function Toast({ message, onClose, duration = 4000 }: { message: string; 
   )
 }
 
+const textTone: Record<Tone, string> = {
+  signal: 'text-signal', amber: 'text-amber', danger: 'text-danger', neutral: 'text-fg-dim', cyan: 'text-cyan', violet: 'text-violet',
+}
+
+/* Client workspace card: the whole card opens its full view. Without onClick it is a static placeholder. */
+export function DashCard({ title, count, tone = 'neutral', onClick, children }: { title: string; count?: React.ReactNode; tone?: Tone; onClick?: () => void; children: React.ReactNode }) {
+  const header = (
+    <header className="flex items-center justify-between gap-3 px-4 h-10 border-b border-line">
+      <h2 className="font-mono text-[11px] tracking-[0.18em] uppercase text-fg-dim">{title}</h2>
+      <div className="flex items-center gap-2">
+        {count !== undefined && <span className={`font-mono text-[11px] tnum ${textTone[tone]}`}>{count}</span>}
+        {onClick && <span className="font-mono text-[11px] text-fg-faint group-hover:text-signal transition-colors">↗</span>}
+      </div>
+    </header>
+  )
+  const body = <div className="p-4 flex-1">{children}</div>
+  return onClick
+    ? <button onClick={onClick} className="group text-left bg-panel border border-line hover:border-fg-dim transition-colors flex flex-col cursor-pointer">{header}{body}</button>
+    : <section aria-label={title} className="text-left bg-panel border border-line flex flex-col">{header}{body}</section>
+}
+
 export function Empty({ label }: { label: string }) {
   return <div className="px-4 py-10 text-center font-mono text-[11px] uppercase tracking-[0.14em] text-fg-faint">{label}</div>
 }

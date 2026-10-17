@@ -39,7 +39,8 @@ test('account routes enforce authentication, roles, IDs, request format and retr
   const request = { body: JSON.stringify(valid), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() } };
   for (const method of ['GET', 'POST']) {
     for (const token of [null, 'tampered', 'disabled']) assert.equal((await call(path, token, method, method === 'POST' ? request : {})).status, 401);
-    for (const token of ['admin', 'service']) assert.equal((await call(path, token, method, method === 'POST' ? request : {})).status, 403);
+    // Admins may read accounts (GET reaches the database), but never create them.
+    for (const token of method === 'POST' ? ['admin', 'service'] : ['service']) assert.equal((await call(path, token, method, method === 'POST' ? request : {})).status, 403);
     assert.equal((await call('/api/clients/bad/accounts', 'agentA', method, method === 'POST' ? request : {})).status, 400);
     assert.equal((await call(`${path}?clientId=other`, 'agentA', method, method === 'POST' ? request : {})).status, 400);
   }
