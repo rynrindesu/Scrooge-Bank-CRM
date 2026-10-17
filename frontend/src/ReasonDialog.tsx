@@ -4,8 +4,8 @@ import { REASON_MAX, reasonFailure, reasonReady } from './client-actions.js'
 
 // A confirmation that needs a written reason (client deactivation, account closure).
 // It stays open on failure so the agent can read the message and retry.
-export function ReasonDialog({ title, explanation, confirmLabel, unavailableMessage, onConfirm, onDone, onClose }: {
-  title: string; explanation: ReactNode; confirmLabel: string; unavailableMessage?: string
+export function ReasonDialog({ title, explanation, confirmLabel, unavailableMessage, notFoundMessage, onConfirm, onDone, onClose }: {
+  title: string; explanation: ReactNode; confirmLabel: string; unavailableMessage?: string; notFoundMessage?: string
   onConfirm: (reason: string) => Promise<unknown>; onDone: () => void; onClose: () => void
 }) {
   const [reason, setReason] = useState('')
@@ -23,7 +23,7 @@ export function ReasonDialog({ title, explanation, confirmLabel, unavailableMess
       await onConfirm(reason.trim())
       if (active.current) onDone()
     } catch (caught) {
-      if (active.current) setError(reasonFailure(caught, unavailableMessage))
+      if (active.current) setError(reasonFailure(caught, { unavailable: unavailableMessage, notFound: notFoundMessage }))
     } finally {
       sending.current = false
       if (active.current) setBusy(false)

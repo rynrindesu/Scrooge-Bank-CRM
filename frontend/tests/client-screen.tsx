@@ -59,7 +59,21 @@ function Fixture() {
       return result
     },
     async listAccounts(clientId: string) {
-      return { items: [...accounts.values()].filter(account => account.clientId === clientId) }
+      const items = [...accounts.values()].filter(account => account.clientId === clientId)
+      // Synthetic balances: deposit only. 'balance down' simulates transaction-service unavailable.
+      const down = scenario === 'balance down'
+      return { items: items.map(account => ({ ...account, balance: down ? null : account.initialDeposit,
+        balanceAsOf: down ? null : '2026-10-16T15:59:59Z' })) }
+    },
+    async closeAccount(accountId: string, reason: string) {
+      setCalls(previous => [...previous, 'CLOSE'])
+      await delay(300)
+      const account = accounts.get(accountId)
+      if (scenario === 'balance down') throw Object.assign(new Error('Service unavailable'), { status: 503, code: 'DEPENDENCY_UNAVAILABLE' })
+      if (account.initialDeposit !== '0.00') throw Object.assign(new Error('The account balance must be zero before it can be closed.'), { status: 409, code: 'INVALID_STATE' })
+      const closed = { ...account, status: 'Closed', closureReason: reason }
+      accounts.set(accountId, closed)
+      return { ...closed, balance: '0.00', balanceAsOf: '2026-10-16T15:59:59Z' }
     },
     async createAccount(clientId: string, input: Record<string, string>, key: string) {
       setCalls(previous => [...previous, `ACCOUNT key=${key}`])
@@ -68,7 +82,7 @@ function Fixture() {
       if (client?.status !== 'Active' || client?.verificationStatus !== 'Verified') throw Object.assign(new Error('Verify the client before opening an account.'), { status: 409, code: 'INVALID_STATE' })
       if (accountResults.has(key)) return accountResults.get(key)
       if (scenario === 'account error') throw new Error('Account creation could not be confirmed. Retry the same submission.')
-      const account = { ...input, clientId, accountId: crypto.randomUUID(), status: 'Active', openedAt: new Date().toISOString() }
+      const account = { ...input, clientId, accountId: crypto.randomUUID(), status: 'Active', openedAt: new Date().toISOString(), closureReason: null }
       accounts.set(account.accountId, account); accountResults.set(key, account)
       if (scenario === 'lost account response') throw new Error('Response lost. Retry the same submission.')
       return account
@@ -103,7 +117,7 @@ function Fixture() {
     <div className="border-b border-amber p-3 text-xs space-y-2">
       <p>SCREEN TEST · Synthetic fixtures only · No backend or AWS calls</p>
       <label>Scenario <select aria-label="Scenario" value={scenario} className="bg-panel border border-line p-1" onChange={event => { setScenario(event.target.value); setVersion(value => value + 1); setCalls([]) }}>
-        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response', 'duplicate update', 'already deactivated'].map(value => <option key={value}>{value}</option>)}
+        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response', 'duplicate update', 'already deactivated', 'balance down'].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <button className="ml-4 underline" onClick={() => { setVersion(value => value + 1); setCalls([]) }}>Reset screen</button>
       <output className="block" aria-label="Request trace">{calls.join(' | ') || 'No requests'}</output>

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REASON_MAX, canManageClient, reasonFailure, reasonReady } from '../src/client-actions.js';
+import { REASON_MAX, canCloseAccount, canManageClient, reasonFailure, reasonReady } from '../src/client-actions.js';
 
 const agent = { id: 'a', role: 'agent' };
 
@@ -22,7 +22,14 @@ test('reason dialog failures show the API message, the reason issue, or the unav
     assert.equal(reasonFailure({ status: 409, code: 'INVALID_STATE', message: 'This client is already deactivated.' }), 'This client is already deactivated.');
     assert.equal(reasonFailure({ status: 400, message: 'Check the highlighted fields.', details: [{ field: 'reason', issue: 'A reason is required.' }] }), 'A reason is required.');
     assert.equal(reasonFailure({ status: 400, message: 'Check the highlighted fields.', details: [] }), 'Check the highlighted fields.');
-    assert.equal(reasonFailure({ status: 503 }, 'Try later.'), 'Try later.');
+    assert.equal(reasonFailure({ status: 503 }, { unavailable: 'Try later.' }), 'Try later.');
+    assert.equal(reasonFailure({ status: 404 }, { notFound: 'Account gone.' }), 'Account gone.');
     assert.equal(reasonFailure({ status: 404 }), 'This client is no longer assigned to you.');
     assert.match(reasonFailure(new Error('network')), /could not be confirmed/);
+});
+
+test('Close account is shown only to Agents on Active accounts', () => {
+    assert.equal(canCloseAccount(agent, { status: 'Active' }), true);
+    assert.equal(canCloseAccount(agent, { status: 'Closed' }), false);
+    assert.equal(canCloseAccount({ role: 'admin' }, { status: 'Active' }), false);
 });

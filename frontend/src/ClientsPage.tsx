@@ -189,7 +189,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
           <div className="mt-4"><Details client={client} personalOnly /></div>
         </div>
       </Panel>
-      <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agentId={agent.id} api={api} />
+      {agent.role === 'agent' && <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />}
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
         {['Goals', 'Interactions', 'Tasks', 'Transactions', 'Case Summary'].map(title => <section key={title} className="border border-line bg-panel p-4 min-h-36" aria-label={`${title}: not available yet`}>
           <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim">{title} <span className="text-fg-faint">—</span></h2><p className="mt-5 font-mono text-[11px] text-fg-faint">Not available yet</p>

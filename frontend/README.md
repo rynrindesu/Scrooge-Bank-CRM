@@ -102,7 +102,7 @@ the current backend only accepts Agents.
 - New Client opens `src/NewClientForm.tsx` for manual entry with an optional identity file.
   It uses `POST /api/clients` and opens the saved profile only after a confirmed
   response. The Agent must review the details and any attached document before submitting.
-- Accounts, automated onboarding, document viewing, goals, interactions, tasks,
+- Automated onboarding, document viewing, goals, interactions, tasks,
   transactions, case summaries and churn risk retain placeholders. Review remains
   disabled. Unavailable counts are dashes, not fabricated zeroes.
 - Edit (Agents, Active clients only) opens `src/EditClientForm.tsx`; see below.
@@ -169,6 +169,24 @@ enabled once something changes and sends only the changed fields (computed in
 reloads from the API; Cancel discards the changes. Validation issues appear under
 their fields, a duplicate email/phone message appears on both contact fields, and
 other 400/409 messages appear at the top of the form.
+
+### Accounts panel
+
+`src/ClientAccounts.tsx` loads `GET /api/clients/:clientId/accounts` and is shown to
+Agents only (Admins can open a profile but not its accounts). Each account shows its
+ID, type, currency, status badge and balance in its own currency, for example
+`SGD 84,210.55` or `-SGD 150.25`. `formatMoney` in `src/money.js` adds separators to
+the decimal string itself; money is never converted to a JS number. A `null` balance
+(transaction-service unavailable) shows "Balance unavailable". One line, "Balance as
+of 16 Oct 2026", uses the earliest `balanceAsOf` in Asia/Singapore time and is hidden
+when no balance is available. There is no total, because accounts can hold different
+currencies. Closed accounts show their closure reason.
+
+Open Account now asks for an initial deposit (0.00 or more), normalized to a
+2-decimal string before it is saved for retry and sent. Close account (Agents, Active
+accounts only) opens the shared reason dialog; on success the list reloads. 409 and
+400 messages stay in the dialog; a 503 shows "Balance couldn't be checked right now.
+Try again later."
 
 ### Deactivating a client
 

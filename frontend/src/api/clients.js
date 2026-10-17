@@ -69,9 +69,15 @@ export async function createAccount(clientId, input, key, { signal } = {}) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(result?.accountId) || result?.clientId !== clientId ||
         result?.type !== input.type || result?.currency !== input.currency ||
-        result?.branchId !== input.branchId || result?.status !== 'Active' ||
+        result?.branchId !== input.branchId || result?.initialDeposit !== input.initialDeposit ||
+        result?.status !== 'Active' ||
         typeof result?.openedAt !== 'string' || !Number.isFinite(Date.parse(result.openedAt))) {
         throw new Error('Account creation could not be confirmed. Retry the same submission.');
     }
     return result;
+}
+
+// The API checks the balance with transaction-service; 503 means it could not.
+export function closeAccount(accountId, reason, { signal } = {}) {
+    return authenticatedPut(base, `/api/accounts/${encodeURIComponent(accountId)}/close`, { reason }, { signal });
 }

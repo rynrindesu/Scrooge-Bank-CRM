@@ -3,6 +3,11 @@
 
 export const REASON_MAX = 500;
 
+/** Close account: Agents only, on Active accounts. */
+export function canCloseAccount(user, account) {
+    return user?.role === 'agent' && account?.status === 'Active';
+}
+
 /** Edit and Deactivate: Agents only, on Active clients. */
 export function canManageClient(user, client) {
     return user?.role === 'agent' && client?.status === 'Active';
@@ -15,10 +20,13 @@ export function reasonReady(reason) {
 }
 
 /** The message shown inside a reason dialog when the request fails. */
-export function reasonFailure(failure, unavailable = 'This change could not be confirmed. Reload and check before trying again.') {
+export function reasonFailure(failure, {
+    unavailable = 'This change could not be confirmed. Reload and check before trying again.',
+    notFound = 'This client is no longer assigned to you.'
+} = {}) {
     if (failure?.status === 401) return 'Sign in again, then retry.';
     if (failure?.status === 403) return 'Only the assigned Agent can do this.';
-    if (failure?.status === 404) return 'This client is no longer assigned to you.';
+    if (failure?.status === 404) return notFound;
     if (failure?.status === 400) {
         const issue = failure.details?.find(detail => detail.field === 'reason')?.issue;
         return issue || failure.message;
