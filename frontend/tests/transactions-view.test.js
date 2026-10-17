@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { transactionsQuery, mapTransaction, mapTransactionPage, formatAmount, isUuid } from '../src/api/transactions-view.js';
+import { transactionsQuery, mapTransaction, mapTransactionPage, formatAmount, isUuid, summaryQuery, mapSummary, weeklyBuckets, niceCeil, axisLabel, signedAmount } from '../src/api/transactions-view.js';
 
 const CLIENT = 'AAAAAAAA-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const apiRow = {
@@ -62,4 +62,52 @@ test('amounts get thousands separators while staying text', () => {
     assert.equal(formatAmount('51.77'), '51.77');
     assert.equal(formatAmount('999.00'), '999.00');
     assert.equal(formatAmount('oops'), 'oops');
+});
+
+test('the summary query asks for the days, and for the account only when it is a UUID', () => {
+    assert.equal(summaryQuery(), 'days=30');
+    assert.equal(summaryQuery({ days: 7 }), 'days=7');
+    assert.equal(summaryQuery({ days: 500 }), 'days=90');
+    assert.equal(summaryQuery({ days: 'x' }), 'days=30');
+    const q = new URLSearchParams(summaryQuery({ accountId: ` ${apiRow.accountId.toUpperCase()} ` }));
+    assert.equal(q.get('accountId'), apiRow.accountId);
+    assert.equal(summaryQuery({ accountId: 'nope' }), 'days=30');
+});
+
+test('a summary keeps its totals as text, and a missing reply is zeros with no days', () => {
+    const api = { days: 7, from: 'x', to: 'y', totalDeposits: '5.00', totalWithdrawals: '2.50', netFlow: '2.50', daily: [{ date: '2026-10-17', deposits: '5.00', withdrawals: '2.50', extra: 1 }] };
+    assert.deepEqual(mapSummary(api), { days: 7, totalDeposits: '5.00', totalWithdrawals: '2.50', netFlow: '2.50', daily: [{ date: '2026-10-17', deposits: '5.00', withdrawals: '2.50' }] });
+    assert.deepEqual(mapSummary(undefined), { days: 30, totalDeposits: '0.00', totalWithdrawals: '0.00', netFlow: '0.00', daily: [] });
+});
+
+test('days are grouped into weeks from the first day, the last week may be shorter, and each week adds up its days', () => {
+    const daily = Array.from({ length: 30 }, (_, i) => ({ date: `d${i}`, deposits: '1.50', withdrawals: '0.50' }));
+    const weeks = weeklyBuckets(daily);
+    assert.equal(weeks.length, 5);
+    assert.deepEqual([weeks[0].fromDate, weeks[0].toDate, weeks[0].deposits, weeks[0].withdrawals], ['d0', 'd6', 10.5, 3.5]);
+    assert.deepEqual([weeks[4].fromDate, weeks[4].toDate, weeks[4].deposits], ['d28', 'd29', 3]);
+    assert.deepEqual(weeklyBuckets([]), []);
+    assert.deepEqual(weeklyBuckets(undefined), []);
+});
+
+test('the top of the chart is a round number above the largest bar', () => {
+    assert.equal(niceCeil(0), 1);
+    assert.equal(niceCeil(-4), 1);
+    assert.equal(niceCeil(1), 1);
+    assert.equal(niceCeil(1.4), 2);
+    assert.equal(niceCeil(230), 500);
+    assert.equal(niceCeil(5400), 10000);
+    assert.equal(axisLabel(0), '0');
+    assert.equal(axisLabel(500), '500');
+    assert.equal(axisLabel(2500), '2.5k');
+    assert.equal(axisLabel(10000), '10k');
+    assert.equal(axisLabel(2500000), '2.5M');
+});
+
+test('a signed amount puts the sign in front, with separators, and zero has none', () => {
+    assert.equal(signedAmount('1500.00'), '+1,500.00');
+    assert.equal(signedAmount('-74.91'), '−74.91');
+    assert.equal(signedAmount('-1234.50'), '−1,234.50');
+    assert.equal(signedAmount('0.00'), '0.00');
+    assert.equal(signedAmount('-0.00'), '0.00');
 });

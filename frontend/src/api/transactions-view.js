@@ -65,3 +65,63 @@ export function formatAmount(amount) {
     if (!match) return String(amount);
     return `${match[1].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${match[2] ?? ''}`;
 }
+
+// ---- One client's Transactions tab (Agent): totals and a weekly chart over the last days ----
+
+const MAX_SUMMARY_DAYS = 90;
+
+// Only the account narrows the summary. The type and status filters belong to the table below it.
+export function summaryQuery({ days = 30, accountId } = {}) {
+    const query = new URLSearchParams({ days: String(positiveInt(days, 30, MAX_SUMMARY_DAYS)) });
+    if (isUuid(accountId)) query.set('accountId', accountId.trim().toLowerCase());
+    return query.toString();
+}
+
+export function mapSummary(api) {
+    return {
+        days: api?.days ?? 30,
+        totalDeposits: api?.totalDeposits ?? '0.00',
+        totalWithdrawals: api?.totalWithdrawals ?? '0.00',
+        netFlow: api?.netFlow ?? '0.00',
+        daily: Array.isArray(api?.daily)
+            ? api.daily.map(d => ({ date: d.date, deposits: d.deposits, withdrawals: d.withdrawals }))
+            : []
+    };
+}
+
+// The chart groups the days into weeks, the first week starting on the first day of the window, so the last
+// week can be shorter. Bars are drawn from numbers, which is fine for a picture. The text totals stay strings.
+export function weeklyBuckets(daily) {
+    const list = Array.isArray(daily) ? daily : [];
+    const buckets = [];
+    for (let i = 0; i < list.length; i += 7) {
+        const week = list.slice(i, i + 7);
+        buckets.push({
+            fromDate: week[0].date,
+            toDate: week[week.length - 1].date,
+            deposits: week.reduce((sum, d) => sum + Number(d.deposits), 0),
+            withdrawals: week.reduce((sum, d) => sum + Number(d.withdrawals), 0)
+        });
+    }
+    return buckets;
+}
+
+// The top of the chart's scale: the next "round" number above the largest bar (1, 2, 5 or 10 times a power of 10).
+export function niceCeil(value) {
+    if (!(value > 0)) return 1;
+    const power = 10 ** Math.floor(Math.log10(value));
+    const m = value / power;
+    return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * power;
+}
+
+export function axisLabel(n) {
+    const abs = Math.abs(n);
+    return abs >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : abs >= 1e3 ? `${(n / 1e3).toFixed(abs >= 1e4 ? 0 : 1)}k` : n.toFixed(0);
+}
+
+// "-12.30" -> "−12.30", "5.00" -> "+5.00", "0.00" -> "0.00". The amount stays text.
+export function signedAmount(amount) {
+    const text = String(amount);
+    if (/^-?0+(\.0+)?$/.test(text)) return formatAmount('0.00');
+    return text.startsWith('-') ? `−${formatAmount(text.slice(1))}` : `+${formatAmount(text)}`;
+}

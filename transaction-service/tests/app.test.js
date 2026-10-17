@@ -347,3 +347,22 @@ test('an Admin reads the audit trail, and reading it is itself audited', async (
     assert.equal((await call('/api/admin/transactions/audit?cursor=nope', 'admin')).status, 400);
   });
 });
+
+test('client transaction summary: Agent only, and only for their own client', async () => {
+  await withServer(async (call) => {
+    const path = `/api/clients/${OWN_CLIENT}/transactions/summary`;
+    assert.equal((await call(path)).status, 401);
+    assert.equal((await call(path, 'admin')).status, 403);
+    assert.equal((await call(path, 'service')).status, 403);
+    assert.equal((await call(`/api/clients/${OTHER_CLIENT}/transactions/summary`, 'agent')).status, 403);
+    assert.equal((await call(`${path}?days=500`, 'agent')).status, 400);
+    const before = audits.length;
+    const res = await call(`${path}?days=7`, 'agent');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.days, 7);
+    assert.equal(body.daily.length, 7);
+    assert.equal(body.netFlow, '0.00');
+    assert.deepEqual(audits.slice(before).map((a) => [a.crudAction, a.entityId, a.agentId]), [['Read', OWN_CLIENT, userId]]);
+  });
+});

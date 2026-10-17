@@ -18,6 +18,7 @@ Feature routes are added one at a time.
 | GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date |
 | GET | `/api/accounts/{accountId}/transactions?status=&transactionType=&from=&to=&page=&pageSize=` | Agent (client assigned to them) | One account's transactions, newest first by transaction date |
 | GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), or an internal service | One client's transactions across all their accounts, newest first by transaction date |
+| GET | `/api/clients/{clientId}/transactions/summary?days=&accountId=` | Agent (client assigned to them) | One client's money in and out over the last `days` Singapore days (default 30, at most 90): `totalDeposits`, `totalWithdrawals`, `netFlow` and a `daily` list with every day of the window. Completed transactions only. Service tokens are refused |
 
 Each successful read writes a `Read` entry to the audit log (who looked, and the batch ID,
 `ingestion-batches:list`, `transactions:list`, `audit:list`, the transaction ID, the client ID or the account ID), in the same transaction as the read. Refused or failed requests write none.

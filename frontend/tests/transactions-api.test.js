@@ -43,3 +43,29 @@ test('an error from the request reaches the screen unchanged', async () => {
     const api = createTransactionsApi(async () => { throw failure; }, 'http://svc.test');
     await assert.rejects(() => api.listTransactions(), (e) => e === failure);
 });
+
+test('a client list asks for that client with the account filter, and never sends a clientId filter', async () => {
+    const { get, calls } = fakeGet({ items: [row], page: 1, pageSize: 10, totalItems: 1 });
+    const api = createTransactionsApi(get, 'http://svc.test');
+    const client = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const account = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const signal = new AbortController().signal;
+    const page = await api.listClientTransactions(client, { accountId: account, status: 'Failed', clientId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', page: 2 }, { signal });
+    assert.match(calls[0].path, new RegExp(`^/api/clients/${client}/transactions\\?`));
+    const query = new URLSearchParams(calls[0].path.split('?')[1]);
+    assert.equal(query.get('accountId'), account);
+    assert.equal(query.get('status'), 'Failed');
+    assert.equal(query.get('page'), '2');
+    assert.equal(query.has('clientId'), false);
+    assert.equal(calls[0].options.signal, signal);
+    assert.equal(page.items[0].type, 'Withdrawal');
+});
+
+test('the summary asks for that client with the days and account, and maps the totals', async () => {
+    const { get, calls } = fakeGet({ days: 30, totalDeposits: '5.00', totalWithdrawals: '2.00', netFlow: '3.00', daily: [{ date: '2026-10-17', deposits: '5.00', withdrawals: '2.00' }] });
+    const api = createTransactionsApi(get, 'http://svc.test');
+    const summary = await api.getClientTransactionSummary('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', { days: 30, accountId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' });
+    assert.equal(calls[0].path, '/api/clients/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/transactions/summary?days=30&accountId=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
+    assert.equal(summary.netFlow, '3.00');
+    assert.equal(summary.daily.length, 1);
+});

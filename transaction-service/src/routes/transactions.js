@@ -6,6 +6,8 @@
  *                                                  internal service (the client snapshot)
  *   GET /api/accounts/:accountId/transactions      one account, for the Agent its client is
  *                                                  assigned to
+ *   GET /api/clients/:clientId/transactions/summary  one client's totals and per-day sums, for the
+ *                                                  Agent the client is assigned to
  * Checks the query string, runs parameterised SQL (never user text in the SQL), records a Read
  * audit entry in the same transaction because this is client data, and returns JSON shaped by
  * lib/mappers.js. The role check is applied where each route is registered.
@@ -14,18 +16,22 @@ const { parseListQuery } = require('../lib/pagination');
 const { AppError } = require('@crm/shared');
 const { transactionItem, transactionDetail } = require('../lib/mappers');
 const { createClientAccess } = require('../lib/client-access');
+const { singaporeWindow, buildSummary } = require('../lib/summary');
 
 const STATUSES = ['Completed', 'Pending', 'Failed'];
 const TYPES = ['Deposit', 'Withdrawal'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const DEFAULT_SUMMARY_DAYS = 30;
+const MAX_SUMMARY_DAYS = 90;
+
 const COLUMNS = 'transaction_id, client_id, account_id, transaction_type, amount, date, status, batch_id';
 
 /**
  * @param {{ db: { query: Function, withTransaction: Function, writeAudit: Function },
- *           clientAccess?: { canViewClient: Function } }} deps
+ *           clientAccess?: { canViewClient: Function }, now?: () => Date }} deps  `now` is for tests
  */
-function createTransactionRoutes({ db, clientAccess = createClientAccess() }) {
+function createTransactionRoutes({ db, clientAccess = createClientAccess(), now = () => new Date() }) {
   /**
    * Runs one list query. `uuids` are the filters the caller may send; `fixed` pins a filter that
    * came from the path (the client), so it can never be overridden from the query string.
@@ -183,7 +189,71 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess() }) {
     res.json(transactionDetail(rows[0]));
   }
 
-  return { list, detail, clientList, accountList };
+
+  /**
+   * One client's money in and out over the last `days` Singapore days (default 30, at most 90),
+   * for the Agent the client is assigned to. Only Completed transactions count, the same rule the
+   * scoring service uses for net flow. `accountId` narrows it to one account.
+   *
+   * One aggregate query, grouped by Singapore day and type, so no raw transactions are returned.
+   * Every day of the window is in the reply, with "0.00" where nothing happened. The read is
+   * audited on the client in the same transaction.
+   */
+  async function summary(req, res) {
+    const { clientId } = req.params;
+    const problems = [];
+    if (!UUID.test(clientId)) problems.push({ field: 'clientId', issue: 'must be a UUID' });
+    for (const key of Object.keys(req.query || {})) {
+      if (key !== 'days' && key !== 'accountId') problems.push({ field: key, issue: 'is not a supported filter' });
+    }
+    let days = DEFAULT_SUMMARY_DAYS;
+    if (req.query.days !== undefined) {
+      const value = req.query.days;
+      if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > MAX_SUMMARY_DAYS) {
+        problems.push({ field: 'days', issue: `must be a whole number from 1 to ${MAX_SUMMARY_DAYS}` });
+      } else {
+        days = Number(value);
+      }
+    }
+    let accountId = null;
+    if (req.query.accountId !== undefined) {
+      if (typeof req.query.accountId !== 'string' || !UUID.test(req.query.accountId)) {
+        problems.push({ field: 'accountId', issue: 'must be a UUID' });
+      } else {
+        accountId = req.query.accountId.toLowerCase();
+      }
+    }
+    if (problems.length) throw new AppError('VALIDATION_FAILED', 'Check the supplied fields', problems);
+
+    const id = clientId.toLowerCase();
+    if (!(await clientAccess.canViewClient(req.user, id))) {
+      throw new AppError('FORBIDDEN', 'You do not have access to this client');
+    }
+
+    const window = singaporeWindow(now(), days);
+    const params = [id, window.from, window.to];
+    if (accountId) params.push(accountId);
+    const rows = await db.withTransaction(async (tx) => {
+      const result = await tx.query(
+        `SELECT to_char(date AT TIME ZONE 'Asia/Singapore', 'YYYY-MM-DD') AS day, transaction_type, sum(amount)::text AS total
+         FROM transaction
+         WHERE client_id = $1 AND status = 'Completed' AND date >= $2 AND date <= $3${accountId ? ' AND account_id = $4' : ''}
+         GROUP BY 1, 2`,
+        params,
+      );
+      await db.writeAudit(tx, { crudAction: 'Read', entityId: id, agentId: req.user.userId });
+      return result.rows;
+    });
+
+    res.json({
+      days,
+      from: window.from.toISOString(),
+      to: window.to.toISOString(),
+      ...buildSummary(rows, window.dates),
+    });
+  }
+
+  return { list, detail, clientList, accountList, summary };
 }
 
 module.exports = { createTransactionRoutes, STATUSES, TYPES };

@@ -1,8 +1,12 @@
 // Calls transaction-service for the Admin's Transactions screen:
 //   listTransactions(filters)  every client's transactions, newest first, with filters and paging
+// and, for the Agent's client page:
+//   listClientTransactions(clientId, filters)         one client's transactions, with the account, type, status,
+//                                                     date and paging filters
+//   getClientTransactionSummary(clientId, filters)    that client's totals and per-day sums for the last days
 // Replies go through transactions-view.js, which renames the fields to the ones the screen uses.
 import { authenticatedGet } from './users.js';
-import { transactionsQuery, mapTransactionPage } from './transactions-view.js';
+import { transactionsQuery, mapTransactionPage, summaryQuery, mapSummary } from './transactions-view.js';
 
 // Same address as the Ingestion screen: transaction-service has its own while developing, and in AWS every
 // service is behind the one API address.
@@ -13,8 +17,14 @@ export function createTransactionsApi(get = authenticatedGet, baseUrl = base) {
     return {
         async listTransactions(filters = {}, { signal } = {}) {
             return mapTransactionPage(await get(baseUrl, `/api/admin/transactions?${transactionsQuery(filters)}`, { signal }));
+        },
+        async listClientTransactions(clientId, filters = {}, { signal } = {}) {
+            return mapTransactionPage(await get(baseUrl, `/api/clients/${encodeURIComponent(clientId)}/transactions?${transactionsQuery({ ...filters, clientId: undefined })}`, { signal }));
+        },
+        async getClientTransactionSummary(clientId, filters = {}, { signal } = {}) {
+            return mapSummary(await get(baseUrl, `/api/clients/${encodeURIComponent(clientId)}/transactions/summary?${summaryQuery(filters)}`, { signal }));
         }
     };
 }
 
-export const { listTransactions } = createTransactionsApi();
+export const { listTransactions, listClientTransactions, getClientTransactionSummary } = createTransactionsApi();
