@@ -8,7 +8,8 @@
 #   - crmfeed: SFTP only, read-only, chrooted to /home/crmfeed, sees just /outbound, no shell
 #   - root login off; password login off for everyone except crmfeed
 #   - crmfeed's password = the "password" field of the crm/sftp secret
-#   - 17:00 UTC (01:00 SGT) daily: generate the day's (UTC) transaction file
+#   - 17:00 UTC (01:00 SGT) daily: generate the transaction file for the Singapore day that has just ended
+#     (yesterday in Singapore time). Row timestamps inside the file stay UTC.
 #   - 16:30 UTC daily: delete files whose modification time is over 30 days old
 # Safe to run again.
 set -euo pipefail
@@ -27,6 +28,11 @@ log() { echo "[setup] $*"; }
 log "installing cronie"
 dnf install -y -q cronie
 systemctl enable --now crond
+
+# ---------- time zone data: the generator cuts each file at Singapore midnight (Asia/Singapore) ----------
+log "checking the Asia/Singapore time zone data"
+dnf install -y -q tzdata
+python3 -c "from zoneinfo import ZoneInfo; ZoneInfo('Asia/Singapore')"
 
 # ---------- the SFTP user ----------
 if ! id "$USER_NAME" >/dev/null 2>&1; then
@@ -86,7 +92,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 # 16:30 UTC: remove files written more than 30 days (43200 min) ago (by modification time, not the date in the name,
 # so a backfill's older-dated files survive until ingestion has read them)
 30 16 * * * root find $OUTBOUND -maxdepth 1 -type f -name 'transactions_*.csv' -mmin +43200 -print -delete >> $LOG 2>&1
-# 17:00 UTC = 01:00 SGT, an hour before ingestion at 02:00 SGT: today's (UTC) file
+# 17:00 UTC = 01:00 SGT, an hour before ingestion at 02:00 SGT: yesterday's file (the Singapore day that has just ended)
 0 17 * * * root /usr/bin/python3 $APP_DIR/generate-transactions/generate_transactions.py --out $OUTBOUND --accounts $APP_DIR/fixtures/accounts.json >> $LOG 2>&1
 EOF
 chmod 644 /etc/cron.d/crm-mock-bank
