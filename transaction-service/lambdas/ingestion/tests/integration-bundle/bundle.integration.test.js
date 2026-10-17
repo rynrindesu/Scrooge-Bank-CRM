@@ -28,6 +28,7 @@ const { Client } = require("pg");
 const { startIsolatedPostgres, containerExists } = require("../integration-db/isolated-postgres");
 const { adminClient, waitForMinio, listKeys, emptyBucket, readObject, ENDPOINT, BUCKET, ACCESS_KEY, SECRET_KEY } = require("../integration-s3/minio");
 const { copyDistToTemp, removeTempCopy } = require("../../scripts/verify-bundle");
+const { psqlScriptToSql } = require("./psql-script");
 
 const LAMBDA_DIR = path.resolve(__dirname, "..", "..");
 const REPO = path.resolve(LAMBDA_DIR, "..", "..", "..");
@@ -132,8 +133,9 @@ test.before(async () => {
     server = await startIsolatedPostgres();
     assert.notEqual(server.port, 5432);
     await withClient("postgres", async (client) => {
-        await client.query(fs.readFileSync(path.join(SQL_DIR, "setup-schemas.sql"), "utf8"));
-        await client.query(fs.readFileSync(path.join(SQL_DIR, "local-passwords.sql"), "utf8"));
+        // Both are psql scripts (\ir, \getenv), so they are converted to plain SQL first.
+        await client.query(psqlScriptToSql(path.join(SQL_DIR, "setup-schemas.sql")));
+        await client.query(psqlScriptToSql(path.join(SQL_DIR, "local-passwords.sql")));
     });
     // The migrations run as the service's own user, as they must (otherwise the Lambda would not own its tables).
     await withClient("transactions_svc", async (client) => {

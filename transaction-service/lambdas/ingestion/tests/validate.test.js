@@ -1,7 +1,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateRecords, parseUtcTimestamp, toTransactionFields, TRANSACTION_FIELDS } = require("../src/transaction-file/validate");
+const { execFileSync } = require("node:child_process");
+const { validateRecords, parseUtcTimestamp, singaporeDate, toTransactionFields, TRANSACTION_FIELDS } = require("../src/transaction-file/validate");
 
 const FILE_DATE = "2026-10-04";
 const NOW = new Date("2026-10-05T12:00:00Z"); // after the file's day, so "future" is not in play by default
@@ -145,7 +146,8 @@ test("rejects an amount too large for numeric(15,2)", () => {
 });
 
 test("accepts a real UTC timestamp, with or without fractional seconds", () => {
-    for (const date of ["2026-10-04T00:00:00Z", "2026-10-04T08:30:00Z", "2026-10-04T23:59:59Z", "2026-10-04T08:30:00.123Z", "2026-10-04T08:30:00.123456Z"]) {
+    // All inside the Singapore day of 2026-10-04 (2026-10-03T16:00:00Z to 2026-10-04T15:59:59Z).
+    for (const date of ["2026-10-03T16:00:00Z", "2026-10-04T08:30:00Z", "2026-10-04T15:59:59Z", "2026-10-04T08:30:00.123Z", "2026-10-04T08:30:00.123456Z"]) {
         assert.deepEqual(reasonsFor({ date }), [], date);
     }
 });
@@ -179,31 +181,60 @@ test("rejects a date in the future, but accepts exactly now", () => {
     assert.deepEqual(reasonsFor({ date: "2026-10-04T12:00:00Z" }, ctx), []);
     assert.deepEqual(reasonsFor({ date: "2026-10-04T11:59:59Z" }, ctx), []);
     assert.deepEqual(reasonsFor({ date: "2026-10-04T12:00:01Z" }, ctx), ["date: must not be in the future"]);
-    assert.deepEqual(reasonsFor({ date: "2026-10-04T23:59:59Z" }, ctx), ["date: must not be in the future"]);
+    assert.deepEqual(reasonsFor({ date: "2026-10-04T15:59:59Z" }, ctx), ["date: must not be in the future"]); // last second of the day
 });
 
-test("rejects a date outside the UTC day in the file name", () => {
-    const wrongDay = ["date: must fall on the date in the file name (UTC)"];
-    assert.deepEqual(reasonsFor({ date: "2026-10-03T23:59:59Z" }), wrongDay); // one second before
-    assert.deepEqual(reasonsFor({ date: "2026-10-05T00:00:00Z" }), wrongDay); // first moment of the next day
+// The file for Singapore day 2026-10-04 holds 2026-10-03T16:00:00Z to 2026-10-04T15:59:59Z.
+test("rejects a date outside the Singapore day in the file name, and accepts the day's first and last second", () => {
+    const wrongDay = ["date: must fall on the date in the file name (Singapore time)"];
+    assert.deepEqual(reasonsFor({ date: "2026-10-03T15:59:59Z" }), wrongDay); // one second before the day
+    assert.deepEqual(reasonsFor({ date: "2026-10-03T16:00:00Z" }), []); // first second of the day (00:00:00 SGT)
+    assert.deepEqual(reasonsFor({ date: "2026-10-04T15:59:59Z" }), []); // last second of the day (23:59:59 SGT)
+    assert.deepEqual(reasonsFor({ date: "2026-10-04T15:59:59.999Z" }), []); // still the last second
+    assert.deepEqual(reasonsFor({ date: "2026-10-04T16:00:00Z" }), wrongDay); // first second of the next day
     assert.deepEqual(reasonsFor({ date: "2025-10-04T08:30:00Z" }), wrongDay); // right day and month, wrong year
-    assert.deepEqual(reasonsFor({ date: "2026-10-04T00:00:00Z" }), []); // first moment of the day
-    assert.deepEqual(reasonsFor({ date: "2026-10-04T23:59:59Z" }), []); // last second of the day
 });
 
-test("the file-name day is judged in UTC, not local time", () => {
-    // 2026-10-04 20:00 UTC is already 2026-10-05 in Singapore (UTC+8); it still belongs to the 2026-10-04 file.
-    assert.deepEqual(reasonsFor({ date: "2026-10-04T20:00:00Z" }), []);
-    assert.deepEqual(reasonsFor({ date: "2026-10-04T20:00:00Z" }, { fileDate: "2026-10-05", now: NOW }), [
-        "date: must fall on the date in the file name (UTC)",
+test("a time that is still the 4th in UTC can already be the 5th in Singapore", () => {
+    // 2026-10-04 20:00 UTC is 2026-10-05 04:00 in Singapore (UTC+8), so it belongs to the 2026-10-05 file.
+    assert.deepEqual(reasonsFor({ date: "2026-10-04T20:00:00Z" }), [
+        "date: must fall on the date in the file name (Singapore time)",
     ]);
+    assert.deepEqual(reasonsFor({ date: "2026-10-04T20:00:00Z" }, { fileDate: "2026-10-05", now: NOW }), []);
+    // And the other way: 2026-10-04 00:00 UTC is 08:00 on the 4th in Singapore, so it stays in the 4th.
+    assert.deepEqual(reasonsFor({ date: "2026-10-04T00:00:00Z" }), []);
+});
+
+test("singaporeDate gives the Singapore calendar date, across month and year ends too", () => {
+    const cases = {
+        "2026-10-14T15:59:59Z": "2026-10-14",
+        "2026-10-14T16:00:00Z": "2026-10-15",
+        "2026-10-15T15:59:59.999Z": "2026-10-15",
+        "2026-10-15T16:00:00Z": "2026-10-16",
+        "2026-10-31T16:00:00Z": "2026-11-01",
+        "2026-12-31T16:00:00Z": "2027-01-01",
+        "2026-01-01T00:00:00Z": "2026-01-01",
+    };
+    for (const [instant, expected] of Object.entries(cases)) assert.equal(singaporeDate(new Date(instant)), expected, instant);
+});
+
+test("the file-name day does not depend on the machine's time zone", () => {
+    const code = [
+        'const { singaporeDate } = require("./src/transaction-file/validate");',
+        'process.stdout.write(["2026-10-14T15:59:59Z", "2026-10-14T16:00:00Z", "2026-10-15T15:59:59Z", "2026-10-15T16:00:00Z"]',
+        '.map((t) => singaporeDate(new Date(t))).join(","));',
+    ].join("");
+    const outputs = ["UTC", "America/Los_Angeles", "Asia/Tokyo", "Pacific/Kiritimati"].map((TZ) =>
+        execFileSync(process.execPath, ["-e", code], { cwd: require("node:path").join(__dirname, ".."), env: { ...process.env, TZ } }).toString(),
+    );
+    for (const out of outputs) assert.equal(out, "2026-10-14,2026-10-15,2026-10-15,2026-10-16");
 });
 
 test("a future date on the wrong day reports both problems", () => {
     const ctx = { fileDate: FILE_DATE, now: new Date("2026-10-04T12:00:00Z") };
     assert.deepEqual(reasonsFor({ date: "2026-10-06T00:00:00Z" }, ctx), [
         "date: must not be in the future",
-        "date: must fall on the date in the file name (UTC)",
+        "date: must fall on the date in the file name (Singapore time)",
     ]);
 });
 
