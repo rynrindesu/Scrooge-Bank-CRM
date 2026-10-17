@@ -1,7 +1,6 @@
 'use strict';
 
-const util = require('@crm/shared');
-const { AppError, writeAudit, getPool, callService } = util;
+const shared = require('@crm/shared');
 
 // Functions to map snake_case database JSON to camelCase API response object
 function mapInteraction(row) {
@@ -50,66 +49,71 @@ function filterRecentTransactions(data, limit = 10) {
   return { ...data, items: sorted.slice(0, limit) };
 }
 
-async function getClientSnapshot(req, res) {
-  const { clientId } = req.params;
+function createSnapshotHandler(deps = {}) {
+  const callService = deps.callService || shared.callService;
+  const getPool = deps.getPool || shared.getPool;
+  const writeAudit = deps.writeAudit || shared.writeAudit;
+  const AppError = deps.AppError || shared.AppError;
 
-  // Retrieve client information and verify the agent in-charge
-  const { data: client } = await callService(
-    `${process.env.CLIENT_SERVICE_URL}/api/clients/${clientId}`,
-    { timeoutMs: 3000, retries: 1 },
-  );
+  return async function getClientSnapshot(req, res) {
+    const { clientId } = req.params;
 
-  if (req.user.role === 'Agent' && client.assignedAgentId !== req.user.userId) {
-    throw new AppError('FORBIDDEN', 'You are not assigned to this client');
-  }
-
-  // Perform parallel service calls for other information on this client
-  const pool = await getPool();
-
-  const [accountsResult, transactionsResult, interactionsResult, goalsResult] = await Promise.allSettled([
-    callService(
-      `${process.env.CLIENT_SERVICE_URL}/api/clients/${clientId}/accounts`,
+    const { data: client } = await callService(
+      `${process.env.CLIENT_SERVICE_URL}/api/clients/${clientId}`,
       { timeoutMs: 3000, retries: 1 },
-    ),
-    callService(
-      `${process.env.TRANSACTION_SERVICE_URL}/api/clients/${clientId}/transactions`,
-      { timeoutMs: 3000, retries: 1 },
-    ),
-    pool.query(
-      'SELECT * FROM interaction WHERE client_id = $1 ORDER BY created_at DESC LIMIT 10',
-      [clientId],
-    ),
-    pool.query(
-      'SELECT * FROM client_goal WHERE client_id = $1 ORDER BY created_at DESC',
-      [clientId],
-    ),
-  ]);
+    );
 
-  const unavailable = [];
+    if (req.user.role === 'Agent' && client.assignedAgentId !== req.user.userId) {
+      throw new AppError('FORBIDDEN', 'You are not assigned to this client');
+    }
 
-  const accounts = accountsResult.status === 'fulfilled' ? accountsResult.value.data : null;
-  if (accountsResult.status === 'rejected') unavailable.push('accounts');
+    const pool = await getPool();
 
-  const recentTransactions = transactionsResult.status === 'fulfilled'
-    ? filterRecentTransactions(transactionsResult.value.data) : null;
-  if (transactionsResult.status === 'rejected') unavailable.push('recentTransactions');
+    const [accountsResult, transactionsResult, interactionsResult, goalsResult] = await Promise.allSettled([
+      callService(
+        `${process.env.CLIENT_SERVICE_URL}/api/clients/${clientId}/accounts`,
+        { timeoutMs: 3000, retries: 1 },
+      ),
+      callService(
+        `${process.env.TRANSACTION_SERVICE_URL}/api/clients/${clientId}/transactions`,
+        { timeoutMs: 3000, retries: 1 },
+      ),
+      pool.query(
+        'SELECT * FROM interaction WHERE client_id = $1 ORDER BY created_at DESC LIMIT 10',
+        [clientId],
+      ),
+      pool.query(
+        'SELECT * FROM client_goal WHERE client_id = $1 ORDER BY created_at DESC',
+        [clientId],
+      ),
+    ]);
 
-  const recentInteractions = interactionsResult.status === 'fulfilled'
-    ? interactionsResult.value.rows.map(mapInteraction) : null;
-  if (interactionsResult.status === 'rejected') unavailable.push('recentInteractions');
+    const unavailable = [];
 
-  const goals = goalsResult.status === 'fulfilled'
-    ? goalsResult.value.rows.map(mapGoal) : null;
-  if (goalsResult.status === 'rejected') unavailable.push('goals');
+    const accounts = accountsResult.status === 'fulfilled' ? accountsResult.value.data : null;
+    if (accountsResult.status === 'rejected') unavailable.push('accounts');
 
-  await writeAudit(pool, {
-    crudAction: 'Read',
-    entityId: clientId,
-    agentId: req.user.userId,
-    afterValue: { resource: 'snapshot' },
-  });
+    const recentTransactions = transactionsResult.status === 'fulfilled'
+      ? filterRecentTransactions(transactionsResult.value.data) : null;
+    if (transactionsResult.status === 'rejected') unavailable.push('recentTransactions');
 
-  res.json({ client, accounts, recentTransactions, recentInteractions, goals, unavailable });
+    const recentInteractions = interactionsResult.status === 'fulfilled'
+      ? interactionsResult.value.rows.map(mapInteraction) : null;
+    if (interactionsResult.status === 'rejected') unavailable.push('recentInteractions');
+
+    const goals = goalsResult.status === 'fulfilled'
+      ? goalsResult.value.rows.map(mapGoal) : null;
+    if (goalsResult.status === 'rejected') unavailable.push('goals');
+
+    await writeAudit(pool, {
+      crudAction: 'Read',
+      entityId: clientId,
+      agentId: req.user?.userId || `service:${req.caller?.clientId || 'unknown'}`,
+      afterValue: { resource: 'snapshot' },
+    });
+
+    res.json({ client, accounts, recentTransactions, recentInteractions, goals, unavailable });
+  };
 }
 
-module.exports = { getClientSnapshot };
+module.exports = { createSnapshotHandler };
