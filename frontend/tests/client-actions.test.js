@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REASON_MAX, canCloseAccount, canManageClient, reasonFailure, reasonReady } from '../src/client-actions.js';
+import { REASON_MAX, canCloseAccount, canManageClient, canViewAllClients, reasonFailure, reasonReady } from '../src/client-actions.js';
 
 const agent = { id: 'a', role: 'agent' };
 
@@ -32,4 +32,14 @@ test('Close account is shown only to Agents on Active accounts', () => {
     assert.equal(canCloseAccount(agent, { status: 'Active' }), true);
     assert.equal(canCloseAccount(agent, { status: 'Closed' }), false);
     assert.equal(canCloseAccount({ role: 'admin' }, { status: 'Active' }), false);
+});
+
+test('the All clients view is for Admins and Root Admin; their profile view has no Agent actions', () => {
+    for (const role of ['admin', 'root_admin']) {
+        assert.equal(canViewAllClients({ role }), true);
+        assert.equal(canManageClient({ role }, { status: 'Active' }), false);
+        assert.equal(canCloseAccount({ role }, { status: 'Active' }), false);
+    }
+    assert.equal(canViewAllClients(agent), false);
+    assert.equal(canViewAllClients(null), false);
 });

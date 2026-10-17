@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useStore } from './store'
-import { Panel, Button, Field, Input, Badge, Modal, Empty, KeyVal } from './ui'
+import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui'
 import * as clientApi from './api/clients.js'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
 import { EditClientForm } from './EditClientForm'
 import { ReasonDialog } from './ReasonDialog'
-import { canManageClient } from './client-actions.js'
+import { canManageClient, canViewAllClients } from './client-actions.js'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -32,6 +32,7 @@ type ClientProfile = ClientSummary & {
   deactivationReason: string | null
 }
 type ClientPage = { items: ClientSummary[]; page: number; pageSize: number; totalItems: number }
+type StatusFilter = '' | 'Active' | 'Deactivated'
 const PAGE_SIZE = 20
 
 function errorMessage(error: unknown) {
@@ -75,13 +76,15 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [creating, setCreating] = useState(false)
+  const [status, setStatus] = useState<StatusFilter>('')
+  // Admins get the All clients view; Agents keep their own assigned list.
+  const allClients = canViewAllClients(agent)
   useEffect(() => {
     if (initialClientId || initialJobId) onInitialClientConsumed?.()
   }, [initialClientId, initialJobId, onInitialClientConsumed])
 
-  if (agent.role !== 'agent') return <Panel title="Clients">
-    <Empty label="Client access for administrators is not available yet." />
-    <div className="px-4 pb-4"><Button disabled>View All Clients · Not available yet</Button></div>
+  if (agent.role !== 'agent' && !allClients) return <Panel title="Clients">
+    <Empty label="Your account cannot access this client view." />
   </Panel>
 
   function back() {
@@ -93,41 +96,49 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   }
   if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
 
-  if (creating) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
+  if (creating && !allClients) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
 
-  return <ClientList key={`${page}:${revision}`} api={api} page={page} onPage={setPage} onSelect={setSelected} onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)} />
+  return <ClientList key={`${page}:${status}:${revision}`} api={api} admin={allClients} status={status}
+    onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
+    onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)} />
 }
 
-function ClientList({ api, page, onPage, onSelect, onRetry, onCreate }: { api: typeof clientApi; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void }) {
+function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void }) {
   const [query, setQuery] = useState('')
-  const load = useCallback((signal: AbortSignal) => api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, page])
+  const load = useCallback((signal: AbortSignal) => admin
+    ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, signal })
+    : api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, admin, page, status])
   const { data, error, loading } = useClientResource<ClientPage>(load)
   const clients = data?.items ?? []
   const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
 
   return <div className="enter">
-    <Panel title="Clients" right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button><Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button></div>}>
-      <div className="border-b border-line bg-panel-2 px-3 py-3">
+    <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
+      {!admin && <div className="border-b border-line bg-panel-2 px-3 py-3">
         <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs</div>
         <div className="flex justify-between items-center gap-3 border border-line px-3 py-2">
           <p className="text-xs text-fg-dim">Automated onboarding is not available yet. Use New Client for manual entry.</p><Button size="sm" disabled>Review</Button>
         </div>
-      </div>
+      </div>}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
         <div className="w-full max-w-md"><Field label="Search this page"><Input placeholder="name / id / email…" value={query} disabled={loading || !!error} onChange={event => setQuery(event.target.value)} /></Field></div>
+        {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>
+          <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
+        </Select></Field></div>}
         {data && <span className="font-mono text-[10px] text-fg-faint">Showing {filtered.length} of {clients.length} on this page</span>}
       </div>
       {loading && <p role="status" className="p-6 text-sm text-fg-dim">Loading clients…</p>}
       {error && <LoadError message={error} onRetry={onRetry} />}
-      {data && <div className="overflow-x-auto"><table className="w-full min-w-[640px] table-fixed text-[13px]">
-        <colgroup><col /><col className="w-28" /><col className="w-36" /><col className="w-10" /></colgroup>
+      {data && <div className="overflow-x-auto"><table className={`w-full ${admin ? 'min-w-[820px]' : 'min-w-[640px]'} table-fixed text-[13px]`}>
+        <colgroup><col />{admin && <col className="w-80" />}<col className="w-28" /><col className="w-36" /><col className="w-10" /></colgroup>
         <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line">
-          <th className="text-left font-normal px-4 py-2.5">Client</th><th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
+          <th className="text-left font-normal px-4 py-2.5">Client</th>{admin && <th className="text-left font-normal px-4 py-2.5">Assigned agent</th>}<th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
         </tr></thead>
         <tbody>
-          {filtered.length === 0 && <tr><td colSpan={4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : 'No clients are currently assigned to you'} /></td></tr>}
+          {filtered.length === 0 && <tr><td colSpan={admin ? 5 : 4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
           {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
             <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
+            {admin && <td className="px-4 py-3 font-mono text-[11px] text-fg-dim break-all">{client.assignedAgentId}</td>}
             <td className="px-4 py-3 text-center text-fg-dim" aria-label="Account count not available yet" title="Not available yet">—</td>
             <td className="px-4 py-3"><Status status={client.status} /></td><td className="px-4 py-3 text-fg-faint" aria-hidden="true">▸</td>
           </tr>)}
@@ -180,7 +191,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
           <div className="flex items-start gap-4">
             <div className="w-16 h-16 shrink-0 border border-line bg-panel-2 flex items-center justify-center font-mono text-xl font-semibold text-signal">{initials}</div>
             <div className="min-w-0"><h1 className="text-2xl font-mono font-semibold text-fg break-words">{client.fullName}</h1>
-              <div className="font-mono text-[11px] text-fg-dim mt-1">Relationship agent: {agent.name} · onboarded {dateText(client.createdAt)}</div>
+              <div className="font-mono text-[11px] text-fg-dim mt-1">{agent.role === 'agent' ? `Relationship agent: ${agent.name}` : `Assigned agent: ${client.assignedAgentId}`} · onboarded {dateText(client.createdAt)}</div>
               <div className="flex flex-wrap gap-2 mt-2"><Status status={client.status} /><Badge tone={client.verificationStatus === 'Verified' ? 'signal' : client.verificationStatus === 'Rejected' ? 'danger' : 'amber'}>{client.verificationStatus}</Badge></div>
               {client.status === 'Deactivated' && client.deactivationReason && <p className="mt-2 text-xs text-fg-dim break-words whitespace-pre-line"><span className="font-mono uppercase tracking-[0.12em] text-fg-faint">Deactivation reason · </span>{client.deactivationReason}</p>}
               <div className="font-mono text-[11px] text-fg-faint mt-3">Churn Risk · Not available yet</div>

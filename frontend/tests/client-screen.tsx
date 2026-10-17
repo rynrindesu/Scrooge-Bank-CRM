@@ -97,6 +97,16 @@ function Fixture() {
       const offset = (page - 1) * pageSize
       return { items: all.slice(offset, offset + pageSize), page, pageSize, totalItems: all.length }
     },
+    async listAdminClients({ page = 1, pageSize = 20, status = '' } = {}) {
+      setCalls(previous => [...previous, `ADMIN LIST page=${page}${status ? ` status=${status}` : ''}`])
+      await delay(120)
+      // Every agent's clients, Deactivated included; a second agent owns every third client.
+      const all = [...created.values(), ...clients].map((client, index) => ({ ...client, ...edits.get(client.clientId),
+        assignedAgentId: index % 3 ? client.assignedAgentId : '22222222-2222-4222-8222-222222222222' }))
+        .filter(client => !status || client.status === status)
+      const offset = (page - 1) * pageSize
+      return { items: all.slice(offset, offset + pageSize), page, pageSize, totalItems: all.length }
+    },
     async getClient(clientId: string) {
       setCalls(previous => [...previous, `PROFILE ${clientId}`])
       // Intentionally ignores AbortSignal to exercise the component's late-response guard.

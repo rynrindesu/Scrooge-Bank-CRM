@@ -29,6 +29,16 @@ export function listClients({
     );
 }
 
+/**
+ * Admin: every agent's clients. An empty status means All.
+ * @param {{ page?: number, pageSize?: number, status?: string, signal?: AbortSignal }} options
+ */
+export function listAdminClients({ page = 1, pageSize = 20, status = '', signal } = {}) {
+    const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (status) query.set('status', status);
+    return authenticatedGet(base, `/api/admin/clients?${query}`, { signal });
+}
+
 export function getClient(clientId, { signal } = {}) {
     return authenticatedGet(
         base,

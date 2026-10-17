@@ -3,6 +3,11 @@
 
 export const REASON_MAX = 500;
 
+/** The All clients view (every agent, any status) is for Admins and Root Admin. */
+export function canViewAllClients(user) {
+    return user?.role === 'admin' || user?.role === 'root_admin';
+}
+
 /** Close account: Agents only, on Active accounts. */
 export function canCloseAccount(user, account) {
     return user?.role === 'agent' && account?.status === 'Active';

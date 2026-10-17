@@ -8,7 +8,11 @@ const { requireSubmissionKey } = require("../middleware/idempotency");
 function createClientsRouter(controller) {
     const router = express.Router();
     router.get("/", shared.requireRole("Agent"), controller.list);
-    router.get("/:clientId", shared.requireRole("Agent"), controller.get);
+    router.get(
+        "/:clientId",
+        shared.requireRole("Agent", "Admin"),
+        controller.get,
+    );
     router.put("/:clientId", shared.requireRole("Agent"), controller.update);
     router.put(
         "/:clientId/deactivate",
@@ -47,4 +51,15 @@ function createAccountsRouter(controller) {
     return router;
 }
 
-module.exports = { createClientsRouter, createAccountsRouter };
+// Mounted at the full path /api/admin/clients (the ALB does not strip prefixes).
+function createAdminClientsRouter(controller) {
+    const router = express.Router();
+    router.get("/", shared.requireRole("Admin"), controller.listAll);
+    return router;
+}
+
+module.exports = {
+    createClientsRouter,
+    createAccountsRouter,
+    createAdminClientsRouter,
+};

@@ -32,9 +32,9 @@ function clientIdParameter(value) {
   return uuidParameter(value, 'clientId');
 }
 
-function pagination(query) {
+function pagination(query, extraFields = []) {
   for (const field of Object.keys(query)) {
-    if (!['page', 'pageSize'].includes(field)) {
+    if (!['page', 'pageSize', ...extraFields].includes(field)) {
       throw new shared.AppError(
         'VALIDATION_FAILED', `Unsupported query parameter: ${field}`
       );
@@ -48,4 +48,15 @@ function pagination(query) {
   return { page, pageSize };
 }
 
-module.exports = { invalid, integerParameter, uuidParameter, clientIdParameter, pagination };
+// Optional client status filter for the Admin list.
+function clientStatusParameter(value) {
+  if (value === undefined) return undefined;
+  if (value !== 'Active' && value !== 'Deactivated') {
+    throw new shared.AppError('VALIDATION_FAILED', 'status must be Active or Deactivated');
+  }
+  return value;
+}
+
+module.exports = {
+  invalid, integerParameter, uuidParameter, clientIdParameter, clientStatusParameter, pagination
+};

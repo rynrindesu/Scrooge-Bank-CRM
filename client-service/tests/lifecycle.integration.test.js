@@ -158,3 +158,28 @@ test('account closure against PostgreSQL with a mocked transaction-service', { s
   assert.equal((await close('Again')).status, 409);
   assert.equal((await call(`/api/accounts/${accountId}/close`, 'agentB', 'PUT', { headers: json, body: '{"reason":"x"}' })).status, 404);
 });
+
+test('admin client list and profile against PostgreSQL', { skip }, async t => {
+  const { pool, db } = connect(t);
+  const call = await serve(t, createApp({ ...auth, db }));
+  const suffix = Date.now();
+  const mine = await seedClient(pool, AGENT_A, `admin-a-${suffix}@example.test`);
+  const theirs = await seedClient(pool, AGENT_B, `admin-b-${suffix}@example.test`);
+  await pool.query("UPDATE clients.client SET status='Deactivated', deactivation_reason='Admin test' WHERE client_id=$1", [theirs]);
+  const counts = (await pool.query(`SELECT count(*) AS total, count(*) FILTER (WHERE status = 'Deactivated') AS deactivated
+    FROM clients.client`)).rows[0];
+
+  const all = await call('/api/admin/clients?pageSize=100', 'admin');
+  assert.equal(all.status, 200);
+  assert.equal(all.body.totalItems, Number(counts.total));
+  assert.ok([mine, theirs].every(id => all.body.items.some(item => item.clientId === id)));
+  const deactivated = await call('/api/admin/clients?status=Deactivated&pageSize=100', 'admin');
+  assert.equal(deactivated.body.totalItems, Number(counts.deactivated));
+  assert.ok(deactivated.body.items.every(item => item.status === 'Deactivated'));
+  assert.ok(deactivated.body.items.some(item => item.clientId === theirs));
+
+  const profile = await call(`/api/clients/${theirs}`, 'admin');
+  assert.equal(profile.status, 200);
+  assert.equal(profile.body.deactivationReason, 'Admin test');
+  assert.equal((await call(`/api/clients/${theirs}/accounts`, 'admin')).status, 403);
+});

@@ -150,24 +150,43 @@ function createClients(
     storage = createDocumentStorage(),
     { callService = shared.callService } = {},
 ) {
-    async function listAssigned(agentId, { page, pageSize }) {
+    // One list query for both views: an Agent's own Active clients, or (no agentId)
+    // every client for Admins, optionally filtered by status. The list and COUNT(*)
+    // share the same filter.
+    async function listClients({ actorId, agentId, status, page, pageSize }) {
         return db.withTransaction(async (tx) => {
             const offset = (page - 1) * pageSize;
+            const params = [];
+            const bind = (value) => {
+                params.push(value);
+                return `$${params.length}`;
+            };
+            const filters = [];
+            if (agentId) {
+                filters.push(`assigned_agent_id = ${bind(agentId)}`);
+                // Agents only ever see Active clients.
+                filters.push("status = 'Active'");
+            } else if (status) {
+                filters.push(`status = ${bind(status)}`);
+            }
+            const where = filters.length
+                ? `WHERE ${filters.join(" AND ")}`
+                : "";
             const { rows } = await tx.query(
                 `SELECT ${SUMMARY_COLUMNS}
          FROM clients.client
-         WHERE assigned_agent_id = $1 AND status = 'Active'
+         ${where}
          ORDER BY created_at DESC, client_id DESC
-         LIMIT $2 OFFSET $3
+         LIMIT ${bind(pageSize)} OFFSET ${bind(offset)}
          FOR SHARE`,
-                [agentId, pageSize, offset],
+                params,
             );
 
             const { rows: totals } = await tx.query(
                 `SELECT COUNT(*) AS total
          FROM clients.client
-         WHERE assigned_agent_id = $1 AND status = 'Active'`,
-                [agentId],
+         ${where}`,
+                params.slice(0, -2),
             );
 
             // Audit the collection read, including empty pages, without personal data.
@@ -175,8 +194,8 @@ function createClients(
             await shared.writeAudit(tx, {
                 crudAction: "Read",
                 entityId: "clients:list",
-                agentId,
-                afterValue: { page, pageSize },
+                agentId: actorId,
+                afterValue: { page, pageSize, ...(status && { status }) },
             });
 
             return {
@@ -188,14 +207,29 @@ function createClients(
         });
     }
 
-    async function getAssigned(agentId, clientId) {
+    function listAssigned(agentId, paging) {
+        return listClients({ actorId: agentId, agentId, ...paging });
+    }
+
+    // Admins see clients across all agents, including Deactivated ones.
+    function listAll(adminId, { status, ...paging }) {
+        return listClients({ actorId: adminId, status, ...paging });
+    }
+
+    // Agents read only their assigned clients; Admins (no agentId) read any client.
+    async function getProfile({ actorId, agentId, clientId }) {
         return db.withTransaction(async (tx) => {
             const { rows } = await tx.query(
-                `SELECT ${PROFILE_COLUMNS}
+                agentId
+                    ? `SELECT ${PROFILE_COLUMNS}
          FROM clients.client
          WHERE client_id = $1 AND assigned_agent_id = $2
+         FOR SHARE`
+                    : `SELECT ${PROFILE_COLUMNS}
+         FROM clients.client
+         WHERE client_id = $1
          FOR SHARE`,
-                [clientId, agentId],
+                agentId ? [clientId, agentId] : [clientId],
             );
             const client = rows[0];
             if (!client)
@@ -205,10 +239,14 @@ function createClients(
             await shared.writeAudit(tx, {
                 crudAction: "Read",
                 entityId: client.clientId,
-                agentId,
+                agentId: actorId,
             });
             return client;
         });
+    }
+
+    function getAssigned(agentId, clientId) {
+        return getProfile({ actorId: agentId, agentId, clientId });
     }
 
     async function updateClient({ agentId, clientId, changes }) {
@@ -634,7 +672,9 @@ function createClients(
     }
     return {
         listAssigned,
+        listAll,
         getAssigned,
+        getProfile,
         updateClient,
         deactivateClient,
         createManual,

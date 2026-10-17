@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
-import { listClients, getClient, updateClient, deactivateClient, createClient, createAccount, listAccounts, closeAccount } from '../src/api/clients.js';
+import { listClients, listAdminClients, getClient, updateClient, deactivateClient, createClient, createAccount, listAccounts, closeAccount } from '../src/api/clients.js';
 
 let calls;
 const tokens = { accessToken: 'agent-token', refreshToken: 'refresh-token', expiresIn: 900, user: { userId: 'agent-a' } };
@@ -248,4 +248,16 @@ test('account closure sends the reason with PUT and keeps 409 and 503 distinguis
     await assert.rejects(closeAccount('acc', 'x'), { status: 409, message: 'The account balance must be zero before it can be closed.' });
     globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({ error: { code: 'DEPENDENCY_UNAVAILABLE', message: 'Service unavailable' } }) });
     await assert.rejects(closeAccount('acc', 'x'), { status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+});
+test('the admin list sends page, pageSize and status only when a status is chosen', async () => {
+    await signIn();
+    const page = { items: [], page: 2, pageSize: 20, totalItems: 21 };
+    stubFetch(page);
+    assert.deepEqual(await listAdminClients({ page: 2, status: 'Deactivated' }), page);
+    assert.equal(calls[0].url, 'http://localhost:3002/api/admin/clients?page=2&pageSize=20&status=Deactivated');
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
+    await listAdminClients();
+    assert.equal(calls[1].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20');
+    await listAdminClients({ status: '' });
+    assert.equal(calls[2].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20', 'All sends no status');
 });

@@ -4,6 +4,7 @@ const {
     invalid,
     uuidParameter,
     clientIdParameter,
+    clientStatusParameter,
     pagination,
 } = require("../validation/params");
 const { submissionKey } = require("../middleware/idempotency");
@@ -21,8 +22,20 @@ function createClientsController(service) {
         res.json(await service.listAssigned(req.user.userId, paging));
     }
 
+    async function listAll(req, res) {
+        const paging = pagination(req.query, ["status"]);
+        const status = clientStatusParameter(req.query.status);
+        res.json(await service.listAll(req.user.userId, { ...paging, status }));
+    }
+
     async function get(req, res) {
         const clientId = clientIdParameter(req.params.clientId);
+        // Admins view any client's profile (not its accounts); Agents only their own.
+        if (req.user.role === "Admin") {
+            return res.json(
+                await service.getProfile({ actorId: req.user.userId, clientId }),
+            );
+        }
         res.json(await service.getAssigned(req.user.userId, clientId));
     }
 
@@ -133,6 +146,7 @@ function createClientsController(service) {
 
     return {
         list,
+        listAll,
         get,
         update,
         deactivate,

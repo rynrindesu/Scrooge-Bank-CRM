@@ -86,9 +86,9 @@ The S3 bucket is private. CloudFront reads it through Origin Access Control. The
 
 `src/ClientsPage.tsx` keeps the Figma client table, profile header and grouped
 full-details dialog. `pages.tsx` re-exports it for the existing navigation.
-The API returns only the signed-in Agent's assigned clients; original creation
-history does not grant access. Admin client access remains a placeholder because
-the current backend only accepts Agents.
+For Agents the API returns only their assigned clients; original creation
+history does not grant access. Admins (and Root Admin) get the All clients view
+instead, described below.
 
 - `src/api/clients.js` calls Client Service using the existing in-memory login
   session from `src/api/users.js`. No client records or tokens are added to
@@ -153,7 +153,8 @@ injected test API and is not an entry point in the production build.
 Checked through computer use: next/previous pages, current-page search,
 full-details dialog without another profile request, nullable identity fields,
 visible disabled actions, empty lists, list/profile errors and retry, reassigned
-client 404, expired session 401, Admin placeholder with no API call, and leaving
+client 404, expired session 401, Admin placeholder with no API call (now replaced by
+the All clients list; its fixture scenario "admin" has not been re-checked visually), and leaving
 a slow profile request without displaying its late result. Existing API/auth
 tests verify token reuse, refresh, cancellation and late-session rejection.
 Live Cognito-to-local-backend operation still requires a configured environment.
@@ -187,6 +188,18 @@ Open Account now asks for an initial deposit (0.00 or more), normalized to a
 accounts only) opens the shared reason dialog; on success the list reloads. 409 and
 400 messages stay in the dialog; a 503 shows "Balance couldn't be checked right now.
 Try again later."
+
+### All clients (Admins)
+
+When the signed-in user is an Admin, the Clients page reuses the same list and table
+but loads `GET /api/admin/clients`. It adds a status filter (All / Active /
+Deactivated; All sends no `status`), an Assigned agent column showing the
+`assignedAgentId` the API returns, and a status badge per row. Paging uses the
+response's `page`, `pageSize` and `totalItems`, and changing the filter returns to
+page 1. New Client and onboarding review are hidden. Opening a row shows the profile
+with no Edit, Deactivate or account actions; the Accounts panel is not shown to Admins.
+The app has no URL routes, so the Admin list is chosen by role rather than by a
+separate route.
 
 ### Deactivating a client
 

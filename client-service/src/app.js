@@ -4,7 +4,7 @@ const express = require('express');
 const shared = require('@crm/shared');
 const { createClients } = require('./clients/service');
 const { createClientsController } = require('./clients/controller');
-const { createClientsRouter, createAccountsRouter } = require('./clients/routes');
+const { createClientsRouter, createAccountsRouter, createAdminClientsRouter } = require('./clients/routes');
 
 // verifier/checkActive/callService are injectable for tests; production uses shared
 // Cognito verification, the User Service status check and real service calls.
@@ -30,6 +30,7 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
 
   app.use('/api/clients', createClientsRouter(controller));
   app.use('/api/accounts', createAccountsRouter(controller));
+  app.use('/api/admin/clients', createAdminClientsRouter(controller));
 
   app.use(shared.notFoundHandler());
   app.use(shared.errorHandler());

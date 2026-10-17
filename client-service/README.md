@@ -191,6 +191,22 @@ after the client has been reassigned returns 404. Duplicate email/phone returns
 409; validation returns 400; unconfirmed upload/database outcomes return 503.
 Retry an uncertain response with the same key, details and file.
 
+### Admin client list and profile view
+
+`GET /api/admin/clients` is for Admins (Root Admin included); Agents and service tokens
+get 403. It returns clients for every agent, including Deactivated ones, as
+`{ items, page, pageSize, totalItems }` with the same item fields as the Agent list
+(client fields only, no account data). `?page=` and `?pageSize=` use the same parsing
+as the Agent list (defaults 1 and 20, at most 100); optional `?status=Active` or
+`?status=Deactivated` filters both the items and `totalItems`. Other values and other
+query parameters return 400. Both lists share one query function (an `agentId` filter
+for Agents, none for Admins) and the same `clients:list` Read audit, which also records
+the status filter when one is used. The full path is registered in Express.
+
+Admins may also `GET /api/clients/:clientId` for any client (audited as their read),
+but not `GET /api/clients/:clientId/accounts`, which stays Agent-only. Edit, deactivate
+and close-account routes remain Agent-only.
+
 ### Client updates
 
 `PUT /api/clients/:clientId` accepts JSON containing only the fields being changed.
