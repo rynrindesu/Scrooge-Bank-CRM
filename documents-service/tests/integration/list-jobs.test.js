@@ -102,3 +102,27 @@ test('the list query uses the (created_by, status) index', async () => {
   });
   assert.match(plan, /onboarding_job_created_by_status/);
 });
+
+test('items carry the extracted name only, and each list or job read is audited', async () => {
+  const me = randomUUID();
+  const named = await insertJob(me, 'ExtractionReady', 5);
+  const pending = await insertJob(me, 'ManualReview', 4);
+  await shared.query(
+    `UPDATE onboarding_job SET extracted_fields = $2, manual_fields = $3 WHERE job_id = $1`,
+    [named, JSON.stringify({ fullName: { value: 'TAN AH KOW', confidence: 97.1 }, idNumber: { value: 'S1234567D', confidence: 99 } }),
+      JSON.stringify({ email: 'tan@example.test' })],
+  );
+
+  const result = await jobs.list(agent(me), { ...ALL, statuses: ['ManualReview', 'ExtractionReady'] });
+  assert.deepEqual(result.items.map((j) => [j.jobId, j.clientName]), [[named, 'TAN AH KOW'], [pending, null]]);
+  assert.doesNotMatch(JSON.stringify(result), /S1234567D|tan@example\.test/);
+
+  await jobs.get(agent(me), named);
+  const { rows } = await shared.query(
+    `SELECT crud_action, entity_id, after_value FROM audit_log WHERE agent_id = $1 ORDER BY date_time, log_id`, [me]);
+  const listRow = rows.find((r) => r.entity_id === 'onboarding_jobs:list');
+  assert.equal(listRow.crud_action, 'Read');
+  assert.deepEqual(JSON.parse(listRow.after_value),
+    { statuses: ['ManualReview', 'ExtractionReady'], agentId: me, page: 1, pageSize: 20 });
+  assert.ok(rows.some((r) => r.crud_action === 'Read' && r.entity_id === named));
+});

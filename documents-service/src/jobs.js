@@ -30,6 +30,24 @@ function toJob(row) {
   };
 }
 
+/**
+ * A dashboard list item: enough to pick a job, without the draft. The name is
+ * the extracted fullName (null until extraction finishes); ID numbers, dates of
+ * birth and contact details stay in the single-job view.
+ */
+function toSummary(row) {
+  return {
+    jobId: row.job_id,
+    docType: row.doc_type,
+    status: row.status,
+    clientName: row.client_name,
+    overallConfidence: row.overall_confidence === null ? null : Number(row.overall_confidence),
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 /** Agents see only the jobs they started; Admins see every job. */
 function assertCanSee(actor, row) {
   if (actor.role !== 'Admin' && row.created_by !== actor.userId)
@@ -66,12 +84,19 @@ function createJobs({ storage, db = shared }) {
     return { ...toJob(row), uploadUrl: upload.url, uploadUrlExpiresAt: upload.expiresAt };
   }
 
-  /** GET /api/onboarding/jobs/{jobId}: current status and the draft (polled while extracting). */
+  /**
+   * GET /api/onboarding/jobs/{jobId}: current status and the draft (polled while
+   * extracting). The draft is client data, so each read is audited (STD-AUDIT-03),
+   * in the same transaction as the read.
+   */
   async function get(actor, jobId) {
-    const { rows } = await db.query('SELECT * FROM onboarding_job WHERE job_id = $1', [jobId]);
-    if (!rows[0]) throw new AppError('NOT_FOUND', 'Onboarding job not found');
-    assertCanSee(actor, rows[0]);
-    return toJob(rows[0]);
+    return db.withTransaction(async (tx) => {
+      const { rows } = await tx.query('SELECT * FROM onboarding_job WHERE job_id = $1', [jobId]);
+      if (!rows[0]) throw new AppError('NOT_FOUND', 'Onboarding job not found');
+      assertCanSee(actor, rows[0]);
+      await db.writeAudit(tx, { crudAction: 'Read', entityId: jobId, agentId: actor.userId });
+      return toJob(rows[0]);
+    });
   }
 
   /**
@@ -91,24 +116,36 @@ function createJobs({ storage, db = shared }) {
     if (agentId) where.push(`created_by = $${params.push(agentId)}`);
     if (statuses) where.push(`status = ANY($${params.push(statuses)}::text[])`);
     const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    // count(*) OVER () gives the total before LIMIT in the same query, so the
-    // page and totalItems come from one snapshot.
-    const { rows } = await db.query(
-      `SELECT *, count(*) OVER () AS total_items FROM onboarding_job ${filter}
-       ORDER BY created_at, job_id
-       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-      [...params, pageSize, (page - 1) * pageSize],
-    );
-    let totalItems = rows.length ? Number(rows[0].total_items) : 0;
-    // A page past the end has no row to carry the total, so count it separately.
-    if (!rows.length && page > 1) {
-      const count = await db.query(`SELECT count(*)::integer AS total FROM onboarding_job ${filter}`, params);
-      totalItems = count.rows[0].total;
-    }
-    return { items: rows.map(toJob), page, pageSize, totalItems };
+    return db.withTransaction(async (tx) => {
+      // count(*) OVER () gives the total before LIMIT in the same query, so the
+      // page and totalItems come from one snapshot.
+      const { rows } = await tx.query(
+        `SELECT job_id, doc_type, status, extracted_fields->'fullName'->>'value' AS client_name,
+           overall_confidence, created_by, created_at, updated_at, count(*) OVER () AS total_items
+         FROM onboarding_job ${filter}
+         ORDER BY created_at, job_id
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, pageSize, (page - 1) * pageSize],
+      );
+      let totalItems = rows.length ? Number(rows[0].total_items) : 0;
+      // A page past the end has no row to carry the total, so count it separately.
+      if (!rows.length && page > 1) {
+        const count = await tx.query(`SELECT count(*)::integer AS total FROM onboarding_job ${filter}`, params);
+        totalItems = count.rows[0].total;
+      }
+      // One Read row per list request (as client-service does), recording the
+      // filter that was applied. agentId is null when an Admin lists everyone.
+      await db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: 'onboarding_jobs:list',
+        agentId: actor.userId,
+        afterValue: { statuses, agentId: agentId || null, page, pageSize },
+      });
+      return { items: rows.map(toSummary), page, pageSize, totalItems };
+    });
   }
 
   return { create, get, list };
 }
 
-module.exports = { createJobs, toJob };
+module.exports = { createJobs, toJob, toSummary };
