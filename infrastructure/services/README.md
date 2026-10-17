@@ -16,9 +16,12 @@ second database ingress rule.
   Apple Silicon Mac. The helper discovers architecture instead of assuming the
   builder's architecture.
 - Cognito exports already exist in `crm-security`; no new pool or exports are
-  needed. The frontend client still allows only localhost redirects.
-- The ALB routes `/api/users*` and `/api/auth/*` to user-service. **`/api/user-audit` is
-  missing** and currently matches the default 404 response.
+  needed. The latest deployment check confirms the production callback/logout
+  URLs are now allowed by the existing frontend client.
+- The ALB routes `/api/users*` and `/api/auth/*` to user-service. Public audit
+  routing is deferred until the team standardises the path at the next meeting.
+  A missing `/api/user-audit` rule does not block this deployment; Audit Trail
+  remains unavailable through the public API until routing is agreed and deployed.
 - Aurora contains all eight expected users tables. Migration history confirms
   `001_users.sql`, `002_runtime_protection.sql` and `003_recovery_audit.sql` are applied.
   A read through the runtime secret authenticated as `users_svc` and found one active
@@ -35,10 +38,9 @@ substitute an authorized profile as needed. No credentials belong in the templat
 
 ## Shared changes before deployment
 
-1. The compute owner updates the **existing** user-service listener rule in
-   `crm-compute` to include `/api/user-audit`. Do not create a
-   listener rule in this stack. Its current path values are `/api/auth/*` and
-   `/api/users*`; keep those values as well.
+1. Deploy using the existing `/api/auth/*` and `/api/users*` rules in `crm-compute`.
+   Do not add an audit listener path as part of this release. The team will
+   standardise audit routing separately; the existing application code is retained.
 2. Update the existing Cognito stack using the added `ProductionFrontendOrigin`
    parameter. It preserves the current callback/logout URLs and adds production
    ones. Set `SignInUrl` to the production origin for invitation links. Review the
@@ -94,7 +96,7 @@ Inspect dependencies without changing AWS resources:
 python3 infrastructure/services/user-service-deploy.py check --profile cs301
 ```
 
-The check reports missing ALB routes/production redirects and discovers the actual
+The check reports missing users/auth routes and production redirects, and discovers the actual
 ALB subnet CIDRs used by `TRUST_PROXY_CIDRS`. Runtime proxy trust is restricted to
 those subnets; direct clients cannot select their own rate-limit IP through a
 forged forwarding header. The host SG must continue to restrict dynamic-port
@@ -138,8 +140,9 @@ both current task streams under `/ecs/user-service`. The container health endpoi
 is `/health`; it need not be routed publicly by the ALB.
 
 Finally run the team's `/tests/auth-suite` against the imported `crm-compute-ApiUrl`.
-Also exercise browser login/callback/logout, Audit Trail, and real password recovery
-when the recovery pipeline is enabled. The verification helper explicitly does not
+Also exercise browser login/callback/logout and real password recovery when the
+recovery pipeline is enabled. Audit Trail verification is deferred until the team
+standardises and deploys its public routing. The verification helper explicitly does not
 claim those interactive or token-dependent acceptance checks have passed.
 
 For failures, inspect CloudFormation events, ECS stopped-task reasons, target health

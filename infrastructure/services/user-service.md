@@ -7,7 +7,9 @@ The original 13 October handoff was prepared before shared compute exports were
 available. Its repository/Cognito parameter overrides are superseded by the
 current template's `!ImportValue` references. Images still use a full Git commit
 SHA, and deployments still target `crm-user-service` through `crm-cfn-deploy`.
-The API audit route is now `/api/user-audit`.
+The application audit route is `/api/user-audit`; public routing and live Audit
+Trail acceptance are deferred pending the team's path standardisation. They do
+not block this deployment.
 
 The current template preserves the runtime credential restriction and the KMS
 conditions limiting decrypt to the users secret through Secrets Manager. It

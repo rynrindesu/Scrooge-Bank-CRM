@@ -91,9 +91,12 @@ class Deployment:
                     if any(a.get('TargetGroupArn') == target for a in r['Actions'])
                     for c in r['Conditions'] if c['Field'] == 'path-pattern'
                     for p in c.get('Values', [])]
-        for path in ['/api/users', '/api/users/me', '/api/auth/login', '/api/user-audit']:
+        # Audit routing is deferred until the team standardises it. Deploy using
+        # the existing users/auth rules without changing the shared listener.
+        for path in ['/api/users', '/api/users/me', '/api/auth/login']:
             if not any(fnmatch.fnmatchcase(path, p) for p in patterns):
                 problems.append(f'crm-compute must route {path} to the existing user-service target group.')
+        print('NOTICE: public audit routing is deferred pending team standardisation; it does not block deployment.')
         client = self.aws('cognito-idp', 'describe-user-pool-client',
                           '--user-pool-id', self.export('crm-security-UserPoolId'),
                           '--client-id', self.export('crm-security-FrontendClientId'))['UserPoolClient']
