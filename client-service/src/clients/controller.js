@@ -2,6 +2,7 @@
 
 const {
     invalid,
+    uuidParameter,
     clientIdParameter,
     pagination,
 } = require("../validation/params");
@@ -84,6 +85,25 @@ function createClientsController(service) {
         );
     }
 
+    async function closeAccount(req, res) {
+        if (Object.keys(req.query).length)
+            invalid("query", "Query parameters are not accepted.");
+        if (!req.is("application/json"))
+            invalid("payload", "Submit the reason as application/json.");
+        const accountId = uuidParameter(
+            req.params.accountId,
+            "accountId",
+        ).toLowerCase();
+        const reason = validateReason(req.body);
+        res.json(
+            await service.closeAccount({
+                accountId,
+                agentId: req.user.userId,
+                reason,
+            }),
+        );
+    }
+
     async function create(req, res) {
         if (Object.keys(req.query).length)
             invalid("query", "Query parameters are not accepted.");
@@ -119,6 +139,7 @@ function createClientsController(service) {
         create,
         listAccounts,
         createAccount,
+        closeAccount,
     };
 }
 

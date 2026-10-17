@@ -289,6 +289,31 @@ BEGIN
     RAISE NOTICE 'Deactivation SQL checks passed';
 END;
 $deactivation_tests$;
+
+-- 003: accounts require an initial deposit of 0.00 or more, and closure requires a reason.
+DO $account_tests$
+DECLARE target UUID;
+DECLARE opened UUID;
+BEGIN
+    target := pg_temp.new_client('{"email":"account-closure@example.invalid"}');
+    PERFORM pg_temp.expect_error(format(
+        'INSERT INTO clients.account (client_id, account_type, currency, branch_id, created_by)
+         VALUES (%L, %L, %L, %L, %L)', target, 'Savings', 'SGD', 'BR-1', target), '23502');
+    PERFORM pg_temp.expect_error(format(
+        'INSERT INTO clients.account (client_id, account_type, currency, branch_id, initial_deposit, created_by)
+         VALUES (%L, %L, %L, %L, %s, %L)', target, 'Savings', 'SGD', 'BR-1', '-0.01', target), '23514');
+    INSERT INTO clients.account (client_id, account_type, currency, branch_id, initial_deposit, created_by)
+        VALUES (target, 'Savings', 'SGD', 'BR-1', 0.00, target) RETURNING account_id INTO opened;
+    PERFORM pg_temp.expect_error(format(
+        'UPDATE clients.account SET status = %L WHERE account_id = %L', 'Closed', opened), '23514');
+    PERFORM pg_temp.expect_error(format(
+        'UPDATE clients.account SET status = %L, closure_reason = %L WHERE account_id = %L',
+        'Closed', repeat('x', 501), opened), '23514');
+    UPDATE clients.account SET status = 'Closed', closure_reason = 'Client request' WHERE account_id = opened;
+    PERFORM pg_temp.expect_error(format('DELETE FROM clients.account WHERE account_id = %L', opened), 'P1001');
+    RAISE NOTICE 'Account deposit and closure SQL checks passed';
+END;
+$account_tests$;
 RESET ROLE;
 
 -- The retention trigger also rejects deletion by the administrator.

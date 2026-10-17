@@ -36,4 +36,15 @@ function createClientsRouter(controller) {
     return router;
 }
 
-module.exports = { createClientsRouter };
+// Mounted at /api/accounts. Account creation stays under /api/clients/:clientId/accounts.
+function createAccountsRouter(controller) {
+    const router = express.Router();
+    router.put(
+        "/:accountId/close",
+        shared.requireRole("Agent"),
+        controller.closeAccount,
+    );
+    return router;
+}
+
+module.exports = { createClientsRouter, createAccountsRouter };

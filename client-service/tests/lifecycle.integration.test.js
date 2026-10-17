@@ -109,3 +109,52 @@ test('client update and deactivation against PostgreSQL as clients_svc', { skip 
   assert.equal((await call(`/api/clients/${otherId}/deactivate`, 'agentB', 'PUT', { headers: json,
     body: JSON.stringify({ reason: 'Not mine' }) })).status, 404);
 });
+
+test('account closure against PostgreSQL with a mocked transaction-service', { skip }, async t => {
+  const shared = require('@crm/shared');
+  process.env.TRANSACTION_SERVICE_URL = 'http://transactions.test';
+  const { pool, db } = connect(t);
+  let summary = { netFlow: '-250.00', pendingCount: 0 };
+  let down = false;
+  const callService = async (url, { body }) => {
+    if (down) throw new shared.AppError('DEPENDENCY_UNAVAILABLE');
+    return { data: { items: body.accountIds.map(accountId => ({ accountId, ...summary })), asOf: '2026-10-16T15:59:59Z' } };
+  };
+  const call = await serve(t, createApp({ ...auth, db, callService }));
+  const clientId = await seedClient(pool, AGENT_A, `close-${Date.now()}@example.test`);
+  const opened = await call(`/api/clients/${clientId}/accounts`, 'agentA', 'POST', {
+    headers: { ...json, 'Idempotency-Key': require('node:crypto').randomUUID() },
+    body: JSON.stringify({ type: 'Savings', currency: 'SGD', branchId: 'BR-1', initialDeposit: '250' })
+  });
+  assert.equal(opened.status, 201);
+  const accountId = opened.body.accountId;
+  const close = reason => call(`/api/accounts/${accountId}/close`, 'agentA', 'PUT', { headers: json, body: JSON.stringify({ reason }) });
+  const status = async () => (await pool.query('SELECT status, closure_reason FROM clients.account WHERE account_id=$1', [accountId])).rows[0];
+
+  const listed = await call(`/api/clients/${clientId}/accounts`);
+  assert.equal(listed.body.items[0].balance, '0.00');
+  assert.equal(listed.body.items[0].initialDeposit, '250.00');
+
+  summary = { netFlow: '-249.99', pendingCount: 0 };
+  assert.equal((await close('Too early')).status, 409);
+  summary = { netFlow: '-250.00', pendingCount: 2 };
+  assert.equal((await close('Pending')).status, 409);
+  down = true;
+  assert.equal((await close('Unchecked')).status, 503);
+  assert.deepEqual(await status(), { status: 'Active', closure_reason: null });
+
+  down = false;
+  summary = { netFlow: '-250.00', pendingCount: 0 };
+  const closed = await close('Client request');
+  assert.equal(closed.status, 200);
+  assert.equal(closed.body.status, 'Closed');
+  assert.deepEqual(await status(), { status: 'Closed', closure_reason: 'Client request' });
+  const audits = (await pool.query(`SELECT attribute_name, before_value, after_value FROM clients.audit_log
+    WHERE entity_id=$1 AND crud_action='Update' ORDER BY attribute_name`, [accountId])).rows;
+  assert.deepEqual(audits.map(row => [row.attribute_name, JSON.parse(row.after_value)]), [
+    ['accountStatus', { entityType: 'Account', clientId, value: 'Closed' }],
+    ['closureReason', { entityType: 'Account', clientId, value: 'Client request' }]
+  ]);
+  assert.equal((await close('Again')).status, 409);
+  assert.equal((await call(`/api/accounts/${accountId}/close`, 'agentB', 'PUT', { headers: json, body: '{"reason":"x"}' })).status, 404);
+});

@@ -25,7 +25,10 @@ Migration `001_clients.sql` creates the client, document metadata, retry-result
 and account tables, together with their retention triggers. Migration
 `002_client_deactivation.sql` adds `client.deactivation_reason` (1–500 characters),
 required whenever `status = 'Deactivated'`. Apply migrations in number order as
-`clients_svc`, each in a transaction.
+`clients_svc`, each in a transaction. Migration `003_account_deposit_and_closure.sql`
+adds `account.initial_deposit` (`numeric(15,2)`, 0.00 or more, required; existing
+accounts get 0.00) and `account.closure_reason` (1–500 characters, required when
+`status = 'Closed'`).
 Shared schema setup creates the audit table. The upload/onboarding
 workflow and its confirmation contract still need to be agreed with Documents Service.
 
@@ -100,6 +103,7 @@ the client tables or set the `clients_svc` password.
 | `DB_SECRET_ARN=local:DB_SECRET_JSON` | Reads the database login from the local environment value. |
 | `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` | Existing pool and frontend client used to verify the Agent's access token. |
 | `USER_SERVICE_URL` | Address used to check whether the Agent is still active. |
+| `TRANSACTION_SERVICE_URL` | transaction-service address for account balances and the close-account check (`POST /api/transactions/account-summaries`, service token). |
 | `COGNITO_TOKEN_URL`, `COGNITO_SERVICE_SCOPE` | Where the backend obtains its own service token; scope is `crm/internal`. |
 | `SERVICE_CLIENT_SECRET_ARN` | Credentials for that backend service token, separate from the Agent's login. |
 | `COGNITO_SERVICE_CLIENT_IDS` | Identifies machine callers so they cannot be mistaken for human Agents. |
@@ -233,20 +237,22 @@ longer be updated or have accounts opened.
 header. Only the client's currently assigned, active Agent may call it.
 
 ```json
-{ "type": "Savings", "currency": "SGD", "branchId": "BR-012" }
+{ "type": "Savings", "currency": "SGD", "branchId": "BR-012", "initialDeposit": "1500.00" }
 ```
 
 Types are `Savings`, `Checking`, and `Business`; currencies are `SGD`, `USD`, `EUR`,
-and `GBP`. Branch IDs are normalized to uppercase and must contain 1–32 letters,
+and `GBP`, defaulting to `SGD` when omitted. Branch IDs are normalized to uppercase and must contain 1–32 letters,
 digits or hyphens, beginning with a letter or digit. This validates their format;
-there is no branch directory integration. Extra fields (including deposits,
+there is no branch directory integration. `initialDeposit` is required: a decimal
+string of 0.00 or more with up to 2 decimal places (JSON numbers are rejected), stored
+as `numeric(15,2)` and returned with 2 decimal places. Extra fields (including
 balances, account IDs, ownership or status) are rejected with 400.
 
 The client must be `Active` and `Verified`; otherwise a new creation returns
 409 `INVALID_STATE`. Missing and other-Agent clients both return 404. A row share
 lock prevents changes to client verification, status or assignment during creation.
 Success returns 201 with `{ accountId, clientId, type, currency, branchId, status,
-openedAt }`. The account UUID, `Active` status, opening time and creator are set
+openedAt, initialDeposit, closureReason }`. The account UUID, `Active` status, opening time and creator are set
 by the backend. This creates a CRM account record; it does not provision an
 external bank account, move funds or claim a balance.
 
@@ -260,10 +266,39 @@ audit, without inserting another account or Create audit. A replay may confirm
 an already-created account even if the client's status or verification later changes.
 
 `GET /api/clients/:clientId/accounts` returns `{ items }`, newest first, after
-committing a Read audit. It requires current Agent assignment, and includes retained
+committing a Read audit. It requires current Agent assignment (Admins get 403), and includes retained
 accounts when a client's status or verification has changed. Query parameters are
-not accepted on either account endpoint. Account closing and the service-token
-account lookup endpoint for transaction ingestion are not implemented here.
+not accepted on account endpoints. The service-token account lookup endpoint for
+transaction ingestion is not implemented here.
+
+Each listed account also has `balance` and `balanceAsOf`. Balances are never stored:
+after the read commits, `src/accounts/balances.js` makes one call to transaction-service's
+`POST /api/transactions/account-summaries` (at most 100 account IDs per call) and computes
+`balance = initialDeposit + netFlow` in integer cents, returned as a 2-dp decimal string
+in the account's own currency. An account missing from the summaries has no
+transactions (net flow 0.00). `balanceAsOf` is the summaries' `asOf`, the end of the
+latest ingested SGT day. If transaction-service is unavailable or answers malformed
+data, the accounts are still returned with `balance: null` and `balanceAsOf: null`, and
+a warning without personal data is logged. Balances are never added across accounts.
+
+### Account closure
+
+`PUT /api/accounts/:accountId/close` takes JSON `{ "reason": "..." }` (same rules as
+deactivation). Only the assigned Agent of the account's client may close it; another
+Agent's account and a missing account both return 404, and Admins get 403. An already
+closed account returns 409 `INVALID_STATE`.
+
+Inside one transaction the client is share-locked, the account row is locked, and the
+balance is checked with the same account-summaries call (3 s timeout, so the lock is
+held briefly). A balance other than exactly `0.00` returns 409 "The account balance must
+be zero before it can be closed."; pending transactions return 409 "The account has
+pending transactions." If transaction-service is unreachable the request returns 503
+`DEPENDENCY_UNAVAILABLE` and the account stays open: an account is never closed on an
+unchecked balance. Otherwise the account is set to `Closed` with its `closureReason`
+(nothing is deleted) and two `Update` audit rows are written, `accountStatus` and
+`closureReason`, whose values are `{ entityType: "Account", clientId, value }` so they
+record the client as account creation does. Success returns 200 with the updated
+account, including its `balance` and `balanceAsOf`.
 
 The profile's Accounts section lists persisted accounts and offers Open Account
 for active, verified clients. Before sending, the browser saves the key and exact

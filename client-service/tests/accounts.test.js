@@ -6,16 +6,29 @@ const { randomUUID } = require('node:crypto');
 const { validateAccountInput } = require('../src/clients/validation');
 const { createApp } = require('../src/app');
 const { auth, serve } = require('./helpers');
-const valid = { type: 'Savings', currency: 'SGD', branchId: 'BR-012' };
+const valid = { type: 'Savings', currency: 'SGD', branchId: 'BR-012', initialDeposit: '0.00' };
 
 test('account input normalizes branch IDs and rejects invalid or caller-controlled fields', () => {
   assert.deepEqual(validateAccountInput({ ...valid, branchId: ' br-012 ' }), valid);
   for (const raw of [null, [], {}, { ...valid, type: 'Other' }, { ...valid, currency: 'XXX' },
     { ...valid, branchId: '' }, { ...valid, branchId: 'a'.repeat(33) }, { ...valid, branchId: 'BR\n012' },
     { ...valid, status: 'Active' }, { ...valid, createdBy: randomUUID() },
-    { ...valid, clientId: randomUUID() }, { ...valid, initialDeposit: 100 }]) {
+    { ...valid, clientId: randomUUID() }, { ...valid, initialDeposit: 100 },
+    { ...valid, initialDeposit: undefined }, { ...valid, initialDeposit: '' }, { ...valid, initialDeposit: '-1.00' },
+    { ...valid, initialDeposit: '1.005' }, { ...valid, initialDeposit: '1e3' }, { ...valid, initialDeposit: '12345678901234.00' },
+    { ...valid, balance: '0.00' }]) {
     assert.throws(() => validateAccountInput(raw), { code: 'VALIDATION_FAILED' });
   }
+});
+
+test('initial deposits are decimal strings normalized to 2 dp, and currency defaults to SGD', () => {
+  for (const [deposit, expected] of [['0', '0.00'], ['0.5', '0.50'], [' 1500 ', '1500.00'], ['007.10', '7.10'],
+    ['9999999999999.99', '9999999999999.99']]) {
+    assert.equal(validateAccountInput({ ...valid, initialDeposit: deposit }).initialDeposit, expected);
+  }
+  const { currency, ...withoutCurrency } = valid;
+  assert.equal(currency, 'SGD');
+  assert.equal(validateAccountInput(withoutCurrency).currency, 'SGD');
 });
 
 test('account routes enforce authentication, roles, IDs, request format and retry keys before data access', async t => {

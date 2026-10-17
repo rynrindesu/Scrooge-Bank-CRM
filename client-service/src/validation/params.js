@@ -20,12 +20,16 @@ function integerParameter(value, field, fallback, min, max) {
   return number;
 }
 
-function clientIdParameter(value) {
+function uuidParameter(value, field) {
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
   if (!uuid.test(value)) {
-    throw new shared.AppError('VALIDATION_FAILED', 'clientId must be a UUID');
+    throw new shared.AppError('VALIDATION_FAILED', `${field} must be a UUID`);
   }
   return value;
+}
+
+function clientIdParameter(value) {
+  return uuidParameter(value, 'clientId');
 }
 
 function pagination(query) {
@@ -44,4 +48,4 @@ function pagination(query) {
   return { page, pageSize };
 }
 
-module.exports = { invalid, integerParameter, clientIdParameter, pagination };
+module.exports = { invalid, integerParameter, uuidParameter, clientIdParameter, pagination };

@@ -6,6 +6,7 @@ const { createDocumentStorage } = require("../documents/storage");
 const { createDocumentRecord } = require("../documents/service");
 const { checkClientUpdate } = require("./validation");
 const { maskAuditValue } = require("./audit-mask");
+const { getAccountBalances } = require("../accounts/balances");
 
 const SUMMARY_COLUMNS = `
   client_id AS "clientId",
@@ -45,7 +46,8 @@ const PROFILE_COLUMNS = `
 `;
 
 const ACCOUNT_COLUMNS = `account_id AS "accountId", client_id AS "clientId",
-  account_type AS "type", currency, branch_id AS "branchId", status, opened_at AS "openedAt"`;
+  account_type AS "type", currency, branch_id AS "branchId", status, opened_at AS "openedAt",
+  initial_deposit::text AS "initialDeposit", closure_reason AS "closureReason"`;
 
 const ROUTE = "POST /api/clients";
 const clientFields = {
@@ -143,7 +145,11 @@ async function assignedClient(tx, clientId, agentId) {
     return rows[0];
 }
 
-function createClients(db = shared, storage = createDocumentStorage()) {
+function createClients(
+    db = shared,
+    storage = createDocumentStorage(),
+    { callService = shared.callService } = {},
+) {
     async function listAssigned(agentId, { page, pageSize }) {
         return db.withTransaction(async (tx) => {
             const offset = (page - 1) * pageSize;
@@ -466,13 +472,15 @@ function createClients(db = shared, storage = createDocumentStorage()) {
 
                 const { rows } = await tx.query(
                     `INSERT INTO clients.account
-          (client_id, account_type, currency, branch_id, created_by) VALUES ($1,$2,$3,$4,$5)
+          (client_id, account_type, currency, branch_id, initial_deposit, created_by)
+          VALUES ($1,$2,$3,$4,$5,$6)
           RETURNING ${ACCOUNT_COLUMNS}`,
                     [
                         clientId,
                         input.type,
                         input.currency,
                         input.branchId,
+                        input.initialDeposit,
                         agentId,
                     ],
                 );
@@ -504,7 +512,7 @@ function createClients(db = shared, storage = createDocumentStorage()) {
     }
 
     async function listAccounts({ clientId, agentId }) {
-        return db.withTransaction(async (tx) => {
+        const items = await db.withTransaction(async (tx) => {
             await assignedClient(tx, clientId, agentId);
             const { rows } = await tx.query(
                 `SELECT ${ACCOUNT_COLUMNS} FROM clients.account
@@ -517,8 +525,112 @@ function createClients(db = shared, storage = createDocumentStorage()) {
                 agentId,
                 afterValue: { entityType: "AccountList" },
             });
-            return { items: rows };
+            return rows;
         });
+        // Balances are fetched after the read commits, in one call for all accounts.
+        // Reading tolerates a gap: if transaction-service is down, balances are null.
+        let balances = new Map();
+        try {
+            balances = await getAccountBalances(items, { callService });
+        } catch {
+            shared.logger.warn("Account balances unavailable for account list", {
+                accountCount: items.length,
+            });
+        }
+        return {
+            items: items.map((account) => ({
+                ...account,
+                balance: balances.get(account.accountId)?.balance ?? null,
+                balanceAsOf:
+                    balances.get(account.accountId)?.balanceAsOf ?? null,
+            })),
+        };
+    }
+
+    async function closeAccount({ accountId, agentId, reason }) {
+        try {
+            return await db.withTransaction(async (tx) => {
+                await tx.query("SET LOCAL lock_timeout = '5s'");
+                // An account's client never changes, so it can be read before locking.
+                const owner = await tx.query(
+                    "SELECT client_id FROM clients.account WHERE account_id = $1",
+                    [accountId],
+                );
+                if (!owner.rows[0])
+                    throw new shared.AppError("NOT_FOUND", "Account not found");
+                // Share-lock the client so the assignment holds; another Agent's
+                // client gets the same 404 as a missing account.
+                await assignedClient(tx, owner.rows[0].client_id, agentId).catch(
+                    (error) => {
+                        if (error.code !== "NOT_FOUND") throw error;
+                        throw new shared.AppError(
+                            "NOT_FOUND",
+                            "Account not found",
+                        );
+                    },
+                );
+                const { rows } = await tx.query(
+                    `SELECT ${ACCOUNT_COLUMNS} FROM clients.account
+        WHERE account_id = $1 FOR UPDATE`,
+                    [accountId],
+                );
+                const before = rows[0];
+                if (before.status === "Closed")
+                    throw new shared.AppError(
+                        "INVALID_STATE",
+                        "This account is already closed.",
+                    );
+
+                // Never close on an unchecked balance: DEPENDENCY_UNAVAILABLE propagates
+                // and the transaction rolls back, leaving the account open.
+                const { balance, balanceAsOf, pendingCount } = (
+                    await getAccountBalances([before], { callService })
+                ).get(accountId);
+                if (balance !== "0.00")
+                    throw new shared.AppError(
+                        "INVALID_STATE",
+                        "The account balance must be zero before it can be closed.",
+                    );
+                if (pendingCount > 0)
+                    throw new shared.AppError(
+                        "INVALID_STATE",
+                        "The account has pending transactions.",
+                    );
+
+                const updated = await tx.query(
+                    `UPDATE clients.account SET status = 'Closed', closure_reason = $2
+        WHERE account_id = $1 RETURNING ${ACCOUNT_COLUMNS}`,
+                    [accountId, reason],
+                );
+                const after = updated.rows[0];
+                // Account audit rows carry entityType and clientId, as on creation.
+                const value = (field, account) => ({
+                    entityType: "Account",
+                    clientId: account.clientId,
+                    value: account[field],
+                });
+                await shared.auditChanges(tx, {
+                    entityId: accountId,
+                    agentId,
+                    before: {
+                        accountStatus: value("status", before),
+                        closureReason: value("closureReason", before),
+                    },
+                    after: {
+                        accountStatus: value("status", after),
+                        closureReason: value("closureReason", after),
+                    },
+                    fields: ["accountStatus", "closureReason"],
+                });
+                return { ...after, balance, balanceAsOf };
+            });
+        } catch (error) {
+            if (error instanceof shared.AppError) throw error;
+            throw new shared.AppError(
+                "DEPENDENCY_UNAVAILABLE",
+                "Account closure could not be confirmed. Reload the accounts and try again.",
+            );
+        }
     }
     return {
         listAssigned,
@@ -528,6 +640,7 @@ function createClients(db = shared, storage = createDocumentStorage()) {
         createManual,
         createAccount,
         listAccounts,
+        closeAccount,
     };
 }
 

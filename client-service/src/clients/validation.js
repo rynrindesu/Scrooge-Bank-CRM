@@ -172,16 +172,29 @@ function validateReason(raw) {
   return reason;
 }
 
+// Money arrives as a decimal string (never a JS number) and fits numeric(15,2).
+function depositValue(value) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!/^\d{1,13}(\.\d{1,2})?$/.test(trimmed)) {
+    invalid('initialDeposit', 'Enter an amount of 0.00 or more as text, with up to 2 decimal places.');
+  }
+  const [units, fraction = ''] = trimmed.split('.');
+  return `${BigInt(units)}.${fraction.padEnd(2, '0')}`;
+}
+
 function validateAccountInput(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid('payload', 'Account details are required.');
   for (const field of Object.keys(raw)) {
-    if (!['type', 'currency', 'branchId'].includes(field)) invalid(field, 'This field is not accepted.');
+    if (!['type', 'currency', 'branchId', 'initialDeposit'].includes(field)) invalid(field, 'This field is not accepted.');
   }
   if (!['Savings', 'Checking', 'Business'].includes(raw.type)) invalid('type', 'Choose Savings, Checking or Business.');
-  if (!['SGD', 'USD', 'EUR', 'GBP'].includes(raw.currency)) invalid('currency', 'Choose SGD, USD, EUR or GBP.');
+  // SGD is the spec's default currency.
+  const currency = raw.currency === undefined ? 'SGD' : raw.currency;
+  if (!['SGD', 'USD', 'EUR', 'GBP'].includes(currency)) invalid('currency', 'Choose SGD, USD, EUR or GBP.');
   const branchId = typeof raw.branchId === 'string' ? raw.branchId.trim().toUpperCase() : '';
   if (!/^[A-Z0-9][A-Z0-9-]{0,31}$/.test(branchId)) invalid('branchId', 'Enter 1–32 letters, digits or hyphens, starting with a letter or digit.');
-  return { type: raw.type, currency: raw.currency, branchId };
+  const initialDeposit = depositValue(raw.initialDeposit);
+  return { type: raw.type, currency, branchId, initialDeposit };
 }
 
 module.exports = {
