@@ -7,16 +7,22 @@ The file is the contract with the crm-ingestion Lambda (IDT-66):
     transactionId,clientId,accountId,transactionType,amount,date,status
 
 Standard library only (Python 3.9+), so it runs on Amazon Linux 2023 with nothing to install.
+The one outside need is the operating system's time zone data (tzdata) for Asia/Singapore.
 
-Usage:
-    python3 generate_transactions.py                      # today (UTC), into ../local-outbound
+Each file covers one whole Singapore day (00:00:00 to 23:59:59 Singapore time) and is named by that
+Singapore date. The timestamps inside stay ISO 8601 UTC ("...Z"), so a file for 15 October holds the
+rows from 2026-10-14T16:00:00Z to 2026-10-15T15:59:59Z. Only completed days are generated, so no row
+is ever in the future when ingestion runs.
+
+Usage (dates are Singapore dates):
+    python3 generate_transactions.py                      # yesterday, into ../local-outbound
     python3 generate_transactions.py --date 2026-10-04
-    python3 generate_transactions.py --backfill 90        # the 90 days before today
+    python3 generate_transactions.py --backfill 90        # the 90 days up to and including yesterday
     python3 generate_transactions.py --include-errors     # add deliberately bad records
     python3 generate_transactions.py --out /home/crmfeed/outbound
 
 Rules this script keeps so ingestion accepts every normal record:
-  - every timestamp falls on the file's own UTC date
+  - every timestamp falls on the file's own Singapore date
   - transactions only use Active accounts from fixtures/accounts.json, with their own clientId
   - an existing file is never rewritten (ingestion would see a new checksum and reject every
     row as a duplicate), unless --force is given
@@ -38,6 +44,7 @@ import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_ACCOUNTS = HERE.parent / "fixtures" / "accounts.json"
@@ -45,6 +52,16 @@ DEFAULT_OUT = HERE.parent / "local-outbound"
 
 COLUMNS = ["transactionId", "clientId", "accountId", "transactionType", "amount", "date", "status"]
 FILE_PREFIX = "transactions_"
+
+# A daily file covers one Singapore day (00:00:00 to 23:59:59 Singapore time). The rows inside are
+# still written in UTC. The zone is given by name, not as "+8", so the code says what it means and
+# stays correct even though Singapore currently has no daylight saving.
+try:
+    SGT = ZoneInfo("Asia/Singapore")
+except ZoneInfoNotFoundError as err:
+    raise SystemExit(
+        "Time zone data for Asia/Singapore is missing. Install it (Amazon Linux: dnf install -y tzdata)."
+    ) from err
 
 # "declining" clients get steadily worse from this date, reaching the full effect after DECLINE_DAYS.
 DECLINE_START = date(2026, 7, 1)
@@ -79,13 +96,13 @@ def poisson(rng, lam):
 
 
 def timestamp(day, seconds):
-    return (datetime.combine(day, time(0), tzinfo=timezone.utc) + timedelta(seconds=seconds)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+    """The UTC timestamp `seconds` after 00:00 Singapore time on the Singapore date `day`."""
+    start = datetime.combine(day, time(0), tzinfo=SGT).astimezone(timezone.utc)
+    return (start + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def today_utc():
-    return datetime.now(timezone.utc).date()
+def today_sgt():
+    return datetime.now(SGT).date()
 
 
 def file_name(day):
@@ -120,7 +137,7 @@ def status_for(rng, behaviour):
 
 
 def account_day(rng, account, day, is_primary):
-    """Transactions for one Active account on one day: list of (secondsIntoDay, type, amount, status)."""
+    """Transactions for one Active account on one Singapore day: list of (secondsIntoDay, type, amount, status)."""
     behaviour = account["behaviourType"]
     kind = account["accountType"]
     profile = client_profile(account["clientId"])
@@ -189,6 +206,8 @@ def error_rows(accounts, day, rng):
         [bad_id(), a["clientId"], a["accountId"], "Deposit", "100.00",
          timestamp(day - timedelta(days=1), 12 * 3600), "Completed"],                             # wrong day
         [bad_id(), a["clientId"], a["accountId"], "Deposit", "100.00",
+         timestamp(day + timedelta(days=1), 0), "Completed"],                                      # first second of the next day
+        [bad_id(), a["clientId"], a["accountId"], "Deposit", "100.00",
          when.replace("Z", "+08:00"), "Completed"],                                                # not UTC
         [bad_id(), a["clientId"], new_id(rng), "Deposit", "100.00", when, "Completed"],           # unknown account
         [bad_id(), other["clientId"], a["accountId"], "Deposit", "100.00", when, "Completed"],    # wrong client
@@ -233,11 +252,13 @@ def build_file(accounts, day, seed, include_errors):
 
 def parse_args(argv):
     p = argparse.ArgumentParser(description="Generate mock core-banking transaction files.")
-    p.add_argument("--date", type=date.fromisoformat, help="UTC date YYYY-MM-DD (default: today, UTC)")
+    p.add_argument("--date", type=date.fromisoformat,
+                   help="Singapore date YYYY-MM-DD of a completed day (default: yesterday, Singapore time)")
     p.add_argument("--seed", default="crm-mock-core-banking",
                    help="same seed + date gives an identical file (default: a fixed seed)")
     p.add_argument("--include-errors", action="store_true", help="append deliberately bad records")
-    p.add_argument("--backfill", type=int, metavar="N", help="write N daily files ending at --date (default: the day before today)")
+    p.add_argument("--backfill", type=int, metavar="N",
+                   help="write N daily files ending at --date (default: yesterday, Singapore time)")
     p.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"output folder (default: {DEFAULT_OUT})")
     p.add_argument("--accounts", type=Path, default=DEFAULT_ACCOUNTS, help="accounts fixture")
     p.add_argument("--force", action="store_true", help="overwrite existing files (ingestion will re-read them)")
@@ -249,14 +270,14 @@ def parse_args(argv):
 
 def main(argv=None):
     args = parse_args(argv)
-    today = today_utc()
-    # A backfill is history, so by default it ends the day before today; a single file defaults to today.
-    end = args.date or (today - timedelta(days=1) if args.backfill else today)
+    today = today_sgt()
+    # A file covers a whole Singapore day, so only completed days are generated: the default is yesterday.
+    end = args.date or (today - timedelta(days=1))
     days = [end - timedelta(days=i) for i in range((args.backfill or 1) - 1, -1, -1)]
     if any(d > today for d in days):
-        sys.exit(f"--date must not be in the future; {end} is later than today (UTC)")
-    if args.backfill and end >= today:
-        sys.exit(f"--backfill dates must all be in the past; {end} is today or later (UTC)")
+        sys.exit(f"--date must not be in the future; {end} is later than today (Singapore time)")
+    if any(d >= today for d in days):
+        sys.exit(f"--date must be a completed Singapore day; {end} is today (Singapore time), which is not over yet")
 
     accounts = load_accounts(args.accounts)
     args.out.mkdir(parents=True, exist_ok=True)
