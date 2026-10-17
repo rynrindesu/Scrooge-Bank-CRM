@@ -1,0 +1,18 @@
+name: crm-interaction-dev
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: crm-interaction-db
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./tests/snapshot/dev-db-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./migrations/001_interaction_tables.sql:/docker-entrypoint-initdb.d/02-migration.sql:ro
+      - ./tests/snapshot/dev-db-grants.sql:/docker-entrypoint-initdb.d/03-grants.sql:ro
+      - ./tests/snapshot/seed.sql:/docker-entrypoint-initdb.d/04-seed.sql:ro
+    restart: "no"
