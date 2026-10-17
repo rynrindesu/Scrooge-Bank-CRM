@@ -75,7 +75,7 @@ function createSnapshotHandler(deps = {}) {
         { timeoutMs: 3000, retries: 1 },
       ),
       callService(
-        `${process.env.TRANSACTION_SERVICE_URL}/api/clients/${clientId}/transactions`,
+        `${process.env.TRANSACTION_SERVICE_URL}/api/clients/${clientId}/transactions?page=1&pageSize=10`,
         { timeoutMs: 3000, retries: 1 },
       ),
       pool.query(
