@@ -36,6 +36,12 @@ second database ingress rule.
 The commands below assume the repo root. They use the existing `cs301` profile;
 substitute an authorized profile as needed. No credentials belong in the template.
 
+The currently deployed frontend uses `https://d2maxu7xpfga6k.cloudfront.net` while
+the custom app domain is being prepared. Use that same origin for the service's
+`FrontendOrigin` and Cognito's `AdditionalFrontendOrigin`. Cognito retains the
+localhost and planned `app.itsag3t1.com` URLs as well. The callback must match
+exactly, including `/auth/callback`; otherwise Cognito returns `redirect_mismatch`.
+
 ## Shared changes before deployment
 
 1. Deploy using the existing `/api/auth/*` and `/api/users*` rules in `crm-compute`.
@@ -93,7 +99,8 @@ export CFN_LINT=/tmp/crm-cfn-lint/bin/cfn-lint
 Inspect dependencies without changing AWS resources:
 
 ```sh
-python3 infrastructure/services/user-service-deploy.py check --profile cs301
+python3 infrastructure/services/user-service-deploy.py check --profile cs301 \
+  --frontend-origin https://d2maxu7xpfga6k.cloudfront.net
 ```
 
 The check reports missing users/auth routes and production redirects, and discovers the actual
@@ -106,7 +113,8 @@ After the checks pass, review and commit the implementation. The deploy command
 requires a clean working tree so the immutable image tag identifies its source:
 
 ```sh
-python3 infrastructure/services/user-service-deploy.py deploy --profile cs301
+python3 infrastructure/services/user-service-deploy.py deploy --profile cs301 \
+  --frontend-origin https://d2maxu7xpfga6k.cloudfront.net
 # Add --recovery-stack crm-recovery-audit-dev when that pipeline is enabled.
 ```
 

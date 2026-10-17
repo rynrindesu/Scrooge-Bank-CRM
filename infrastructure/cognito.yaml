@@ -36,8 +36,14 @@ Parameters:
     Default: ''
     Description: Optional HTTPS frontend origin; adds production redirects while retaining the existing development URLs.
     AllowedPattern: '(^$|https://[A-Za-z0-9.-]+(:[0-9]+)?)'
+  AdditionalFrontendOrigin:
+    Type: String
+    Default: ''
+    Description: Optional additional HTTPS origin, such as the deployed CloudFront URL, without a trailing slash.
+    AllowedPattern: '(^$|https://[A-Za-z0-9.-]+(:[0-9]+)?)'
 Conditions:
   HasProductionFrontend: !Not [!Equals [!Ref ProductionFrontendOrigin, '']]
+  HasAdditionalFrontend: !Not [!Equals [!Ref AdditionalFrontendOrigin, '']]
   HasRecoveryAudit: !Not [!Equals [!Ref RecoveryAuditFunctionArn, '']]
   ShouldCreateTaskPolicy: !Equals [!Ref CreateTaskPolicy, 'true']
 Resources:
@@ -109,14 +115,14 @@ Resources:
       AllowedOAuthFlows: [code]
       AllowedOAuthScopes: [openid, email, aws.cognito.signin.user.admin]
       SupportedIdentityProviders: [COGNITO]
-      CallbackURLs: !If
-        - HasProductionFrontend
-        - [!Ref CallbackUrl, !Sub '${ProductionFrontendOrigin}/auth/callback']
-        - [!Ref CallbackUrl]
-      LogoutURLs: !If
-        - HasProductionFrontend
-        - [!Ref LogoutUrl, !Sub '${ProductionFrontendOrigin}/']
-        - [!Ref LogoutUrl]
+      CallbackURLs:
+        - !Ref CallbackUrl
+        - !If [HasProductionFrontend, !Sub '${ProductionFrontendOrigin}/auth/callback', !Ref AWS::NoValue]
+        - !If [HasAdditionalFrontend, !Sub '${AdditionalFrontendOrigin}/auth/callback', !Ref AWS::NoValue]
+      LogoutURLs:
+        - !Ref LogoutUrl
+        - !If [HasProductionFrontend, !Sub '${ProductionFrontendOrigin}/', !Ref AWS::NoValue]
+        - !If [HasAdditionalFrontend, !Sub '${AdditionalFrontendOrigin}/', !Ref AWS::NoValue]
       ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
       AccessTokenValidity: 15
       IdTokenValidity: 15
