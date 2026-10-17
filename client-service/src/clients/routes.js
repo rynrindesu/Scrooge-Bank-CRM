@@ -1,19 +1,34 @@
-'use strict';
+"use strict";
 
-const express = require('express');
-const shared = require('@crm/shared');
-const { uploadDocument } = require('../middleware/upload');
-const { requireSubmissionKey } = require('../middleware/idempotency');
+const express = require("express");
+const shared = require("@crm/shared");
+const { uploadDocument } = require("../middleware/upload");
+const { requireSubmissionKey } = require("../middleware/idempotency");
 
 function createClientsRouter(controller) {
-  const router = express.Router();
-  router.get('/', shared.requireRole('Agent'), controller.list);
-  router.get('/:clientId', shared.requireRole('Agent'), controller.get);
-  router.get('/:clientId/accounts', shared.requireRole('Agent'), controller.listAccounts);
-  // Account requests validate query, content type and client ID before the retry key.
-  router.post('/:clientId/accounts', shared.requireRole('Agent'), controller.createAccount);
-  router.post('/', shared.requireRole('Agent'), requireSubmissionKey, uploadDocument, controller.create);
-  return router;
+    const router = express.Router();
+    router.get("/", shared.requireRole("Agent"), controller.list);
+    router.get("/:clientId", shared.requireRole("Agent"), controller.get);
+    router.put("/:clientId", shared.requireRole("Agent"), controller.update);
+    router.get(
+        "/:clientId/accounts",
+        shared.requireRole("Agent"),
+        controller.listAccounts,
+    );
+    // Account requests validate query, content type and client ID before the retry key.
+    router.post(
+        "/:clientId/accounts",
+        shared.requireRole("Agent"),
+        controller.createAccount,
+    );
+    router.post(
+        "/",
+        shared.requireRole("Agent"),
+        requireSubmissionKey,
+        uploadDocument,
+        controller.create,
+    );
+    return router;
 }
 
 module.exports = { createClientsRouter };

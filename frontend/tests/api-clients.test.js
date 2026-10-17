@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
-import { listClients, getClient, createClient, createAccount, listAccounts } from '../src/api/clients.js';
+import { listClients, getClient, updateClient, createClient, createAccount, listAccounts } from '../src/api/clients.js';
 
 let calls;
 const tokens = { accessToken: 'agent-token', refreshToken: 'refresh-token', expiresIn: 900, user: { userId: 'agent-a' } };
@@ -207,4 +207,18 @@ test('account listing encodes IDs and account creation preserves state errors', 
     assert.equal(calls[0].url, 'http://localhost:3002/api/clients/id%2Fspace%20here/accounts');
     globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'INVALID_STATE', message: 'Verify the client before opening an account.' } }) });
     await assert.rejects(createAccount(created.clientId, accountInput, 'key'), { status: 409, code: 'INVALID_STATE' });
+});
+test('client update sends only the given changes with PUT and surfaces API errors', async () => {
+    await signIn();
+    stubFetch({ clientId: 'id', city: 'Jurong' });
+    assert.deepEqual(await updateClient('id/space', { city: 'Jurong' }), { clientId: 'id', city: 'Jurong' });
+    assert.equal(calls[0].url, 'http://localhost:3002/api/clients/id%2Fspace');
+    assert.equal(calls[0].method, 'PUT');
+    assert.equal(calls[0].body, JSON.stringify({ city: 'Jurong' }));
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
+    assert.equal(calls[0].headers['Idempotency-Key'], undefined);
+    globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { code: 'VALIDATION_FAILED', message: 'Check the highlighted fields.', details: [{ field: 'email', issue: 'Enter a valid email address.' }] } }) });
+    await assert.rejects(updateClient('id', { email: 'x' }), { status: 400, code: 'VALIDATION_FAILED', details: [{ field: 'email', issue: 'Enter a valid email address.' }] });
+    auth.clearSession();
+    await assert.rejects(updateClient('id', { city: 'Jurong' }), { status: 401 });
 });

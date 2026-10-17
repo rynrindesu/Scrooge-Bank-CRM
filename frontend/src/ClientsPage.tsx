@@ -4,6 +4,7 @@ import { Panel, Button, Field, Input, Badge, Modal, Empty, KeyVal } from './ui'
 import * as clientApi from './api/clients.js'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
+import { EditClientForm } from './EditClientForm'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -153,6 +154,9 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
   const load = useCallback((signal: AbortSignal) => api.getClient(clientId, { signal }), [api, clientId])
   const { data: client, error, loading } = useClientResource<ClientProfile>(load)
   const [showDetails, setShowDetails] = useState(false)
+  const [editing, setEditing] = useState(false)
+  // Hidden for other roles and states; the API enforces the same rules.
+  const canEdit = agent.role === 'agent' && client?.status === 'Active'
   useEffect(() => {
     if (!showDetails) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowDetails(false) }
@@ -165,8 +169,9 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
     <button onClick={onBack} className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← {backLabel}</button>
     {loading && <p role="status" className="p-5 text-fg-dim">Loading client profile…</p>}
     {error && <LoadError message={error} onRetry={onRetry} />}
-    {client && <>
-      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button><Button size="sm" variant="ghost" disabled>Edit</Button><Button size="sm" variant="danger" disabled>Delete</Button></div>}>
+    {client && editing && <EditClientForm client={client} api={api} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRetry() }} />}
+    {client && !editing && <>
+      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button>{canEdit && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Edit</Button>}<Button size="sm" variant="danger" disabled>Delete</Button></div>}>
         <div className="p-5">
           <div className="flex items-start gap-4">
             <div className="w-16 h-16 shrink-0 border border-line bg-panel-2 flex items-center justify-center font-mono text-xl font-semibold text-signal">{initials}</div>
@@ -177,7 +182,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
             </div>
           </div>
           <div className="mt-4"><Details client={client} personalOnly /></div>
-          <p className="mt-3 text-xs text-fg-faint">Editing and deletion are not available yet.</p>
+          <p className="mt-3 text-xs text-fg-faint">Deletion is not available yet.</p>
         </div>
       </Panel>
       <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agentId={agent.id} api={api} />
@@ -188,7 +193,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
       </div>
       {showDetails && <Modal title={`Client Details · ${client.fullName}`} onClose={() => setShowDetails(false)} wide centered viewport>
         <Details client={client} />
-        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setShowDetails(false)}>Close</Button><Button variant="primary" disabled>Edit</Button></div>
+        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setShowDetails(false)}>Close</Button>{canEdit && <Button variant="primary" onClick={() => { setShowDetails(false); setEditing(true) }}>Edit</Button>}</div>
       </Modal>}
     </>}
   </div>

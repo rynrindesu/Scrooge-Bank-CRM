@@ -1,9 +1,11 @@
-'use strict';
+"use strict";
 
-const { createHash } = require('node:crypto');
-const shared = require('@crm/shared');
-const { createDocumentStorage } = require('../documents/storage');
-const { createDocumentRecord } = require('../documents/service');
+const { createHash } = require("node:crypto");
+const shared = require("@crm/shared");
+const { createDocumentStorage } = require("../documents/storage");
+const { createDocumentRecord } = require("../documents/service");
+const { checkClientUpdate } = require("./validation");
+const { maskAuditValue } = require("./audit-mask");
 
 const SUMMARY_COLUMNS = `
   client_id AS "clientId",
@@ -44,225 +46,443 @@ const PROFILE_COLUMNS = `
 const ACCOUNT_COLUMNS = `account_id AS "accountId", client_id AS "clientId",
   account_type AS "type", currency, branch_id AS "branchId", status, opened_at AS "openedAt"`;
 
-const ROUTE = 'POST /api/clients';
+const ROUTE = "POST /api/clients";
 const clientFields = {
-  fullName: 'full_name', firstName: 'first_name', lastName: 'last_name',
-  identityType: 'identity_type', identityNumber: 'identity_number', dateOfBirth: 'date_of_birth',
-  gender: 'gender', countryOfBirth: 'country_of_birth', nationality: 'nationality',
-  email: 'email', phoneNumber: 'phone_number', address: 'address', city: 'city', state: 'state',
-  country: 'country', postalCode: 'postal_code', employmentStatus: 'employment_status',
-  occupation: 'occupation', employerName: 'employer_name', sourceOfIncome: 'source_of_income',
-  annualIncomeBracket: 'annual_income_bracket'
+    fullName: "full_name",
+    firstName: "first_name",
+    lastName: "last_name",
+    identityType: "identity_type",
+    identityNumber: "identity_number",
+    dateOfBirth: "date_of_birth",
+    gender: "gender",
+    countryOfBirth: "country_of_birth",
+    nationality: "nationality",
+    email: "email",
+    phoneNumber: "phone_number",
+    address: "address",
+    city: "city",
+    state: "state",
+    country: "country",
+    postalCode: "postal_code",
+    employmentStatus: "employment_status",
+    occupation: "occupation",
+    employerName: "employer_name",
+    sourceOfIncome: "source_of_income",
+    annualIncomeBracket: "annual_income_bracket",
 };
 
-// shared helper to create client record
-async function createClientRecord(tx, {
-  input, agentId, assignedAgentId, verificationStatus, source,
-  onboardingJobId = null, idempotencyKey
-}) {
-  const values = Object.keys(clientFields).map(field => input[field]);
-  const columns = [...Object.values(clientFields),
-    'assigned_agent_id', 'created_by', 'verification_status', 'onboarding_job_id'];
-  values.push(assignedAgentId, agentId, verificationStatus, onboardingJobId);
-  const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
-  let clientId;
-  try {
-    const { rows } = await tx.query(`INSERT INTO clients.client
-      (${columns.join(', ')}, status)
-      VALUES (${placeholders}, 'Active') RETURNING client_id`, values);
-    clientId = rows[0].client_id;
-  } catch (error) {
-    if (shared.isUniqueViolation(error)
-      && ['client_email_unique', 'client_phone_number_unique'].includes(error.constraint)) {
-      throw new shared.AppError('DUPLICATE', 'A client already uses this email address or phone number.');
+// Creation and updates report an email/phone clash the same way.
+function duplicateContactError(error) {
+    if (
+        shared.isUniqueViolation(error) &&
+        ["client_email_unique", "client_phone_number_unique"].includes(
+            error.constraint,
+        )
+    ) {
+        return new shared.AppError(
+            "DUPLICATE",
+            "A client already uses this email address or phone number.",
+        );
     }
-    throw error;
-  }
-  // Keep identity/contact/income values out of the audit payload.
-  await shared.writeAudit(tx, {
-    crudAction: 'Create', entityId: clientId, agentId, afterValue: { source }
-  });
-  return clientId;
+    return error;
+}
+
+// shared helper to create client record
+async function createClientRecord(
+    tx,
+    {
+        input,
+        agentId,
+        assignedAgentId,
+        verificationStatus,
+        source,
+        onboardingJobId = null,
+        idempotencyKey,
+    },
+) {
+    const values = Object.keys(clientFields).map((field) => input[field]);
+    const columns = [
+        ...Object.values(clientFields),
+        "assigned_agent_id",
+        "created_by",
+        "verification_status",
+        "onboarding_job_id",
+    ];
+    values.push(assignedAgentId, agentId, verificationStatus, onboardingJobId);
+    const placeholders = values.map((_, i) => `$${i + 1}`).join(", ");
+    let clientId;
+    try {
+        const { rows } = await tx.query(
+            `INSERT INTO clients.client
+      (${columns.join(", ")}, status)
+      VALUES (${placeholders}, 'Active') RETURNING client_id`,
+            values,
+        );
+        clientId = rows[0].client_id;
+    } catch (error) {
+        throw duplicateContactError(error);
+    }
+    // Keep identity/contact/income values out of the audit payload.
+    await shared.writeAudit(tx, {
+        crudAction: "Create",
+        entityId: clientId,
+        agentId,
+        afterValue: { source },
+    });
+    return clientId;
 }
 
 async function assignedClient(tx, clientId, agentId) {
-  const { rows } = await tx.query(`SELECT status, verification_status FROM clients.client
-    WHERE client_id=$1 AND assigned_agent_id=$2 FOR SHARE`, [clientId, agentId]);
-  if (!rows[0]) throw new shared.AppError('NOT_FOUND', 'Client not found');
-  return rows[0];
+    const { rows } = await tx.query(
+        `SELECT status, verification_status FROM clients.client
+    WHERE client_id=$1 AND assigned_agent_id=$2 FOR SHARE`,
+        [clientId, agentId],
+    );
+    if (!rows[0]) throw new shared.AppError("NOT_FOUND", "Client not found");
+    return rows[0];
 }
 
 function createClients(db = shared, storage = createDocumentStorage()) {
-  async function listAssigned(agentId, { page, pageSize }) {
-    return db.withTransaction(async tx => {
-      const offset = (page - 1) * pageSize;
-      const { rows } = await tx.query(
-        `SELECT ${SUMMARY_COLUMNS}
+    async function listAssigned(agentId, { page, pageSize }) {
+        return db.withTransaction(async (tx) => {
+            const offset = (page - 1) * pageSize;
+            const { rows } = await tx.query(
+                `SELECT ${SUMMARY_COLUMNS}
          FROM clients.client
          WHERE assigned_agent_id = $1 AND status = 'Active'
          ORDER BY created_at DESC, client_id DESC
          LIMIT $2 OFFSET $3
          FOR SHARE`,
-        [agentId, pageSize, offset]
-      );
+                [agentId, pageSize, offset],
+            );
 
-      const { rows: totals } = await tx.query(
-        `SELECT COUNT(*) AS total
+            const { rows: totals } = await tx.query(
+                `SELECT COUNT(*) AS total
          FROM clients.client
          WHERE assigned_agent_id = $1 AND status = 'Active'`,
-        [agentId]
-      );
+                [agentId],
+            );
 
-      // Audit the collection read, including empty pages, without personal data.
-      // Row locks keep returned clients' assignments stable until the audit commits.
-      await shared.writeAudit(tx, {
-        crudAction: 'Read',
-        entityId: 'clients:list',
-        agentId,
-        afterValue: { page, pageSize }
-      });
+            // Audit the collection read, including empty pages, without personal data.
+            // Row locks keep returned clients' assignments stable until the audit commits.
+            await shared.writeAudit(tx, {
+                crudAction: "Read",
+                entityId: "clients:list",
+                agentId,
+                afterValue: { page, pageSize },
+            });
 
-      return {
-        items: rows,
-        page,
-        pageSize,
-        totalItems: Number(totals[0].total)
-      };
-    });
-  }
+            return {
+                items: rows,
+                page,
+                pageSize,
+                totalItems: Number(totals[0].total),
+            };
+        });
+    }
 
-  async function getAssigned(agentId, clientId) {
-    return db.withTransaction(async (tx) => {
-      const { rows } = await tx.query(
-        `SELECT ${PROFILE_COLUMNS}
+    async function getAssigned(agentId, clientId) {
+        return db.withTransaction(async (tx) => {
+            const { rows } = await tx.query(
+                `SELECT ${PROFILE_COLUMNS}
          FROM clients.client
          WHERE client_id = $1 AND assigned_agent_id = $2
          FOR SHARE`,
-        [clientId, agentId]
-      );
-      const client = rows[0];
-      if (!client) throw new shared.AppError('NOT_FOUND', 'Client not found');
+                [clientId, agentId],
+            );
+            const client = rows[0];
+            if (!client)
+                throw new shared.AppError("NOT_FOUND", "Client not found");
 
-      // Keep the assignment stable until the Read audit commits.
-      await shared.writeAudit(tx, {
-        crudAction: 'Read',
-        entityId: client.clientId,
-        agentId
-      });
-      return client;
-    });
-  }
+            // Keep the assignment stable until the Read audit commits.
+            await shared.writeAudit(tx, {
+                crudAction: "Read",
+                entityId: client.clientId,
+                agentId,
+            });
+            return client;
+        });
+    }
 
-  async function createManual({ agentId, idempotencyKey, input, file, document }) {
-    const requestHash = createHash('sha256').update(JSON.stringify({ input, document })).digest('hex');
-    const verificationStatus = 'Verified';
-    try {
-      return await db.withTransaction(async tx => {
-        // Bounded waits for concurrent submissions. The S3 operation is bounded too.
-        await tx.query("SET LOCAL lock_timeout = '5s'");
-        await tx.query("SET LOCAL statement_timeout = '20s'");
-        const claim = await tx.query(`INSERT INTO clients.command_result
+    async function updateClient({ agentId, clientId, changes }) {
+        try {
+            return await db.withTransaction(async (tx) => {
+                // Lock the row so before-values and the status check stay accurate.
+                const { rows } = await tx.query(
+                    `SELECT ${PROFILE_COLUMNS}
+         FROM clients.client
+         WHERE client_id = $1 AND assigned_agent_id = $2
+         FOR UPDATE`,
+                    [clientId, agentId],
+                );
+                const before = rows[0];
+                if (!before)
+                    throw new shared.AppError("NOT_FOUND", "Client not found");
+                if (before.status !== "Active")
+                    throw new shared.AppError(
+                        "INVALID_STATE",
+                        "A deactivated client cannot be updated.",
+                    );
+                checkClientUpdate({ ...before, ...changes }, changes);
+
+                const fields = Object.keys(changes).filter(
+                    (field) => changes[field] !== before[field],
+                );
+                if (!fields.length) return before;
+
+                let after;
+                try {
+                    const assignments = fields.map(
+                        (field, i) => `${clientFields[field]} = $${i + 2}`,
+                    );
+                    const result = await tx.query(
+                        `UPDATE clients.client SET ${assignments.join(", ")}
+         WHERE client_id = $1 RETURNING ${PROFILE_COLUMNS}`,
+                        [clientId, ...fields.map((field) => changes[field])],
+                    );
+                    after = result.rows[0];
+                } catch (error) {
+                    throw duplicateContactError(error);
+                }
+                // One Update row per changed field. Personal values are masked, so
+                // auditChanges' own diff could skip a real change; write each row here.
+                for (const field of fields) {
+                    await shared.writeAudit(tx, {
+                        crudAction: "Update",
+                        entityId: clientId,
+                        attributeName: field,
+                        beforeValue: maskAuditValue(field, before[field]),
+                        afterValue: maskAuditValue(field, after[field]),
+                        agentId,
+                    });
+                }
+                return after;
+            });
+        } catch (error) {
+            if (error instanceof shared.AppError) throw error;
+            // PostgreSQL errors can include submitted personal data; do not log them.
+            throw new shared.AppError(
+                "DEPENDENCY_UNAVAILABLE",
+                "The update could not be confirmed. Reload the client and try again.",
+            );
+        }
+    }
+
+    async function createManual({
+        agentId,
+        idempotencyKey,
+        input,
+        file,
+        document,
+    }) {
+        const requestHash = createHash("sha256")
+            .update(JSON.stringify({ input, document }))
+            .digest("hex");
+        const verificationStatus = "Verified";
+        try {
+            return await db.withTransaction(async (tx) => {
+                // Bounded waits for concurrent submissions. The S3 operation is bounded too.
+                await tx.query("SET LOCAL lock_timeout = '5s'");
+                await tx.query("SET LOCAL statement_timeout = '20s'");
+                const claim = await tx.query(
+                    `INSERT INTO clients.command_result
           (actor_id, route, key_value, request_hash) VALUES ($1,$2,$3,$4)
           ON CONFLICT (actor_id, route, key_value) DO NOTHING RETURNING key_value`,
-        [agentId, ROUTE, idempotencyKey, requestHash]);
+                    [agentId, ROUTE, idempotencyKey, requestHash],
+                );
 
-        if (!claim.rowCount) {
-          const { rows } = await tx.query(`SELECT request_hash, response_body
+                if (!claim.rowCount) {
+                    const { rows } = await tx.query(
+                        `SELECT request_hash, response_body
             FROM clients.command_result WHERE actor_id=$1 AND route=$2 AND key_value=$3`,
-          [agentId, ROUTE, idempotencyKey]);
-          const previous = rows[0];
-          if (previous?.request_hash !== requestHash) {
-            throw new shared.AppError('IDEMPOTENCY_CONFLICT', 'This submission key was used with different details or a different file.');
-          }
-          if (!previous.response_body) throw new shared.AppError('DEPENDENCY_UNAVAILABLE', 'This submission is still being processed. Retry it.');
-          // Replaying a saved result must not restore access after reassignment.
-          const allowed = await tx.query(`SELECT client_id FROM clients.client
+                        [agentId, ROUTE, idempotencyKey],
+                    );
+                    const previous = rows[0];
+                    if (previous?.request_hash !== requestHash) {
+                        throw new shared.AppError(
+                            "IDEMPOTENCY_CONFLICT",
+                            "This submission key was used with different details or a different file.",
+                        );
+                    }
+                    if (!previous.response_body)
+                        throw new shared.AppError(
+                            "DEPENDENCY_UNAVAILABLE",
+                            "This submission is still being processed. Retry it.",
+                        );
+                    // Replaying a saved result must not restore access after reassignment.
+                    const allowed = await tx.query(
+                        `SELECT client_id FROM clients.client
             WHERE client_id=$1 AND assigned_agent_id=$2 FOR SHARE`,
-          [previous.response_body.clientId, agentId]);
-          if (!allowed.rowCount) throw new shared.AppError('NOT_FOUND', 'Client not found');
-          return previous.response_body;
+                        [previous.response_body.clientId, agentId],
+                    );
+                    if (!allowed.rowCount)
+                        throw new shared.AppError(
+                            "NOT_FOUND",
+                            "Client not found",
+                        );
+                    return previous.response_body;
+                }
+
+                // Insert first to catch unique email/phone conflicts before uploading.
+                // Nothing is visible outside this transaction until all work commits.
+                const clientId = await createClientRecord(tx, {
+                    input,
+                    agentId,
+                    assignedAgentId: agentId,
+                    verificationStatus,
+                    source: "ManualUpload",
+                });
+                const objectKey = `manual/${agentId}/${idempotencyKey}/${requestHash}.${document.extension}`;
+                const stored = await storage.ensureUploaded({
+                    objectKey,
+                    bytes: file.buffer,
+                    document,
+                });
+                const documentId = await createDocumentRecord(tx, {
+                    clientId,
+                    identityType: input.identityType,
+                    expiryDate: input.expiryDate,
+                    stored,
+                    document,
+                    agentId,
+                });
+                const result = { clientId, documentId, verificationStatus };
+                await tx.query(
+                    `UPDATE clients.command_result SET response_status=201, response_body=$4
+          WHERE actor_id=$1 AND route=$2 AND key_value=$3`,
+                    [agentId, ROUTE, idempotencyKey, result],
+                );
+                return result;
+            });
+        } catch (error) {
+            // Never delete the S3 object here: COMMIT may have succeeded even when its
+            // acknowledgement was lost. A retry reuses the same immutable object key.
+            if (error instanceof shared.AppError) throw error;
+            // PostgreSQL errors can include submitted personal data; do not log them.
+            throw new shared.AppError(
+                "DEPENDENCY_UNAVAILABLE",
+                "Client creation could not be confirmed. Retry the same submission.",
+            );
         }
-
-        // Insert first to catch unique email/phone conflicts before uploading.
-        // Nothing is visible outside this transaction until all work commits.
-        const clientId = await createClientRecord(tx, {
-          input, agentId, assignedAgentId: agentId, verificationStatus,
-          source: 'ManualUpload'
-        });
-        const objectKey = `manual/${agentId}/${idempotencyKey}/${requestHash}.${document.extension}`;
-        const stored = await storage.ensureUploaded({ objectKey, bytes: file.buffer, document });
-        const documentId = await createDocumentRecord(tx, {
-          clientId, identityType: input.identityType, expiryDate: input.expiryDate,
-          stored, document, agentId
-        });
-        const result = { clientId, documentId, verificationStatus };
-        await tx.query(`UPDATE clients.command_result SET response_status=201, response_body=$4
-          WHERE actor_id=$1 AND route=$2 AND key_value=$3`, [agentId, ROUTE, idempotencyKey, result]);
-        return result;
-      });
-    } catch (error) {
-      // Never delete the S3 object here: COMMIT may have succeeded even when its
-      // acknowledgement was lost. A retry reuses the same immutable object key.
-      if (error instanceof shared.AppError) throw error;
-      // PostgreSQL errors can include submitted personal data; do not log them.
-      throw new shared.AppError('DEPENDENCY_UNAVAILABLE', 'Client creation could not be confirmed. Retry the same submission.');
     }
-  }
 
-  async function createAccount({ clientId, agentId, input, idempotencyKey }) {
-    // Route includes the client so a retry key is scoped to both actor and client.
-    const route = `POST /api/clients/${clientId}/accounts`;
-    const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    try {
-      return await db.withTransaction(async tx => {
-        await tx.query("SET LOCAL lock_timeout = '5s'");
-        await tx.query("SET LOCAL statement_timeout = '20s'");
-        const claim = await tx.query(`INSERT INTO clients.command_result
+    async function createAccount({ clientId, agentId, input, idempotencyKey }) {
+        // Route includes the client so a retry key is scoped to both actor and client.
+        const route = `POST /api/clients/${clientId}/accounts`;
+        const hash = createHash("sha256")
+            .update(JSON.stringify(input))
+            .digest("hex");
+        try {
+            return await db.withTransaction(async (tx) => {
+                await tx.query("SET LOCAL lock_timeout = '5s'");
+                await tx.query("SET LOCAL statement_timeout = '20s'");
+                const claim = await tx.query(
+                    `INSERT INTO clients.command_result
           (actor_id, route, key_value, request_hash) VALUES ($1,$2,$3,$4)
           ON CONFLICT (actor_id, route, key_value) DO NOTHING RETURNING key_value`,
-        [agentId, route, idempotencyKey, hash]);
-        // Recheck ownership even when returning an already committed result.
-        const client = await assignedClient(tx, clientId, agentId);
-        if (!claim.rowCount) {
-          const { rows } = await tx.query(`SELECT request_hash, response_body FROM clients.command_result
-            WHERE actor_id=$1 AND route=$2 AND key_value=$3`, [agentId, route, idempotencyKey]);
-          const previous = rows[0];
-          if (previous?.request_hash !== hash) throw new shared.AppError('IDEMPOTENCY_CONFLICT', 'This submission key was used with different account details.');
-          if (!previous.response_body) throw new shared.AppError('DEPENDENCY_UNAVAILABLE', 'Account creation is still being processed. Retry the same submission.');
-          await shared.writeAudit(tx, { crudAction: 'Read', entityId: previous.response_body.accountId, agentId });
-          return previous.response_body;
-        }
-        if (client.status !== 'Active') throw new shared.AppError('INVALID_STATE', 'Accounts cannot be opened for a deactivated client.');
-        if (client.verification_status !== 'Verified') throw new shared.AppError('INVALID_STATE', 'Verify the client before opening an account.');
+                    [agentId, route, idempotencyKey, hash],
+                );
+                // Recheck ownership even when returning an already committed result.
+                const client = await assignedClient(tx, clientId, agentId);
+                if (!claim.rowCount) {
+                    const { rows } = await tx.query(
+                        `SELECT request_hash, response_body FROM clients.command_result
+            WHERE actor_id=$1 AND route=$2 AND key_value=$3`,
+                        [agentId, route, idempotencyKey],
+                    );
+                    const previous = rows[0];
+                    if (previous?.request_hash !== hash)
+                        throw new shared.AppError(
+                            "IDEMPOTENCY_CONFLICT",
+                            "This submission key was used with different account details.",
+                        );
+                    if (!previous.response_body)
+                        throw new shared.AppError(
+                            "DEPENDENCY_UNAVAILABLE",
+                            "Account creation is still being processed. Retry the same submission.",
+                        );
+                    await shared.writeAudit(tx, {
+                        crudAction: "Read",
+                        entityId: previous.response_body.accountId,
+                        agentId,
+                    });
+                    return previous.response_body;
+                }
+                if (client.status !== "Active")
+                    throw new shared.AppError(
+                        "INVALID_STATE",
+                        "Accounts cannot be opened for a deactivated client.",
+                    );
+                if (client.verification_status !== "Verified")
+                    throw new shared.AppError(
+                        "INVALID_STATE",
+                        "Verify the client before opening an account.",
+                    );
 
-        const { rows } = await tx.query(`INSERT INTO clients.account
+                const { rows } = await tx.query(
+                    `INSERT INTO clients.account
           (client_id, account_type, currency, branch_id, created_by) VALUES ($1,$2,$3,$4,$5)
-          RETURNING ${ACCOUNT_COLUMNS}`, [clientId, input.type, input.currency, input.branchId, agentId]);
-        // Normalize dates before saving so first responses and retries are identical.
-        const account = { ...rows[0], openedAt: new Date(rows[0].openedAt).toISOString() };
-        await shared.writeAudit(tx, { crudAction: 'Create', entityId: account.accountId, agentId,
-          afterValue: { entityType: 'Account', clientId } });
-        await tx.query(`UPDATE clients.command_result SET response_status=201, response_body=$4
-          WHERE actor_id=$1 AND route=$2 AND key_value=$3`, [agentId, route, idempotencyKey, account]);
-        return account;
-      });
-    } catch (error) {
-      if (error instanceof shared.AppError) throw error;
-      throw new shared.AppError('DEPENDENCY_UNAVAILABLE', 'Account creation could not be confirmed. Retry the same submission.');
+          RETURNING ${ACCOUNT_COLUMNS}`,
+                    [
+                        clientId,
+                        input.type,
+                        input.currency,
+                        input.branchId,
+                        agentId,
+                    ],
+                );
+                // Normalize dates before saving so first responses and retries are identical.
+                const account = {
+                    ...rows[0],
+                    openedAt: new Date(rows[0].openedAt).toISOString(),
+                };
+                await shared.writeAudit(tx, {
+                    crudAction: "Create",
+                    entityId: account.accountId,
+                    agentId,
+                    afterValue: { entityType: "Account", clientId },
+                });
+                await tx.query(
+                    `UPDATE clients.command_result SET response_status=201, response_body=$4
+          WHERE actor_id=$1 AND route=$2 AND key_value=$3`,
+                    [agentId, route, idempotencyKey, account],
+                );
+                return account;
+            });
+        } catch (error) {
+            if (error instanceof shared.AppError) throw error;
+            throw new shared.AppError(
+                "DEPENDENCY_UNAVAILABLE",
+                "Account creation could not be confirmed. Retry the same submission.",
+            );
+        }
     }
-  }
 
-  async function listAccounts({ clientId, agentId }) {
-    return db.withTransaction(async tx => {
-      await assignedClient(tx, clientId, agentId);
-      const { rows } = await tx.query(`SELECT ${ACCOUNT_COLUMNS} FROM clients.account
-        WHERE client_id=$1 ORDER BY opened_at DESC, account_id DESC`, [clientId]);
-      await shared.writeAudit(tx, { crudAction: 'Read', entityId: clientId, agentId,
-        afterValue: { entityType: 'AccountList' } });
-      return { items: rows };
-    });
-  }
-  return { listAssigned, getAssigned, createManual, createAccount, listAccounts };
+    async function listAccounts({ clientId, agentId }) {
+        return db.withTransaction(async (tx) => {
+            await assignedClient(tx, clientId, agentId);
+            const { rows } = await tx.query(
+                `SELECT ${ACCOUNT_COLUMNS} FROM clients.account
+        WHERE client_id=$1 ORDER BY opened_at DESC, account_id DESC`,
+                [clientId],
+            );
+            await shared.writeAudit(tx, {
+                crudAction: "Read",
+                entityId: clientId,
+                agentId,
+                afterValue: { entityType: "AccountList" },
+            });
+            return { items: rows };
+        });
+    }
+    return {
+        listAssigned,
+        getAssigned,
+        updateClient,
+        createManual,
+        createAccount,
+        listAccounts,
+    };
 }
 
 module.exports = { createClients, createClientRecord };

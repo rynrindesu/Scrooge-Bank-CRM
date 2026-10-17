@@ -155,7 +155,7 @@ export async function authenticatedGet(
     return result;
 }
 // JSON mutations to another service reuse the in-memory session and refresh flow.
-export async function authenticatedPost(baseUrl, path, body, key, { signal } = {}) {
+async function authenticatedJson(baseUrl, path, method, body, headers, signal) {
     const version = sessionVersion;
     signal?.throwIfAborted();
     if (refreshPromise) await refreshPromise;
@@ -163,9 +163,15 @@ export async function authenticatedPost(baseUrl, path, body, key, { signal } = {
     if (Date.now() >= expiresAt) await refreshSession();
     signal?.throwIfAborted();
     if (version !== sessionVersion) throw Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 });
-    const result = await request(path, 'POST', body, { 'Idempotency-Key': key }, { baseUrl, signal });
+    const result = await request(path, method, body, headers, { baseUrl, signal });
     if (version !== sessionVersion) throw Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 });
     return result;
+}
+export function authenticatedPost(baseUrl, path, body, key, { signal } = {}) {
+    return authenticatedJson(baseUrl, path, 'POST', body, { 'Idempotency-Key': key }, signal);
+}
+export function authenticatedPut(baseUrl, path, body, { signal } = {}) {
+    return authenticatedJson(baseUrl, path, 'PUT', body, {}, signal);
 }
 
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

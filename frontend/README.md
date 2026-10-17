@@ -103,8 +103,9 @@ the current backend only accepts Agents.
   It uses `POST /api/clients` and opens the saved profile only after a confirmed
   response. The Agent must review the details and any attached document before submitting.
 - Accounts, automated onboarding, document viewing, goals, interactions, tasks,
-  transactions, case summaries and churn risk retain placeholders. Review, Edit
-  and Delete remain disabled. Unavailable counts are dashes, not fabricated zeroes.
+  transactions, case summaries and churn risk retain placeholders. Review and
+  Delete remain disabled. Unavailable counts are dashes, not fabricated zeroes.
+- Edit (Agents, Active clients only) opens `src/EditClientForm.tsx`; see below.
 - Empty, loading, retry, inaccessible-profile and expired-session states are
   explicit. Navigation cancels requests and ignores late responses. Returning
   to the list reloads current assignment rather than reusing a cached profile.
@@ -156,6 +157,18 @@ client 404, expired session 401, Admin placeholder with no API call, and leaving
 a slow profile request without displaying its late result. Existing API/auth
 tests verify token reuse, refresh, cancellation and late-session rejection.
 Live Cognito-to-local-backend operation still requires a configured environment.
+
+### Editing a client
+
+Edit opens `EditClientForm.tsx`, prefilled from the loaded profile. It shares its
+fields and client-side rules with the create form through `ClientFields.tsx`. Client
+ID, assigned agent, status and verification are shown read-only, and the identity
+type and number cannot be changed; document upload is not part of editing. Save is
+enabled once something changes and sends only the changed fields (computed in
+`src/client-edit.js`) with `PUT /api/clients/:clientId`. On success the profile
+reloads from the API; Cancel discards the changes. Validation issues appear under
+their fields, a duplicate email/phone message appears on both contact fields, and
+other 400/409 messages appear at the top of the form.
 
 ### Manual client creation
 

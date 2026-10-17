@@ -184,6 +184,30 @@ after the client has been reassigned returns 404. Duplicate email/phone returns
 409; validation returns 400; unconfirmed upload/database outcomes return 503.
 Retry an uncertain response with the same key, details and file.
 
+### Client updates
+
+`PUT /api/clients/:clientId` accepts JSON containing only the fields being changed.
+Only the client's currently assigned Agent may call it; another Agent's client returns
+404 and Admins get 403. Editable fields are the profile fields from creation except
+`identityType`, `identityNumber` and `expiryDate`, which stay tied to the uploaded
+document. Sending a read-only field (`clientId`, `assignedAgentId`, `status`,
+`verificationStatus`, `deactivationReason`, identity fields, timestamps) returns 400
+"This field cannot be changed."; unknown fields and an empty body also return 400.
+
+Each submitted field uses the creation rules and normalization. Rules that depend
+on other fields (postal code for the country, occupation/employer for employed
+clients, nationality for passports) are checked against the stored client merged with
+the changes. A deactivated client returns 409 `INVALID_STATE`; an email/phone clash
+returns 409 `DUPLICATE` with the creation message.
+
+The client row is locked, updated and audited in one transaction. Each changed field
+writes one `Update` audit row with `attributeName` and before/after values. Personal
+values are masked in audit rows (`fullName`, `firstName`, `lastName`, `address` keep
+their first character, `email` its first character and domain, `phoneNumber` its last
+four digits; `dateOfBirth` and `postalCode` are hidden). Employment and income
+values are recorded as-is. A request that changes nothing returns 200 with the
+client and writes no audit rows. Success returns 200 with the updated profile.
+
 ### Account creation and listing
 
 `POST /api/clients/:clientId/accounts` accepts JSON and an `Idempotency-Key` UUID

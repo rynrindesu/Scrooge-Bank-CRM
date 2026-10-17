@@ -1,4 +1,4 @@
-import { authenticatedGet, authenticatedUpload, authenticatedPost } from './users.js';
+import { authenticatedGet, authenticatedUpload, authenticatedPost, authenticatedPut } from './users.js';
 
 const base = (
     import.meta.env?.VITE_CLIENT_API_URL
@@ -35,6 +35,11 @@ export function getClient(clientId, { signal } = {}) {
         `/api/clients/${encodeURIComponent(clientId)}`,
         { signal }
     );
+}
+
+// Sends only the changed fields; the API rejects read-only ones.
+export function updateClient(clientId, changes, { signal } = {}) {
+    return authenticatedPut(base, `/api/clients/${encodeURIComponent(clientId)}`, changes, { signal });
 }
 
 export async function createClient(input, file, key, { signal } = {}) {

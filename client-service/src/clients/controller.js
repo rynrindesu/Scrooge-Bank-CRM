@@ -1,52 +1,100 @@
-'use strict';
+"use strict";
 
-const { invalid, clientIdParameter, pagination } = require('../validation/params');
-const { submissionKey } = require('../middleware/idempotency');
-const { validateClientInput, validateAccountInput } = require('./validation');
-const { validateDocument } = require('../documents/service');
+const {
+    invalid,
+    clientIdParameter,
+    pagination,
+} = require("../validation/params");
+const { submissionKey } = require("../middleware/idempotency");
+const {
+    validateClientInput,
+    validateClientUpdate,
+    validateAccountInput,
+} = require("./validation");
+const { validateDocument } = require("../documents/service");
 
 function createClientsController(service) {
-  async function list(req, res) {
-    const paging = pagination(req.query);
-    res.json(await service.listAssigned(req.user.userId, paging));
-  }
-
-  async function get(req, res) {
-    const clientId = clientIdParameter(req.params.clientId);
-    res.json(await service.getAssigned(req.user.userId, clientId));
-  }
-
-  async function listAccounts(req, res) {
-    if (Object.keys(req.query).length) invalid('query', 'Query parameters are not accepted.');
-    const clientId = clientIdParameter(req.params.clientId).toLowerCase();
-    res.json(await service.listAccounts({ clientId, agentId: req.user.userId }));
-  }
-
-  async function createAccount(req, res) {
-    if (Object.keys(req.query).length) invalid('query', 'Query parameters are not accepted.');
-    if (!req.is('application/json')) invalid('payload', 'Submit account details as application/json.');
-    const clientId = clientIdParameter(req.params.clientId).toLowerCase();
-    const idempotencyKey = submissionKey(req.get('Idempotency-Key'));
-    const input = validateAccountInput(req.body);
-    res.status(201).json(await service.createAccount({ clientId, agentId: req.user.userId, input, idempotencyKey }));
-  }
-
-  async function create(req, res) {
-    if (Object.keys(req.query).length) invalid('query', 'Query parameters are not accepted.');
-    if (Object.keys(req.body || {}).some(field => field !== 'payload') || typeof req.body?.payload !== 'string') {
-      invalid('payload', 'Provide one JSON client payload.');
+    async function list(req, res) {
+        const paging = pagination(req.query);
+        res.json(await service.listAssigned(req.user.userId, paging));
     }
-    let raw;
-    try { raw = JSON.parse(req.body.payload); }
-    catch { invalid('payload', 'Client details must be valid JSON.'); }
-    const document = validateDocument(req.file);
-    const input = validateClientInput(raw);
-    const result = await service.createManual({ agentId: req.user.userId,
-      idempotencyKey: req.submissionKey, input, file: req.file, document });
-    res.status(201).json(result);
-  }
 
-  return { list, get, create, listAccounts, createAccount };
+    async function get(req, res) {
+        const clientId = clientIdParameter(req.params.clientId);
+        res.json(await service.getAssigned(req.user.userId, clientId));
+    }
+
+    async function update(req, res) {
+        if (Object.keys(req.query).length)
+            invalid("query", "Query parameters are not accepted.");
+        if (!req.is("application/json"))
+            invalid("payload", "Submit client details as application/json.");
+        const clientId = clientIdParameter(req.params.clientId).toLowerCase();
+        const changes = validateClientUpdate(req.body);
+        res.json(
+            await service.updateClient({
+                agentId: req.user.userId,
+                clientId,
+                changes,
+            }),
+        );
+    }
+
+    async function listAccounts(req, res) {
+        if (Object.keys(req.query).length)
+            invalid("query", "Query parameters are not accepted.");
+        const clientId = clientIdParameter(req.params.clientId).toLowerCase();
+        res.json(
+            await service.listAccounts({ clientId, agentId: req.user.userId }),
+        );
+    }
+
+    async function createAccount(req, res) {
+        if (Object.keys(req.query).length)
+            invalid("query", "Query parameters are not accepted.");
+        if (!req.is("application/json"))
+            invalid("payload", "Submit account details as application/json.");
+        const clientId = clientIdParameter(req.params.clientId).toLowerCase();
+        const idempotencyKey = submissionKey(req.get("Idempotency-Key"));
+        const input = validateAccountInput(req.body);
+        res.status(201).json(
+            await service.createAccount({
+                clientId,
+                agentId: req.user.userId,
+                input,
+                idempotencyKey,
+            }),
+        );
+    }
+
+    async function create(req, res) {
+        if (Object.keys(req.query).length)
+            invalid("query", "Query parameters are not accepted.");
+        if (
+            Object.keys(req.body || {}).some((field) => field !== "payload") ||
+            typeof req.body?.payload !== "string"
+        ) {
+            invalid("payload", "Provide one JSON client payload.");
+        }
+        let raw;
+        try {
+            raw = JSON.parse(req.body.payload);
+        } catch {
+            invalid("payload", "Client details must be valid JSON.");
+        }
+        const document = validateDocument(req.file);
+        const input = validateClientInput(raw);
+        const result = await service.createManual({
+            agentId: req.user.userId,
+            idempotencyKey: req.submissionKey,
+            input,
+            file: req.file,
+            document,
+        });
+        res.status(201).json(result);
+    }
+
+    return { list, get, update, create, listAccounts, createAccount };
 }
 
 module.exports = { createClientsController };

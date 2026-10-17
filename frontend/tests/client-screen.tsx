@@ -27,7 +27,16 @@ function Fixture() {
     const completed = new Map<string, any>()
     const accounts = new Map<string, any>()
     const accountResults = new Map<string, any>()
+    const edits = new Map<string, any>()
     return {
+    async updateClient(clientId: string, changes: Record<string, string>) {
+      setCalls(previous => [...previous, `UPDATE ${Object.keys(changes).join(',')}`])
+      await delay(300)
+      if (scenario === 'duplicate update') throw Object.assign(new Error('A client already uses this email address or phone number.'), { status: 409, code: 'DUPLICATE' })
+      if (scenario === 'validation error') throw Object.assign(new Error('Check the highlighted fields.'), { status: 400, code: 'VALIDATION_FAILED', details: [{ field: 'email', issue: 'Enter a valid email address.' }] })
+      edits.set(clientId, { ...edits.get(clientId), ...changes })
+      return { clientId, ...changes }
+    },
     async createClient(input: Record<string, any>, _file: File | null, key: string) {
       if (!_file) throw Object.assign(new Error('Select an identity document.'), { status: 400 })
       setCalls(previous => [...previous, `CREATE key=${key}`])
@@ -73,12 +82,12 @@ function Fixture() {
       await delay(scenario === 'slow' ? 1800 : 120)
       if (scenario === 'profile error') throw new Error('fixture audit failure')
       if (scenario === 'reassigned') throw Object.assign(new Error('not found'), { status: 404 })
-      if (created.has(clientId)) return created.get(clientId)
+      if (created.has(clientId)) return { ...created.get(clientId), ...edits.get(clientId) }
       return { ...clients.find(client => client.clientId === clientId), firstName: null, lastName: null,
         dateOfBirth: '1990-01-02', gender: 'Prefer not to say', countryOfBirth: null, nationality: null,
         address: '123 Example Road', city: 'Singapore', state: 'Singapore', country: 'Singapore', postalCode: '123456',
         employmentStatus: 'Student', occupation: null, employerName: null, sourceOfIncome: 'Family Support',
-        annualIncomeBracket: 'Below SGD 30,000', identityType: 'NRIC', identityNumber: 'TEST-ONLY' }
+        annualIncomeBracket: 'Below SGD 30,000', identityType: 'NRIC', identityNumber: 'TEST-ONLY', ...edits.get(clientId) }
     }
   } }, [scenario])
 
@@ -87,7 +96,7 @@ function Fixture() {
     <div className="border-b border-amber p-3 text-xs space-y-2">
       <p>SCREEN TEST · Synthetic fixtures only · No backend or AWS calls</p>
       <label>Scenario <select aria-label="Scenario" value={scenario} className="bg-panel border border-line p-1" onChange={event => { setScenario(event.target.value); setVersion(value => value + 1); setCalls([]) }}>
-        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response'].map(value => <option key={value}>{value}</option>)}
+        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response', 'duplicate update'].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <button className="ml-4 underline" onClick={() => { setVersion(value => value + 1); setCalls([]) }}>Reset screen</button>
       <output className="block" aria-label="Request trace">{calls.join(' | ') || 'No requests'}</output>
