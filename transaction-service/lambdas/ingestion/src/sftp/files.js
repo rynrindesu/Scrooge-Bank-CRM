@@ -35,7 +35,7 @@ function fileDateFromName(name) {
  * here, so the next run picks it up.
  *
  * @param {Array<{ name: string, type: string }>} entries  as returned by ssh2-sftp-client list()
- * @returns {Array<{ name: string, fileDate: string }>}  fileDate is YYYY-MM-DD (UTC)
+ * @returns {Array<{ name: string, fileDate: string }>}  fileDate is YYYY-MM-DD (the Singapore date the file covers)
  */
 function selectTransactionFiles(entries) {
     return entries

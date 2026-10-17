@@ -66,7 +66,7 @@ const MIXED_REJECTIONS = [
     { row: 5, transactionId: mixedId(5), reasons: [AMOUNT_REASON] },
     { row: 6, transactionId: mixedId(6), reasons: ["amount: must be greater than zero"] },
     { row: 7, transactionId: mixedId(7), reasons: ["date: must be a UTC timestamp like 2026-10-04T08:30:00Z"] },
-    { row: 8, transactionId: mixedId(8), reasons: ["date: must fall on the date in the file name (UTC)"] },
+    { row: 8, transactionId: mixedId(8), reasons: ["date: must fall on the date in the file name (Singapore time)"] },
     { row: 9, transactionId: mixedId(9), reasons: ["accountId: is required"] },
     { row: 10, transactionId: mixedId(1), reasons: ["transactionId: appears earlier in this file"] },
     { row: 11, transactionId: null, reasons: ["row: expected 7 fields but found 3"] },
@@ -323,7 +323,7 @@ test("the re-published copy is rejected row by row because its dates are on the 
     assert.equal(result.accepted.length, 0);
     assert.deepEqual(
         result.rejected.map((r) => r.reasons),
-        Array(3).fill(["date: must fall on the date in the file name (UTC)"]),
+        Array(3).fill(["date: must fall on the date in the file name (Singapore time)"]),
     );
 });
 

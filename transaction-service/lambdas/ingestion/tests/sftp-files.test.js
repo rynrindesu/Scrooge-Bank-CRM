@@ -67,7 +67,7 @@ test("orders correctly across month and year boundaries", () => {
     ]);
 });
 
-test("returns each file's name and UTC date", () => {
+test("returns each file's name and the date in it", () => {
     assert.deepEqual(selectTransactionFiles([file("transactions_20261004.csv")]), [
         { name: "transactions_20261004.csv", fileDate: "2026-10-04" },
     ]);
