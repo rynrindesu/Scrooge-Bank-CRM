@@ -11,6 +11,7 @@ A logistic regression that estimates how likely a client is to **leave the bank 
 | `data/training.csv` | The training table (committed; the raw simulation is not) |
 | `../lambdas/scoring/src/model/features.js` | The one feature implementation, shared by training and the Lambda |
 | `../lambdas/scoring/src/model/score.js` | `scoreClient()`: riskScore, riskLevel, topFactors |
+| `../lambdas/scoring/src/complaints/` | `getComplaintCounts()`: complaint counts from a stub fixture or interaction-service (not used by the model yet, see below) |
 
 ## The data is synthetic
 
@@ -48,7 +49,19 @@ All features are computed over the 90 whole Singapore days before the scoring da
 
 `net_flow_trend` stands in for the spec's "balance trend", because the data has transactions, not balances. The ±3 cap exists because a client with almost no deposits would otherwise reach values in the thousands from a single withdrawal.
 
-**Complaint count is not in this version.** Interaction-service doesn't exist yet. Adding the feature later means retraining and a new `modelVersion` (see below).
+### Complaint count: wired in, not yet used
+
+The ticket's fifth feature, `complaint_count_90d`, is computed but **not used by `churn-lr-v1`**. Complaints come from interaction-service, which doesn't exist yet, and training on made-up complaint numbers would only teach the model a pattern we invented.
+
+What is in place:
+
+- `computeFeatures(transactions, activeAccountIds, complaintCount, asOfDate)` takes the count and returns it as `complaint_count_90d`. Scoring ignores it, because it isn't in the model's `features`.
+- `getComplaintCounts(clientIds, { asOfDate })` in `../lambdas/scoring/src/complaints/` returns `{ clientId: count }`, with 0 for clients with no complaints. `COMPLAINT_SOURCE` picks the source:
+  - `stub` reads `../lambdas/scoring/fixtures/complaint-counts.json` (or `COMPLAINTS_FIXTURE_PATH`): synthetic counts for the mock bank's 20 clients.
+  - `api` calls interaction-service with `callService()`: `POST {INTERACTION_SERVICE_URL}/api/complaints/counts` with `{ clientIds, from, to }`, the same 90-day window as the other features. This contract is a proposal until interaction-service exists; only `buildRequest()` and `parseCountsResponse()` change if it differs.
+- `build-dataset.js` passes 0, since the simulation has no complaints.
+
+To start using complaints: give `simulate.py` complaint histories (or use real ones), pass them in `build-dataset.js`, add `COMPLAINT_FEATURE` to `FEATURES` in `features.js` and in `train.py`, retrain, and bump to `churn-lr-v2`. `score.js` already has the label "Recent complaints".
 
 ## Results
 

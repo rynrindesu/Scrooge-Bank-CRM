@@ -1,8 +1,8 @@
 "use strict";
 /**
  * Sanity check (IDT-109): scores the mock bank's real 20 fixture clients with the trained model,
- * using the live code path (features.js + score.js), and shows the result next to each client's
- * behaviour type. Run it after training to see what the demo will show.
+ * using the live code path (the complaint stub, features.js and score.js), and shows the result next
+ * to each client's behaviour type. Run it after training to see what the demo will show.
  *
  *   npm run backfill --workspace @crm/mock-core-banking        # 90 days into local-outbound
  *   node scoring-service/model/check-live.js [--as-of YYYY-MM-DD] [--dir <folder>]
@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { computeFeatures } = require("../lambdas/scoring/src/model/features");
 const { scoreClient } = require("../lambdas/scoring/src/model/score");
+const { createComplaintSource } = require("../lambdas/scoring/src/complaints");
 
 const REPO = path.join(__dirname, "..", "..");
 
@@ -23,7 +24,7 @@ function arg(name, fallback) {
     return i === -1 ? fallback : process.argv[i + 1];
 }
 
-function main() {
+async function main() {
     const dir = path.resolve(arg("--dir", path.join(REPO, "mock-core-banking", "local-outbound")));
     const accounts = JSON.parse(fs.readFileSync(path.join(REPO, "mock-core-banking", "fixtures", "accounts.json"), "utf8"));
     const files = fs.readdirSync(dir).filter((f) => /^transactions_\d{8}\.csv$/.test(f)).sort();
@@ -54,16 +55,23 @@ function main() {
     }
 
     console.log(`as of ${asOf} (${files.length} daily files from ${dir})\n`);
-    console.log("client    behaviour  level     score  top factors");
+    // The stub fixture's synthetic counts, through the same interface the Lambda will use.
+    const getComplaintCounts = createComplaintSource({ mode: "stub", logger: { info() {}, error: console.error } });
+    const complaints = await getComplaintCounts([...clients.keys()], { asOfDate: asOf });
+
+    console.log("client    behaviour  complaints  level     score  top factors");
     const order = ["active", "failing", "declining", "dormant"];
     const rows = [...clients].sort((a, b) => order.indexOf(a[1].behaviour) - order.indexOf(b[1].behaviour));
     for (const [clientId, c] of rows) {
-        const features = computeFeatures(byClient.get(clientId) || [], c.active, asOf);
+        const features = computeFeatures(byClient.get(clientId) || [], c.active, complaints[clientId.toLowerCase()], asOf);
         const s = scoreClient(features);
         const score = s.riskScore === null ? "-" : s.riskScore.toFixed(3);
-        console.log(`${clientId.slice(0, 8)}  ${c.behaviour.padEnd(9)}  ${s.riskLevel.padEnd(8)}  ${score.padStart(5)}  ` +
+        console.log(`${clientId.slice(0, 8)}  ${c.behaviour.padEnd(9)}  ${String(complaints[clientId.toLowerCase()]).padStart(10)}  ${s.riskLevel.padEnd(8)}  ${score.padStart(5)}  ` +
             s.topFactors.map((f) => f.label).join("; "));
     }
 }
 
-main();
+main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});

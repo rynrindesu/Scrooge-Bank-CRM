@@ -50,7 +50,8 @@ function snapshotRows(client, accountIds, transactions, meta) {
     const last = addDays(meta.end, -HORIZON_DAYS + 1);
     for (let asOf = first; asOf <= last; asOf = addDays(asOf, SNAPSHOT_EVERY_DAYS)) {
         if (client.churnDate && asOf >= client.churnDate) break;
-        const features = computeFeatures(transactions, accountIds, asOf);
+        // No complaint history is simulated yet, so 0; churn-lr-v1 doesn't use the feature.
+        const features = computeFeatures(transactions, accountIds, 0, asOf);
         const label = client.churnDate && daysBetween(asOf, client.churnDate) <= HORIZON_DAYS ? 1 : 0;
         rows.push([client.clientId, asOf, label, ...FEATURES.map((f) => String(features[f]))]);
     }

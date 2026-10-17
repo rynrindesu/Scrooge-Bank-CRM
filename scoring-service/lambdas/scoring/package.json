@@ -1,7 +1,7 @@
 {
   "name": "crm-scoring",
   "version": "1.0.0",
-  "description": "crm-scoring Lambda (scoring-service, Feature 4). For now only the churn model's feature and scoring modules (IDT-109); the handler comes later.",
+  "description": "crm-scoring Lambda (scoring-service, Feature 4). For now the churn model's feature and scoring modules and the complaint-count source (IDT-109); the handler comes later.",
   "private": true,
   "scripts": {
     "test": "node --test \"tests/**/*.test.js\""

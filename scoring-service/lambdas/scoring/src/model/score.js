@@ -4,7 +4,9 @@
  *
  *   scoreClient(features) -> { riskScore, riskLevel, topFactors, modelVersion }
  *
- *   features     the object from computeFeatures(), or null for a client with no active accounts
+ *   features     the object from computeFeatures(), or null for a client with no active accounts.
+ *                Only the model's own features are read; anything else (such as complaint_count_90d
+ *                under churn-lr-v1) is ignored.
  *   riskScore    model probability 0-1 (null when Unscored)
  *   riskLevel    "Low" | "Med" | "High", or "Unscored" when features is null
  *   topFactors   up to 3 features pushing this client's score up the most, largest first:
@@ -25,6 +27,7 @@ const FACTOR_LABELS = Object.freeze({
     txn_frequency_trend: "Fewer transactions than usual",
     net_flow_trend: "More money going out than coming in",
     failed_txn_rate: "Many failed transactions",
+    complaint_count_90d: "Recent complaints", // used once a model is trained with complaints
 });
 const TOP_FACTORS = 3;
 

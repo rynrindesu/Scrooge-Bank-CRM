@@ -28,7 +28,7 @@ test("each training row holds exactly what computeFeatures returns for that clie
     for (const [clientId, asOf, label, ...values] of rows) {
         assert.equal(clientId, "c1");
         assert.equal(label, 0);
-        const expected = features.computeFeatures(txns, [A], asOf);
+        const expected = features.computeFeatures(txns, [A], 0, asOf);
         assert.deepEqual(values.map(Number), features.FEATURES.map((f) => expected[f]));
     }
 });

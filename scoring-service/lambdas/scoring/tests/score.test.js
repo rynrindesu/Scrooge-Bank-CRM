@@ -111,3 +111,11 @@ test("a malformed model is refused at load time", () => {
     assert.throws(() => createScorer({ ...model, coefficients: [1] }), /coefficients/);
     assert.throws(() => createScorer({ ...model, thresholds: { medium: 0.8, high: 0.5 } }), /thresholds/);
 });
+
+test("churn-lr-v1 ignores complaint_count_90d: same score with or without complaints", () => {
+    const base = { ...anyFeatures, days_since_last_txn: 4, txn_frequency_trend: 0.6 };
+    const withComplaints = scoreClient({ ...base, complaint_count_90d: 7 });
+    assert.deepEqual(withComplaints, scoreClient(base));
+    assert.ok(!model.features.includes("complaint_count_90d"));
+    assert.ok(FACTOR_LABELS.complaint_count_90d, "label ready for a model that uses it");
+});

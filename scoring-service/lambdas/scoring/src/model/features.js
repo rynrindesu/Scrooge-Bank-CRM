@@ -4,9 +4,15 @@
  * (scoring-service/model/build-dataset.js) and the scoring Lambda both call computeFeatures(), so
  * training and live scoring can never calculate a feature differently.
  *
- *   computeFeatures(transactions, activeAccountIds, asOfDate)
- *     -> { days_since_last_txn, txn_frequency_trend, net_flow_trend, failed_txn_rate }
+ *   computeFeatures(transactions, activeAccountIds, complaintCount, asOfDate)
+ *     -> { days_since_last_txn, txn_frequency_trend, net_flow_trend, failed_txn_rate,
+ *          complaint_count_90d }
  *     -> null when the client has no active accounts (the score is then "Unscored")
+ *
+ * complaintCount is the client's complaint interactions in the same 90-day window, from
+ * getComplaintCounts() (src/complaints). It is passed through as complaint_count_90d. FEATURES lists
+ * what the current model uses; churn-lr-v1 does not use complaints yet, so scoring ignores the
+ * value until a retrained model adds COMPLAINT_FEATURE to its features.
  *
  * The window is the 90 whole Singapore days before asOfDate (a "YYYY-MM-DD" Singapore date):
  * from 00:00 Singapore time 90 days earlier, up to but not including 00:00 on asOfDate. Anything
@@ -32,12 +38,15 @@ const RECENT_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NET_FLOW_CAP = 3;
 
+// The features churn-lr-v1 uses, in model.json order. build-dataset.js writes these columns.
 const FEATURES = Object.freeze([
     "days_since_last_txn",
     "txn_frequency_trend",
     "net_flow_trend",
     "failed_txn_rate",
 ]);
+// Computed and passed through, but not in FEATURES until a model is trained with it.
+const COMPLAINT_FEATURE = "complaint_count_90d";
 
 const zoneParts = new Intl.DateTimeFormat("en-US", {
     timeZone: TIME_ZONE,
@@ -88,11 +97,15 @@ function toMs(date) {
 /**
  * @param {Array<object>} transactions  the client's transactions (any order; others are ignored)
  * @param {Iterable<string>} activeAccountIds  the client's accounts with accountStatus Active
+ * @param {number} complaintCount  complaint interactions in the 90-day window (whole number >= 0)
  * @param {string} asOfDate  Singapore date "YYYY-MM-DD"; the window ends at its 00:00 Singapore time
  * @returns {{days_since_last_txn:number, txn_frequency_trend:number, net_flow_trend:number,
- *            failed_txn_rate:number} | null}
+ *            failed_txn_rate:number, complaint_count_90d:number} | null}
  */
-function computeFeatures(transactions, activeAccountIds, asOfDate) {
+function computeFeatures(transactions, activeAccountIds, complaintCount, asOfDate) {
+    if (!Number.isInteger(complaintCount) || complaintCount < 0) {
+        throw new TypeError(`complaintCount must be a whole number, 0 or more, got ${JSON.stringify(complaintCount)}`);
+    }
     const active = new Set([...(activeAccountIds || [])].map(String));
     if (active.size === 0) return null;
 
@@ -140,7 +153,17 @@ function computeFeatures(transactions, activeAccountIds, asOfDate) {
         txn_frequency_trend: recentCount / (priorCount / priorMonths + 1),
         net_flow_trend: clamp((recentDeposits - recentWithdrawals) / (priorDeposits / priorMonths + 1), NET_FLOW_CAP),
         failed_txn_rate: all === 0 ? 0 : failed / all,
+        [COMPLAINT_FEATURE]: complaintCount,
     };
 }
 
-module.exports = { computeFeatures, sgtMidnight, FEATURES, WINDOW_DAYS, RECENT_DAYS, NET_FLOW_CAP, TIME_ZONE };
+module.exports = {
+    computeFeatures,
+    sgtMidnight,
+    FEATURES,
+    COMPLAINT_FEATURE,
+    WINDOW_DAYS,
+    RECENT_DAYS,
+    NET_FLOW_CAP,
+    TIME_ZONE,
+};
