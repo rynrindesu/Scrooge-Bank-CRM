@@ -2101,6 +2101,7 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                           )}
                           {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
                           {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
+                          {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
                         </>
                       )}
                     </td>
@@ -2233,6 +2234,7 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
                 <KeyVal k="Outcome" v={<Badge tone={oTone(interaction.outcome)}>{interaction.outcome}</Badge>} />
               </div>
               <KeyVal k="Interaction Notes" v={<span className="whitespace-pre-line leading-relaxed">{interaction.notes}</span>} mono={false} />
+              {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
               {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
               {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
             </div>
