@@ -1,7 +1,7 @@
 import { canViewClient } from './client-access.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useStore, type IngestionBatch, fmtMoney, fmtDate, fmtTime, userName, RISK_ANALYSIS_DURATION_MS, COMPLAINT_STATUSES, type ComplaintStatus, type Account, type TaskCompletionResult, type UpdateClientResult, validateClientField, singaporeLocation, GENDER_OPTIONS, type ClientFieldKey, needsFollowUpTask, EXTRACTION_THRESHOLD, type OnboardingJob, type OnboardingJobStatus, goalProgress, type GoalDiscussionInput, type ClientGoal, type InteractionInput, type Client, type RiskLevel, type Task, type Interaction, type Transaction, type User } from './store'
-import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast } from './ui'
+import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast, DashCard } from './ui'
 
 /* Scope helper: Agent visibility follows original creation, not reassignment. */
 function useVisibleClients() {
@@ -559,21 +559,6 @@ function TransactionsView({ accounts, initialAccountId = null, showClient = fals
 }
 
 /* Dashboard card shell — clickable, opens full detail */
-function DashCard({ title, count, tone = 'neutral', onClick, children }: { title: string; count?: React.ReactNode; tone?: Tone; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button onClick={onClick} className="group text-left bg-panel border border-line hover:border-fg-dim transition-colors flex flex-col cursor-pointer">
-      <header className="flex items-center justify-between gap-3 px-4 h-10 border-b border-line">
-        <h2 className="font-mono text-[11px] tracking-[0.18em] uppercase text-fg-dim">{title}</h2>
-        <div className="flex items-center gap-2">
-          {count !== undefined && <span className={`font-mono text-[11px] tnum ${TEXT[tone] ?? 'text-fg-dim'}`}>{count}</span>}
-          <span className="font-mono text-[11px] text-fg-faint group-hover:text-signal transition-colors">↗</span>
-        </div>
-      </header>
-      <div className="p-4 flex-1">{children}</div>
-    </button>
-  )
-}
-
 /* Full client detail — card-grid dashboard; each card expands to full view */
 type CardId = 'goals' | 'interactions' | 'tasks' | 'accounts' | 'txns' | 'summary'
 function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: readOnlyView = false, onViewChurnDetails, initialInteractionId = null }: { client: Client; onBack: () => void; backLabel?: string; readOnly?: boolean; onViewChurnDetails?: (clientId: string) => void; initialInteractionId?: string | null }) {
@@ -686,7 +671,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           <div className="flex gap-2">
             <Button size="sm" variant="ghost" onClick={() => setDetailsMode('view')}>View Full Details</Button>
             {canEdit && <Button size="sm" variant="ghost" onClick={() => setDetailsMode('edit')}>Edit</Button>}
-            {canEdit && client.status !== 'Deactivated' && <Button size="sm" variant="danger" onClick={() => setConfirmDeleteClient(true)}>Delete</Button>}
+            {canEdit && client.status !== 'Deactivated' && <Button size="sm" variant="danger" onClick={() => setConfirmDeleteClient(true)}>Deactivate</Button>}
           </div>
         }>
           <div className="p-5">
@@ -700,7 +685,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
                   </div>
                   {/* Sits on the right of the header; contents are left-aligned within it */}
                   <div className="flex flex-col items-start gap-1.5">
-                    <Badge tone={client.status === 'Active' ? 'signal' : 'neutral'}>{client.status === 'Deactivated' ? 'Deleted' : client.status}</Badge>
+                    <Badge tone={client.status === 'Active' ? 'signal' : 'neutral'}>{client.status}</Badge>
                     {/* Churn risk summary — the full analysis lives on the Churn Risk page */}
                     {risk && !deactivated && (
                       <div className="mt-2 flex flex-col items-start gap-1 text-left">
@@ -1039,9 +1024,9 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
       {showLog && <Modal title={`Log Interaction · ${client.id}`} onClose={() => { setShowLog(false); setLogGoalId(null) }} wide centered><LogInteractionForm clients={[client]} presetGoalId={logGoalId} onSubmit={(d, goal) => { logInteraction(d, goal); setShowLog(false); setLogGoalId(null) }} /></Modal>}
       {confirmDeleteClient && (
         <ConfirmDialog
-          title="Delete Client"
-          message={`Delete ${client.firstName} ${client.lastName}? This cannot be undone. The profile, accounts and history are retained for audit purposes.`}
-          confirmLabel="Delete Client"
+          title="Deactivate Client"
+          message={`Deactivate ${client.firstName} ${client.lastName}? They will be removed from the active list. The profile, accounts and history are kept for records.`}
+          confirmLabel="Deactivate Client"
           destructive
           onClose={() => setConfirmDeleteClient(false)}
           onConfirm={() => { setConfirmDeleteClient(false); deleteClient(client.id) }}

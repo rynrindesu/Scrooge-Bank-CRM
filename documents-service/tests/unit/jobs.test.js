@@ -35,6 +35,10 @@ function fakeDb() {
       const pending = { jobs: [], audit: [] };
       const tx = {
         async query(sql, params) {
+          if (/^SELECT \* FROM onboarding_job WHERE job_id = \$1/.test(sql)) {
+            const row = state.jobs.get(params[0]);
+            return { rows: row ? [row] : [] };
+          }
           assert.match(sql, /^INSERT INTO onboarding_job/);
           const [jobId, docType, key, manualFields, createdBy] = params;
           const now = new Date();
@@ -57,11 +61,7 @@ function fakeDb() {
       state.audit.push(...pending.audit);
       return result;
     },
-    async query(sql, [jobId]) {
-      assert.match(sql, /^SELECT \* FROM onboarding_job WHERE job_id = \$1/);
-      const row = state.jobs.get(jobId);
-      return { rows: row ? [row] : [] };
-    },
+    query: async () => assert.fail('queries run inside a transaction'),
     writeAudit: async () => assert.fail('writeAudit outside a transaction'),
   };
   return db;
@@ -227,11 +227,23 @@ test('a finished draft is returned with extracted fields and a numeric confidenc
   assert.deepEqual(job.manualFields, manualFields);
 });
 
-test("another agent cannot read the job (403)", async () => {
+test('reading a job is audited as a Read in the same transaction, without the draft', async () => {
   const jobId = await startJob();
+  const before = db.state.audit.length;
+  await app.call(`/api/onboarding/jobs/${jobId}`, { token: 'agent' });
+  assert.deepEqual(db.state.audit.slice(before), [{ crudAction: 'Read', entityId: jobId, agentId: AGENT_ID }]);
+  // The Admin's read is recorded under the Admin.
+  await app.call(`/api/onboarding/jobs/${jobId}`, { token: 'admin' });
+  assert.equal(db.state.audit.at(-1).agentId, ADMIN_ID);
+});
+
+test("another agent cannot read the job (403), and nothing is audited as read", async () => {
+  const jobId = await startJob();
+  const before = db.state.audit.length;
   const res = await app.call(`/api/onboarding/jobs/${jobId}`, { token: 'other' });
   assert.equal(res.status, 403);
   assert.equal((await res.json()).error.code, 'FORBIDDEN');
+  assert.equal(db.state.audit.length, before);
 });
 
 test('an Admin can read any job', async () => {
@@ -244,6 +256,7 @@ test('an unknown jobId gets 404, a malformed one 400', async () => {
   const missing = await app.call('/api/onboarding/jobs/44444444-4444-4444-8444-444444444444', { token: 'agent' });
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).error.code, 'NOT_FOUND');
+  assert.equal(db.state.audit.length, 0);
   const malformed = await app.call('/api/onboarding/jobs/not-a-uuid', { token: 'agent' });
   assert.equal(malformed.status, 400);
   assert.equal((await malformed.json()).error.code, 'VALIDATION_FAILED');

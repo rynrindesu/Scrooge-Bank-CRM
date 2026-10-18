@@ -27,7 +27,23 @@ function Fixture() {
     const completed = new Map<string, any>()
     const accounts = new Map<string, any>()
     const accountResults = new Map<string, any>()
+    const edits = new Map<string, any>()
     return {
+    async updateClient(clientId: string, changes: Record<string, string>) {
+      setCalls(previous => [...previous, `UPDATE ${Object.keys(changes).join(',')}`])
+      await delay(300)
+      if (scenario === 'duplicate update') throw Object.assign(new Error('A client already uses this email address or phone number.'), { status: 409, code: 'DUPLICATE' })
+      if (scenario === 'validation error') throw Object.assign(new Error('Check the highlighted fields.'), { status: 400, code: 'VALIDATION_FAILED', details: [{ field: 'email', issue: 'Enter a valid email address.' }] })
+      edits.set(clientId, { ...edits.get(clientId), ...changes })
+      return { clientId, ...changes }
+    },
+    async deactivateClient(clientId: string, reason: string) {
+      setCalls(previous => [...previous, 'DEACTIVATE'])
+      await delay(300)
+      if (scenario === 'already deactivated') throw Object.assign(new Error('This client is already deactivated.'), { status: 409, code: 'INVALID_STATE' })
+      edits.set(clientId, { ...edits.get(clientId), status: 'Deactivated', deactivationReason: reason })
+      return { clientId, status: 'Deactivated', deactivationReason: reason }
+    },
     async createClient(input: Record<string, any>, _file: File | null, key: string) {
       if (!_file) throw Object.assign(new Error('Select an identity document.'), { status: 400 })
       setCalls(previous => [...previous, `CREATE key=${key}`])
@@ -43,7 +59,21 @@ function Fixture() {
       return result
     },
     async listAccounts(clientId: string) {
-      return { items: [...accounts.values()].filter(account => account.clientId === clientId) }
+      const items = [...accounts.values()].filter(account => account.clientId === clientId)
+      // Synthetic balances: deposit only. 'balance down' simulates transaction-service unavailable.
+      const down = scenario === 'balance down'
+      return { items: items.map(account => ({ ...account, balance: down ? null : account.initialDeposit,
+        balanceAsOf: down ? null : '2026-10-16T15:59:59Z' })) }
+    },
+    async closeAccount(accountId: string, reason: string) {
+      setCalls(previous => [...previous, 'CLOSE'])
+      await delay(300)
+      const account = accounts.get(accountId)
+      if (scenario === 'balance down') throw Object.assign(new Error('Service unavailable'), { status: 503, code: 'DEPENDENCY_UNAVAILABLE' })
+      if (account.initialDeposit !== '0.00') throw Object.assign(new Error('The account balance must be zero before it can be closed.'), { status: 409, code: 'INVALID_STATE' })
+      const closed = { ...account, status: 'Closed', closureReason: reason }
+      accounts.set(accountId, closed)
+      return { ...closed, balance: '0.00', balanceAsOf: '2026-10-16T15:59:59Z' }
     },
     async createAccount(clientId: string, input: Record<string, string>, key: string) {
       setCalls(previous => [...previous, `ACCOUNT key=${key}`])
@@ -52,7 +82,7 @@ function Fixture() {
       if (client?.status !== 'Active' || client?.verificationStatus !== 'Verified') throw Object.assign(new Error('Verify the client before opening an account.'), { status: 409, code: 'INVALID_STATE' })
       if (accountResults.has(key)) return accountResults.get(key)
       if (scenario === 'account error') throw new Error('Account creation could not be confirmed. Retry the same submission.')
-      const account = { ...input, clientId, accountId: crypto.randomUUID(), status: 'Active', openedAt: new Date().toISOString() }
+      const account = { ...input, clientId, accountId: crypto.randomUUID(), status: 'Active', openedAt: new Date().toISOString(), closureReason: null }
       accounts.set(account.accountId, account); accountResults.set(key, account)
       if (scenario === 'lost account response') throw new Error('Response lost. Retry the same submission.')
       return account
@@ -63,7 +93,17 @@ function Fixture() {
       if (scenario === 'list error') throw new Error('fixture failure')
       if (scenario === 'expired') throw Object.assign(new Error('expired'), { status: 401 })
       if (scenario === 'empty') return { items: [], page, pageSize, totalItems: 0 }
-      const all = [...created.values(), ...clients].filter(client => client.status === 'Active')
+      const all = [...created.values(), ...clients].map(client => ({ ...client, ...edits.get(client.clientId) })).filter(client => client.status === 'Active')
+      const offset = (page - 1) * pageSize
+      return { items: all.slice(offset, offset + pageSize), page, pageSize, totalItems: all.length }
+    },
+    async listAdminClients({ page = 1, pageSize = 20, status = '' } = {}) {
+      setCalls(previous => [...previous, `ADMIN LIST page=${page}${status ? ` status=${status}` : ''}`])
+      await delay(120)
+      // Every agent's clients, Deactivated included; a second agent owns every third client.
+      const all = [...created.values(), ...clients].map((client, index) => ({ ...client, ...edits.get(client.clientId),
+        assignedAgentId: index % 3 ? client.assignedAgentId : '22222222-2222-4222-8222-222222222222' }))
+        .filter(client => !status || client.status === status)
       const offset = (page - 1) * pageSize
       return { items: all.slice(offset, offset + pageSize), page, pageSize, totalItems: all.length }
     },
@@ -73,12 +113,12 @@ function Fixture() {
       await delay(scenario === 'slow' ? 1800 : 120)
       if (scenario === 'profile error') throw new Error('fixture audit failure')
       if (scenario === 'reassigned') throw Object.assign(new Error('not found'), { status: 404 })
-      if (created.has(clientId)) return created.get(clientId)
+      if (created.has(clientId)) return { ...created.get(clientId), ...edits.get(clientId) }
       return { ...clients.find(client => client.clientId === clientId), firstName: null, lastName: null,
         dateOfBirth: '1990-01-02', gender: 'Prefer not to say', countryOfBirth: null, nationality: null,
         address: '123 Example Road', city: 'Singapore', state: 'Singapore', country: 'Singapore', postalCode: '123456',
         employmentStatus: 'Student', occupation: null, employerName: null, sourceOfIncome: 'Family Support',
-        annualIncomeBracket: 'Below SGD 30,000', identityType: 'NRIC', identityNumber: 'TEST-ONLY' }
+        annualIncomeBracket: 'Below SGD 30,000', identityType: 'NRIC', identityNumber: 'TEST-ONLY', ...edits.get(clientId) }
     }
   } }, [scenario])
 
@@ -87,7 +127,7 @@ function Fixture() {
     <div className="border-b border-amber p-3 text-xs space-y-2">
       <p>SCREEN TEST · Synthetic fixtures only · No backend or AWS calls</p>
       <label>Scenario <select aria-label="Scenario" value={scenario} className="bg-panel border border-line p-1" onChange={event => { setScenario(event.target.value); setVersion(value => value + 1); setCalls([]) }}>
-        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response'].map(value => <option key={value}>{value}</option>)}
+        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response', 'duplicate update', 'already deactivated', 'balance down'].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <button className="ml-4 underline" onClick={() => { setVersion(value => value + 1); setCalls([]) }}>Reset screen</button>
       <output className="block" aria-label="Request trace">{calls.join(' | ') || 'No requests'}</output>

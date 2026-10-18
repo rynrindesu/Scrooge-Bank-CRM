@@ -20,17 +20,21 @@ function integerParameter(value, field, fallback, min, max) {
   return number;
 }
 
-function clientIdParameter(value) {
+function uuidParameter(value, field) {
   const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
   if (!uuid.test(value)) {
-    throw new shared.AppError('VALIDATION_FAILED', 'clientId must be a UUID');
+    throw new shared.AppError('VALIDATION_FAILED', `${field} must be a UUID`);
   }
   return value;
 }
 
-function pagination(query) {
+function clientIdParameter(value) {
+  return uuidParameter(value, 'clientId');
+}
+
+function pagination(query, extraFields = []) {
   for (const field of Object.keys(query)) {
-    if (!['page', 'pageSize'].includes(field)) {
+    if (!['page', 'pageSize', ...extraFields].includes(field)) {
       throw new shared.AppError(
         'VALIDATION_FAILED', `Unsupported query parameter: ${field}`
       );
@@ -44,4 +48,15 @@ function pagination(query) {
   return { page, pageSize };
 }
 
-module.exports = { invalid, integerParameter, clientIdParameter, pagination };
+// Optional client status filter for the Admin list.
+function clientStatusParameter(value) {
+  if (value === undefined) return undefined;
+  if (value !== 'Active' && value !== 'Deactivated') {
+    throw new shared.AppError('VALIDATION_FAILED', 'status must be Active or Deactivated');
+  }
+  return value;
+}
+
+module.exports = {
+  invalid, integerParameter, uuidParameter, clientIdParameter, clientStatusParameter, pagination
+};
