@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useMemo, useReducer } from 'react'
 import * as auth from './api/users.js'
 import { canViewClient, scopeClientState } from './client-access.js'
-import { COMPLAINT_STATUSES as INTERACTION_COMPLAINT_STATUSES, followUpTaskTitle, needsFollowUpTask as interactionNeedsFollowUpTask, nextComplaintStatus, shouldResolveLinkedInteraction } from './interaction-rules.js'
+import { COMPLAINT_STATUSES as INTERACTION_COMPLAINT_STATUSES, completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask as interactionNeedsFollowUpTask, nextComplaintStatus, shouldResolveLinkedInteraction } from './interaction-rules.js'
+import { normalizeLegacyInteraction } from './interaction-rules.js';
 
 /* ------------------------------------------------------------------ *
  * Types — mirrors the data model in the Feature 1–6 specifications
@@ -99,8 +100,8 @@ export interface Interaction {
   id: string
   clientId: string
   agentId: string
-  type: 'Call' | 'Meeting' | 'Email' | 'Complaint' | 'Goal Discussion'
-  channel: 'Phone' | 'Email' | 'In-Person' | 'Chat'
+  type: 'Complaint' | 'Goal Discussion' | 'Account Servicing' | 'Financial Planning/Product Review' | 'General Enquiry'
+  channel: 'Phone' | 'Email' | 'In-Person' | 'Video Call'
   notes: string
   outcome: 'Resolved' | 'Follow-up Required' | 'Escalated'
   complaintStatus?: ComplaintStatus // only for type = Complaint; must be moved forward explicitly
@@ -442,11 +443,11 @@ const seedInteractions: Interaction[] = [
   { id: 'INT-70011', clientId: 'CLT-100240', agentId: 'USR-0008', type: 'Complaint', channel: 'Phone', notes: 'Client disputes reversed transfer TXN-900011; frustrated about FD renewal terms and threatened to move funds to DBS.', outcome: 'Escalated', complaintStatus: 'Investigating', createdAt: iso('2026-09-19') },
   { id: 'INT-70012', clientId: 'CLT-100237', agentId: 'USR-0007', type: 'Complaint', channel: 'Email', notes: 'Unhappy with unit trust performance; asked why portfolio underperformed the STI. Requested a call with a specialist.', outcome: 'Follow-up Required', complaintStatus: 'Open', createdAt: iso('2026-09-17') },
   { id: 'INT-70008', clientId: 'CLT-100234', agentId: 'USR-0007', type: 'Goal Discussion', channel: 'In-Person', notes: 'Reviewed condo-upgrade goal at Marine Parade branch; client added SGD 20k toward down payment.', outcome: 'Resolved', goalId: 'GOL-8001', createdAt: iso('2026-09-12') },
-  { id: 'INT-70013', clientId: 'CLT-100234', agentId: 'USR-0007', type: 'Call', channel: 'Phone', notes: 'Client called to ask about SRS contribution limits for the current year and whether topping up before year-end would affect his CPF balances. Advised on SRS tax relief and annual contribution cap. Client keen to proceed; requested a follow-up with the investment team to review suitable SRS-linked funds.', outcome: 'Follow-up Required', createdAt: iso('2026-09-22') },
+  { id: 'INT-70013', clientId: 'CLT-100234', agentId: 'USR-0007', type: 'General Enquiry', channel: 'Phone', notes: 'Client called to ask about SRS contribution limits for the current year and whether topping up before year-end would affect his CPF balances. Advised on SRS tax relief and annual contribution cap. Client keen to proceed; requested a follow-up with the investment team to review suitable SRS-linked funds.', outcome: 'Follow-up Required', createdAt: iso('2026-09-22') },
   { id: 'INT-70014', clientId: 'CLT-100234', agentId: 'USR-0007', type: 'Complaint', channel: 'Email', notes: 'Client emailed to dispute a USD 35 wire transfer fee charged on 18 Sep for an outward remittance to his business partner in Malaysia. States the fee was not disclosed at the time of transfer and requests a full waiver. Tone is firm but professional.', outcome: 'Follow-up Required', complaintStatus: 'Open', createdAt: iso('2026-09-25') },
-  { id: 'INT-70009', clientId: 'CLT-100235', agentId: 'USR-0007', type: 'Meeting', channel: 'In-Person', notes: 'Discussed BTO renovation financing options and monthly savings sweep.', outcome: 'Follow-up Required', createdAt: iso('2026-09-06') },
-  { id: 'INT-70005', clientId: 'CLT-100241', agentId: 'USR-0008', type: 'Call', channel: 'Phone', notes: 'Quarterly check-in; interested in an emergency-fund top-up plan.', outcome: 'Follow-up Required', createdAt: iso('2026-09-02') },
-  { id: 'INT-70006', clientId: 'CLT-100242', agentId: 'USR-0008', type: 'Email', channel: 'Email', notes: 'Sent re-engagement email after dormancy flag; no response yet.', outcome: 'Follow-up Required', createdAt: iso('2026-08-28') },
+  { id: 'INT-70009', clientId: 'CLT-100235', agentId: 'USR-0007', type: 'General Enquiry', channel: 'In-Person', notes: 'Discussed BTO renovation financing options and monthly savings sweep.', outcome: 'Follow-up Required', createdAt: iso('2026-09-06') },
+  { id: 'INT-70005', clientId: 'CLT-100241', agentId: 'USR-0008', type: 'General Enquiry', channel: 'Phone', notes: 'Quarterly check-in; interested in an emergency-fund top-up plan.', outcome: 'Follow-up Required', createdAt: iso('2026-09-02') },
+  { id: 'INT-70006', clientId: 'CLT-100242', agentId: 'USR-0008', type: 'General Enquiry', channel: 'Email', notes: 'Sent re-engagement email after dormancy flag; no response yet.', outcome: 'Follow-up Required', createdAt: iso('2026-08-28') },
 ]
 
 const seedTasks: Task[] = [
@@ -767,6 +768,7 @@ interface Store {
   logInteraction: (i: Omit<Interaction, 'id' | 'createdAt' | 'agentId'>, goal?: GoalDiscussionInput) => void
   // Complaint lifecycle: Open → Investigating → Resolved → Closed (one step forward at a time)
   advanceComplaintStatus: (interactionId: string) => ComplaintStatus | null
+  createTask: (task: { clientId: string; dueDate: string; priority: Task['priority']; notes: string }) => string | null
   setTaskStatus: (id: string, status: Task['status']) => void
   // Completes a task; when an interaction is supplied it is logged and linked to the task first
   completeTask: (taskId: string, interaction?: InteractionInput) => TaskCompletionResult | null
@@ -792,17 +794,19 @@ let counter = 500
 const gen = () => ++counter
 
 /* Prototype data persists; authentication is verified by the API and stays in memory. */
-const STORAGE_KEY = 'scrooge-crm-state-v6' // bump when seed data changes
+const STORAGE_KEY = 'scrooge-crm-state-v7'
+const LEGACY_STORAGE_KEY = 'scrooge-crm-state-v6'
 type SavedState = { state: Omit<State, 'currentUserId'>; counter: number }
 function loadSavedState(base: State): State {
   try {
     // Preserve creator information across reloads. Never infer legacy ownership from assignment.
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY)
     const saved = raw ? (JSON.parse(raw) as SavedState) : null
     if (saved) counter = Math.max(counter, saved.counter ?? 0) // keep generated IDs unique after a reload
     const s: State = saved ? { ...base, ...saved.state } : base
     return {
       ...s,
+        interactions: s.interactions.map(normalizeLegacyInteraction),
       currentUserId: null,
       // timers don't survive a reload, so in-flight runs are cleared rather than left spinning
       riskJob: s.riskJob?.status === 'running' ? null : s.riskJob,
@@ -1084,7 +1088,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const saved = JSON.parse(e.newValue) as SavedState
         counter = Math.max(counter, saved.counter ?? 0)
-        dispatch({ t: 'hydrate', state: { ...stateRef.current, ...saved.state } })
+        const next = { ...stateRef.current, ...saved.state }
+        dispatch({ t: 'hydrate', state: { ...next, interactions: next.interactions.map(normalizeLegacyInteraction) } })
       } catch { /* ignore malformed data */ }
     }
     window.addEventListener('storage', onStorage)
@@ -1535,14 +1540,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       logInteraction: (i, goal) => { createInteraction(i, goal) },
       advanceComplaintStatus: (interactionId) => {
-        const interaction = state.interactions.find((x) => x.id === interactionId)
+        const currentState = stateRef.current
+        const interaction = currentState.interactions.find((x) => x.id === interactionId)
         if (!interaction || interaction.type !== 'Complaint') return null
         const current = interaction.complaintStatus ?? 'Open'
         const next = nextComplaintStatus(current) as ComplaintStatus | null
         if (!next) return null
         // Explicitly resolving a complaint also resolves the interaction's outcome
         const resolvesOutcome = next === 'Resolved' && interaction.outcome !== 'Resolved'
-        dispatch({ t: 'mutate', fn: (s) => ({ interactions: s.interactions.map((x) => (x.id === interactionId ? { ...x, complaintStatus: next, ...(resolvesOutcome ? { outcome: 'Resolved' as const } : {}) } : x)) }) })
+        const taskCompletion = completeLinkedTasksOnComplaintClose(currentState.tasks, interactionId, next, now())
+        dispatch({ t: 'mutate', fn: (s) => ({
+          interactions: s.interactions.map((x) => (x.id === interactionId ? { ...x, complaintStatus: next, ...(resolvesOutcome ? { outcome: 'Resolved' as const } : {}) } : x)),
+          tasks: taskCompletion.tasks,
+        }) })
         log({
           action: 'COMPLAINT_STATUS_CHANGED',
           category: 'COMPLAINT',
@@ -1551,7 +1561,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           after: `complaintStatus=${next}${resolvesOutcome ? '; outcome=Resolved' : ''}`,
           detail: `client=${interaction.clientId} agent=${currentUser?.id ?? '—'} regulatorFacing=true`,
         })
+        for (const taskId of taskCompletion.completedTaskIds) {
+          const task = currentState.tasks.find((item) => item.id === taskId)
+          if (task) log({ action: 'TASK_STATUS_CHANGED', category: 'TASK', target: taskId, before: `status=${task.status}`, after: 'status=Done', detail: `completed automatically when complaint ${interactionId} was closed` })
+        }
         return next
+      },
+      createTask: (task) => {
+        if (!currentUser || currentUser.role !== 'agent') return null
+        const id = nextId('TSK', 4400 + gen())
+        dispatch({ t: 'mutate', fn: (s) => ({ tasks: [{ id, interactionId: null, clientId: task.clientId, assignedAgentId: currentUser.id, dueDate: task.dueDate, priority: task.priority, status: 'Open', source: 'agent', notes: task.notes, createdAt: now() }, ...s.tasks] }) })
+        log({ action: 'TASK_CREATED', category: 'TASK', target: id, detail: `client=${task.clientId} assignedAgent=${currentUser.id} source=Agent` })
+        return id
       },
       setTaskStatus: (id, status) => {
         const prev = state.tasks.find((t) => t.id === id)

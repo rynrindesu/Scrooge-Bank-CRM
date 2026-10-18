@@ -1,18 +1,37 @@
 export const COMPLAINT_STATUSES = ['Open', 'Investigating', 'Resolved', 'Closed'];
+export function normalizeLegacyInteraction(interaction) {
+    let normalized = interaction;
+    if (interaction.type === 'Call') normalized = { ...interaction, type: 'General Enquiry', channel: 'Phone' };
+    else if (interaction.type === 'Email') normalized = { ...interaction, type: 'General Enquiry', channel: 'Email' };
+    else if (interaction.type === 'Meeting') normalized = { ...interaction, type: 'General Enquiry' };
+    if (normalized.channel === 'Chat' || normalized.channel === 'Video') normalized = { ...normalized, channel: 'Video Call' };
+    return normalized;
+}
 
 export function needsFollowUpTask({ type, outcome }) {
-    return outcome === 'Follow-up Required' || type === 'Complaint';
+    return outcome === 'Follow-up Required' || (type === 'Complaint' && outcome !== 'Resolved');
 }
 
 export function followUpTaskTitle({ type, id, notes = '' }) {
     const summary = notes.trim().replace(/\s+/g, ' ').slice(0, 100);
-    return `${type}${id ? ` · ${id}` : ''}${summary ? ` — ${summary}` : ''}`;
+    return `${type}${id ? ` · ${id}` : ''}${summary ? `: ${summary}` : ''}`;
 }
 
 export function nextComplaintStatus(status) {
     if (status !== 'Open' && status !== 'Investigating' && status !== 'Resolved' && status !== 'Closed') return null;
     const index = COMPLAINT_STATUSES.indexOf(status);
     return COMPLAINT_STATUSES[index + 1] ?? null;
+}
+
+export function completeLinkedTasksOnComplaintClose(tasks, interactionId, nextStatus, completedAt) {
+    if (nextStatus !== 'Closed') return { tasks, completedTaskIds: [] };
+    const completedTaskIds = [];
+    const updatedTasks = tasks.map((task) => {
+        if (task.interactionId !== interactionId || task.status === 'Done') return task;
+        completedTaskIds.push(task.id);
+        return { ...task, status: 'Done', completedAt };
+    });
+    return { tasks: updatedTasks, completedTaskIds };
 }
 
 export function shouldResolveLinkedInteraction(task, linkedInteraction) {

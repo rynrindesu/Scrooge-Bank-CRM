@@ -729,12 +729,13 @@ function TransactionsView({ accounts, initialAccountId = null, showClient = fals
 }
 
 /* Dashboard card shell — clickable, opens full detail */
-function DashCard({ title, count, tone = 'neutral', onClick, children }: { title: string; count?: React.ReactNode; tone?: Tone; onClick: () => void; children: React.ReactNode }) {
+function DashCard({ title, count, tone = 'neutral', onClick, headerAction, children }: { title: string; count?: React.ReactNode; tone?: Tone; onClick: () => void; headerAction?: React.ReactNode; children: React.ReactNode }) {
   return (
     <button onClick={onClick} className="group text-left bg-panel border border-line hover:border-fg-dim transition-colors flex flex-col cursor-pointer">
       <header className="flex items-center justify-between gap-3 px-4 h-10 border-b border-line">
         <h2 className="font-mono text-[11px] tracking-[0.18em] uppercase text-fg-dim">{title}</h2>
         <div className="flex items-center gap-2">
+          {headerAction}
           {count !== undefined && <span className={`font-mono text-[11px] tnum ${TEXT[tone] ?? 'text-fg-dim'}`}>{count}</span>}
           <span className="font-mono text-[11px] text-fg-faint group-hover:text-signal transition-colors">↗</span>
         </div>
@@ -747,7 +748,7 @@ function DashCard({ title, count, tone = 'neutral', onClick, children }: { title
 /* Full client detail — card-grid dashboard; each card expands to full view */
 type CardId = 'goals' | 'interactions' | 'tasks' | 'accounts' | 'txns' | 'summary'
 function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: readOnlyView = false, onViewChurnDetails, initialInteractionId = null }: { client: Client; onBack: () => void; backLabel?: string; readOnly?: boolean; onViewChurnDetails?: (clientId: string) => void; initialInteractionId?: string | null }) {
-  const { state, currentUser, log, updateClient, verifyClient, requestIdentityVerification, submitIdentityDocument, deleteClient, createAccount, closeAccount, logInteraction, completeTask, requestCaseSummary } = useStore()
+  const { state, currentUser, log, updateClient, verifyClient, requestIdentityVerification, submitIdentityDocument, deleteClient, createAccount, closeAccount, logInteraction, createTask, completeTask, requestCaseSummary } = useStore()
   const [verifying, setVerifying] = useState(false)
   const [submitDoc, setSubmitDoc] = useState<null | { docType: 'NRIC' | 'Passport'; fileName: string }>(null) // record the document the client sent in
   const isAdmin = currentUser?.role !== 'agent'
@@ -757,6 +758,8 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
   const [detailsMode, setDetailsMode] = useState<null | 'view' | 'edit'>(null)
   const [showAcct, setShowAcct] = useState(false)
   const [showLog, setShowLog] = useState(false)
+  const [showGoalCreate, setShowGoalCreate] = useState(false)
+  const [showTaskCreate, setShowTaskCreate] = useState(false)
   const [confirmDeleteClient, setConfirmDeleteClient] = useState(false)
   const [accountToClose, setAccountToClose] = useState<string | null>(null)
   const [closeReason, setCloseReason] = useState('')
@@ -895,7 +898,9 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
         {/* Read-only view (admin drill-down) shows the workspace cards without any edit controls */}
         {!isAdmin && <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Goals */}
-          <DashCard title="Goals" count={goals.length} tone="violet" onClick={() => setOpen('goals')}>
+          <DashCard title="Goals" count={goals.length} tone="violet" onClick={() => setOpen('goals')} headerAction={canEdit ? (
+            <span role="button" tabIndex={0} aria-label="Create new goal" title="Create new goal" className="font-mono text-[15px] leading-none text-violet hover:text-fg cursor-pointer" onClick={(event) => { event.stopPropagation(); setShowGoalCreate(true) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setShowGoalCreate(true) } }}>+</span>
+          ) : undefined}>
             {goals.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No goals tracked</div> : (
               <div className="space-y-3">
                 {goals.slice(0, 2).map((g) => (
@@ -910,7 +915,9 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           </DashCard>
 
           {/* Interactions */}
-          <DashCard title="Interactions" count={interactions.length} tone="cyan" onClick={() => setOpen('interactions')}>
+          <DashCard title="Interactions" count={interactions.length} tone="cyan" onClick={() => setOpen('interactions')} headerAction={canEdit ? (
+            <span role="button" tabIndex={0} aria-label="Log interaction" title="Log interaction" className="font-mono text-[15px] leading-none text-cyan hover:text-fg cursor-pointer" onClick={(event) => { event.stopPropagation(); setShowLog(true) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setShowLog(true) } }}>+</span>
+          ) : undefined}>
             {interactions.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No interactions logged</div> : (
               <div className="space-y-2">
                 {interactions.slice(0, 2).map((i) => (
@@ -925,7 +932,9 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           </DashCard>
 
           {/* Tasks */}
-          <DashCard title="Tasks" count={`${openTasks.length} open`} tone={openTasks.some((t) => t.priority === 'High') ? 'danger' : 'signal'} onClick={() => setOpen('tasks')}>
+          <DashCard title="Tasks" count={`${openTasks.length} open`} tone={openTasks.some((t) => t.priority === 'High') ? 'danger' : 'signal'} onClick={() => setOpen('tasks')} headerAction={canEdit ? (
+            <span role="button" tabIndex={0} aria-label="Create task" title="Create task" className="font-mono text-[15px] leading-none text-signal hover:text-fg cursor-pointer" onClick={(event) => { event.stopPropagation(); setShowTaskCreate(true) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setShowTaskCreate(true) } }}>+</span>
+          ) : undefined}>
             {tasks.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No tasks</div> : (
               <div className="space-y-2">
                 {(openTasks.length ? openTasks : tasks).slice(0, 2).map((t) => (
@@ -1208,6 +1217,8 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
         </Modal>
       )}
       {showLog && <Modal title={`Log Interaction · ${client.id}`} onClose={() => { setShowLog(false); setLogGoalId(null) }} wide centered><LogInteractionForm clients={[client]} presetGoalId={logGoalId} onSubmit={(d, goal) => { logInteraction(d, goal); setShowLog(false); setLogGoalId(null) }} /></Modal>}
+      {showGoalCreate && <Modal title={`Create Financial Goal · ${client.id}`} onClose={() => setShowGoalCreate(false)} wide centered><CreateGoalForm client={client} onSubmit={(goal) => { logInteraction({ clientId: client.id, type: 'Goal Discussion', channel: 'In-Person', outcome: 'Resolved', notes: `Recorded financial goal: ${goal.goalName}` }, goal); setShowGoalCreate(false) }} /></Modal>}
+      {showTaskCreate && <Modal title={`Create Task · ${client.id}`} onClose={() => setShowTaskCreate(false)} centered><CreateTaskForm onSubmit={(task) => { createTask({ ...task, clientId: client.id }); setShowTaskCreate(false) }} /></Modal>}
       {confirmDeleteClient && (
         <ConfirmDialog
           title="Delete Client"
@@ -2252,7 +2263,7 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
 /* Two-step completion for tasks without a linked interaction */
 function CompleteTaskModal({ task, clientName, onClose, onComplete }: { task: Task; clientName: string; onClose: () => void; onComplete: (interaction?: InteractionInput) => void }) {
   const [step, setStep] = useState<'ask' | 'log'>('ask')
-  const [f, setF] = useState<InteractionInput>({ type: 'Call', channel: 'Phone', outcome: 'Resolved', notes: '' })
+  const [f, setF] = useState<InteractionInput>({ type: 'General Enquiry', channel: 'Phone', outcome: 'Resolved', notes: '' })
   const set = <K extends keyof InteractionInput>(k: K, v: InteractionInput[K]) => setF((p) => ({ ...p, [k]: v }))
   const willTask = needsFollowUpTask(f as Pick<Interaction, 'type' | 'outcome'>)
   const summary = (
@@ -2287,8 +2298,8 @@ function CompleteTaskModal({ task, clientName, onClose, onComplete }: { task: Ta
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (f.notes.trim()) onComplete({ ...f, notes: f.notes.trim() }) }}>
         {summary}
         <div className="grid grid-cols-3 gap-4">
-          <Field label="Type"><Select value={f.type} onChange={(e) => set('type', e.target.value as InteractionInput['type'])}><option>Call</option><option>Meeting</option><option>Email</option><option>Complaint</option><option>Goal Discussion</option></Select></Field>
-          <Field label="Channel"><Select value={f.channel} onChange={(e) => set('channel', e.target.value as InteractionInput['channel'])}><option>Phone</option><option>Email</option><option>In-Person</option><option>Chat</option></Select></Field>
+          <Field label="Type"><Select value={f.type} onChange={(e) => set('type', e.target.value as InteractionInput['type'])}><option>General Enquiry</option><option>Account Servicing</option><option>Financial Planning/Product Review</option><option>Goal Discussion</option><option>Complaint</option></Select></Field>
+          <Field label="Channel"><Select value={f.channel} onChange={(e) => set('channel', e.target.value as InteractionInput['channel'])}><option>Email</option><option>In-Person</option><option>Phone</option><option>Video Call</option></Select></Field>
           <Field label="Outcome"><Select value={f.outcome} onChange={(e) => set('outcome', e.target.value as InteractionInput['outcome'])}><option>Resolved</option><option>Follow-up Required</option><option>Escalated</option></Select></Field>
         </div>
         <Field label="Notes"><Textarea rows={3} value={f.notes} onChange={(e) => set('notes', e.target.value)} required autoFocus placeholder="Summary of the interaction…" /></Field>
@@ -2302,9 +2313,43 @@ function CompleteTaskModal({ task, clientName, onClose, onComplete }: { task: Ta
   )
 }
 
+function CreateGoalForm({ client, onSubmit }: { client: Client; onSubmit: (goal: Extract<GoalDiscussionInput, { mode: 'new' }>) => void }) {
+  const { state } = useStore()
+  const accounts = state.accounts.filter((account) => account.clientId === client.id && account.status === 'Active')
+  const [goal, setGoal] = useState({ goalType: 'Property' as ClientGoal['goalType'], goalName: '', currentAmount: '0', targetAmount: '', targetDate: new Date(Date.now() + 730 * 864e5).toISOString().slice(0, 10), accountId: '' })
+  const set = (key: keyof typeof goal, value: string) => setGoal((current) => ({ ...current, [key]: value }))
+  const valid = goal.goalName.trim() && Number(goal.targetAmount) > 0 && Number(goal.currentAmount) >= 0 && goal.targetDate
+  return (
+    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!valid) return; onSubmit({ mode: 'new', goalType: goal.goalType, goalName: goal.goalName.trim(), currentAmount: Number(goal.currentAmount), targetAmount: Number(goal.targetAmount), targetDate: goal.targetDate, accountId: goal.accountId || null }) }}>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="Goal Type"><Select value={goal.goalType} onChange={(event) => set('goalType', event.target.value)}><option>Property</option><option>Retirement</option><option>Education</option><option>Other</option></Select></Field>
+        <Field label="Goal Name"><Input value={goal.goalName} onChange={(event) => set('goalName', event.target.value)} placeholder="e.g. HDB downpayment" /></Field>
+        <Field label="Current Amount (SGD)"><Input type="number" min={0} step={0.01} value={goal.currentAmount} onChange={(event) => set('currentAmount', event.target.value)} /></Field>
+        <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step={0.01} value={goal.targetAmount} onChange={(event) => set('targetAmount', event.target.value)} /></Field>
+        <Field label="Target Date"><Input type="date" value={goal.targetDate} onChange={(event) => set('targetDate', event.target.value)} /></Field>
+        <Field label="Funding Account" hint="optional"><Select value={goal.accountId} onChange={(event) => set('accountId', event.target.value)}><option value="">Not designated</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.id} · {account.type}</option>)}</Select></Field>
+      </div>
+      <div className="flex justify-end"><Button variant="primary" type="submit" disabled={!valid}>Create Goal</Button></div>
+    </form>
+  )
+}
+
+function CreateTaskForm({ onSubmit }: { onSubmit: (task: { dueDate: string; priority: Task['priority']; notes: string }) => void }) {
+  const [task, setTask] = useState({ dueDate: new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10), priority: 'Med' as Task['priority'], notes: '' })
+  const set = (key: keyof typeof task, value: string) => setTask((current) => ({ ...current, [key]: value }))
+  return (
+    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (task.notes.trim()) onSubmit({ ...task, notes: task.notes.trim() }) }}>
+      <Field label="Due Date"><Input type="date" value={task.dueDate} onChange={(event) => set('dueDate', event.target.value)} /></Field>
+      <Field label="Priority"><Select value={task.priority} onChange={(event) => set('priority', event.target.value)}><option>Low</option><option>Med</option><option>High</option></Select></Field>
+      <Field label="Notes"><Textarea rows={4} value={task.notes} onChange={(event) => set('notes', event.target.value)} placeholder="What needs to be followed up?" /></Field>
+      <div className="flex justify-end"><Button variant="primary" type="submit" disabled={!task.notes.trim()}>Create Task</Button></div>
+    </form>
+  )
+}
+
 function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Client[]; onSubmit: (d: any, goal?: GoalDiscussionInput) => void; presetGoalId?: string | null }) {
   const { state } = useStore()
-  const [f, setF] = useState({ clientId: clients[0]?.id ?? '', type: presetGoalId ? 'Goal Discussion' : 'Call', channel: 'Phone', outcome: 'Resolved', notes: '' })
+  const [f, setF] = useState({ clientId: clients[0]?.id ?? '', type: presetGoalId ? 'Goal Discussion' : 'General Enquiry', channel: 'Phone', outcome: 'Follow-up Required', notes: '' })
   const set = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }))
   const willTask = needsFollowUpTask(f as Pick<Interaction, 'type' | 'outcome'>)
 
@@ -2343,8 +2388,8 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
     <form className="space-y-4" onSubmit={submit} noValidate>
       <Field label="Client"><Select value={f.clientId} onChange={(e) => set('clientId', e.target.value)}>{clients.map((c) => <option key={c.id} value={c.id}>{c.firstName} {c.lastName} · {c.id}</option>)}</Select></Field>
       <div className="grid grid-cols-3 gap-4">
-        <Field label="Type"><Select value={f.type} onChange={(e) => set('type', e.target.value)}><option>Call</option><option>Meeting</option><option>Email</option><option>Complaint</option><option>Goal Discussion</option></Select></Field>
-        <Field label="Channel"><Select value={f.channel} onChange={(e) => set('channel', e.target.value)}><option>Phone</option><option>Email</option><option>In-Person</option><option>Chat</option></Select></Field>
+        <Field label="Type"><Select value={f.type} onChange={(e) => set('type', e.target.value)}><option>General Enquiry</option><option>Account Servicing</option><option>Financial Planning/Product Review</option><option>Goal Discussion</option><option>Complaint</option></Select></Field>
+        <Field label="Channel"><Select value={f.channel} onChange={(e) => set('channel', e.target.value)}><option>Email</option><option>In-Person</option><option>Phone</option><option>Video Call</option></Select></Field>
         <Field label="Outcome"><Select value={f.outcome} onChange={(e) => set('outcome', e.target.value)}><option>Resolved</option><option>Follow-up Required</option><option>Escalated</option></Select></Field>
       </div>
       {isGoal && (
