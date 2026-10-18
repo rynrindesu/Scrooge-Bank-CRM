@@ -25,7 +25,7 @@ export function createGoalRecord(input, id, createdAt) {
         accountId: input.accountId ?? null,
         goalType: input.goalType,
         goalName: input.goalName.trim(),
-        currentAmount: 0,
+        currentAmount: input.currentAmount ?? 0,
         targetAmount: input.targetAmount,
         targetDate: input.targetDate,
         status: 'Active',

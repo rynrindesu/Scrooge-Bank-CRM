@@ -10,6 +10,12 @@ test('goal creation defaults current amount to zero and status to Active', () =>
     });
 });
 
+test('goal creation preserves an agent-entered current amount', () => {
+    const goal = createGoalRecord({ ...input, currentAmount: 1250.5 }, 'goal-2', '2026-10-15T00:00:00.000Z');
+    assert.equal(goal.currentAmount, 1250.5);
+    assert.equal(goal.status, 'Active');
+});
+
 test('goal progress is computed at query time and capped at 100 percent', () => {
     assert.equal(goalProgress({ currentAmount: 25000, targetAmount: 100000 }), 25);
     assert.equal(goalProgress({ currentAmount: 125000, targetAmount: 100000 }), 100);
