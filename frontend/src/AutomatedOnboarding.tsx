@@ -1,0 +1,269 @@
+import { useEffect, useRef, useState } from 'react'
+import { Badge, Button, Checkbox, Field, Input, Panel } from './ui'
+import { ClientFields, clientSections } from './ClientFields'
+import { ReasonDialog } from './ReasonDialog'
+import * as onboardingApi from './api/onboarding.js'
+
+// Feature 6: automated (AI-assisted) onboarding. Same page layout, sections and
+// fields as manual entry (NewClientForm), with the identity fields read from the
+// uploaded document by the Documents API and reviewed before the client is created.
+
+export type JobStatus = 'Open' | 'ExtractionPending' | 'ManualReview' | 'ExtractionReady' | 'Confirmed' | 'Discarded'
+type Tone = 'signal' | 'amber' | 'danger' | 'neutral' | 'cyan' | 'violet'
+type Job = {
+  jobId: string; docType: 'NRIC' | 'Passport'; status: JobStatus; overallConfidence: number | null
+  extractionError: string | null; clientId: string | null
+  extractedFields: Record<string, { value: string | null; confidence: number }> | null
+  draft: Record<string, string | null>
+}
+type Failure = { status?: number; code?: string; message?: string; details?: { field: string; issue: string }[] }
+
+export const ONBOARDING_STATUS_LABEL: Record<JobStatus, string> = {
+  Open: 'Uploading', ExtractionPending: 'Processing', ManualReview: 'Manual Review', ExtractionReady: 'Extraction Ready', Confirmed: 'Confirmed', Discarded: 'Discarded',
+}
+export const onboardingTone = (s: JobStatus): Tone => (s === 'ExtractionReady' ? 'signal' : s === 'ManualReview' ? 'amber' : s === 'Discarded' ? 'neutral' : s === 'Confirmed' ? 'signal' : 'cyan')
+export const DISCARD_MESSAGE = 'Discard this onboarding job? No client will be created and it will be removed from Pending Verification.'
+
+const PROCESSING: JobStatus[] = ['Open', 'ExtractionPending']
+const REVIEWABLE: JobStatus[] = ['ManualReview', 'ExtractionReady']
+// crm-extraction's default EXTRACTION_CONFIDENCE_THRESHOLD (percent)
+const CHECK_BELOW = 90
+// Read from the document, so not asked for before upload. identityType stays: it is the document type.
+const IDENTITY_FIELDS = ['fullName', 'firstName', 'lastName', 'dateOfBirth', 'gender', 'countryOfBirth', 'nationality', 'identityNumber', 'expiryDate']
+const ALL_FIELDS = clientSections.flatMap(section => section.fields.map(([key]) => key))
+const LABELS = Object.fromEntries(clientSections.flatMap(section => section.fields.map(([key, label]) => [key, label])))
+// What crm-extraction reads (the NRIC front carries no address).
+const EXTRACTS = { NRIC: 'full name, NRIC number, date of birth, gender and country of birth', Passport: 'full name, passport number, date of birth, gender, nationality and expiry date' }
+// The extracted field each client field comes from; the ID number is stored per document type.
+const sourceField = (key: string, docType: string) => key === 'identityNumber' ? (docType === 'NRIC' ? 'idNumber' : 'passportNumber') : key
+
+function emptyValues(): Record<string, string> {
+  // Same starting values as manual entry
+  return { ...Object.fromEntries(ALL_FIELDS.map(key => [key, ''])), identityType: 'NRIC', country: 'Singapore', city: 'Singapore', state: 'Singapore' }
+}
+
+/**
+ * jobId null starts a new job; otherwise opens an existing one (from Onboarding
+ * Jobs or the dashboard's Pending Verification) at whatever step it has reached.
+ */
+export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardingApi, onBack, onConfirmed }: {
+  agent: { id: string; name: string }; jobId: string | null; api?: typeof onboardingApi
+  onBack: () => void; onConfirmed: (clientId: string) => void
+}) {
+  const [jobId, setJobId] = useState(initialJobId)
+  const [job, setJob] = useState<Job | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [values, setValues] = useState(emptyValues)
+  const [file, setFile] = useState<File | null>(null)
+  const [reviewed, setReviewed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [details, setDetails] = useState<{ field: string; issue: string }[]>([])
+  const [discarding, setDiscarding] = useState(false)
+  const [poll, setPoll] = useState(0)
+  const active = useRef(false)
+  const sending = useRef(false)
+  useEffect(() => { active.current = true; return () => { active.current = false } }, [])
+
+  const stage = !jobId ? 'capture' : !job ? 'loading'
+    : PROCESSING.includes(job.status) ? 'processing' : REVIEWABLE.includes(job.status) ? 'review' : 'closed'
+
+  // Loads the job and keeps polling while extraction runs, so the review form appears in place.
+  useEffect(() => {
+    if (!jobId) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    api.getOnboardingJob(jobId, { signal: controller.signal }).then((loaded: Job) => {
+      setJob(loaded); setLoadError('')
+      if (PROCESSING.includes(loaded.status)) timer = setTimeout(() => setPoll(n => n + 1), 3000)
+    }).catch((caught: Failure) => {
+      if (controller.signal.aborted) return
+      setLoadError(caught.status === 403 ? 'This onboarding job belongs to another agent.'
+        : caught.status === 404 ? 'This onboarding job no longer exists.'
+        : caught.message || 'The onboarding job could not be loaded.')
+    })
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [api, jobId, poll])
+
+  // Once the draft is ready, the form shows the entered and extracted values together.
+  const draftReady = stage === 'review' && job ? job.jobId : null
+  useEffect(() => {
+    if (!draftReady || !job) return
+    setValues({ ...Object.fromEntries(ALL_FIELDS.map(key => [key, job.draft[key] ?? ''])), identityType: job.docType })
+    setReviewed(false)
+  }, [draftReady])
+
+  function failureMessage(failure: Failure, fallback: string) {
+    return failure.status === 401 ? 'Sign in again, then retry.'
+      : failure.status === 403 ? 'Only the Agent who started this onboarding job can do this.'
+      : failure.message || fallback
+  }
+
+  // Capture: start the job with the details the document doesn't carry, then PUT the file straight to S3.
+  async function startJob(event: React.FormEvent) {
+    event.preventDefault()
+    if (sending.current) return
+    try { api.checkDocumentFile(file) } catch (caught) { setError((caught as Error).message); return }
+    sending.current = true
+    setBusy(true); setError('')
+    try {
+      const manualFields = Object.fromEntries(ALL_FIELDS
+        .filter(key => !IDENTITY_FIELDS.includes(key) && key !== 'identityType')
+        .map(key => [key, values[key].trim()]).filter(([, value]) => value))
+      const created = await api.startOnboardingJob({ docType: values.identityType, manualFields })
+      await api.uploadDocument(created.uploadUrl, file)
+      if (active.current) setJobId(created.jobId)
+    } catch (caught) {
+      if (active.current) setError(failureMessage(caught as Failure, 'The document could not be uploaded. Try again.'))
+    } finally {
+      sending.current = false
+      if (active.current) setBusy(false)
+    }
+  }
+
+  // Review: the agent's submit is the verification; the client is created only now.
+  async function confirm(event: React.FormEvent) {
+    event.preventDefault()
+    if (sending.current || !job) return
+    sending.current = true
+    setBusy(true); setError(''); setDetails([])
+    try {
+      const fields = Object.fromEntries(ALL_FIELDS.filter(key => key !== 'identityType').map(key => [key, values[key].trim()]))
+      const confirmed = await api.confirmOnboardingJob(job.jobId, fields)
+      if (active.current) onConfirmed(confirmed.clientId)
+    } catch (caught) {
+      const failure = caught as Failure
+      if (!active.current) return
+      setDetails(failure.details || [])
+      setError(failure.code === 'DEPENDENCY_UNAVAILABLE'
+        ? 'Client creation could not be confirmed. Confirm again: a retry never creates a second client.'
+        : failureMessage(failure, 'The client could not be created. Check the details and try again.'))
+    } finally {
+      sending.current = false
+      if (active.current) setBusy(false)
+    }
+  }
+
+  const onChange = (key: string, value: string) => {
+    setValues(previous => ({ ...previous, [key]: value }))
+    setReviewed(false)
+    if (key === 'identityType') setFile(null)
+  }
+  const extracted = job?.extractedFields ?? {}
+  const confidence = (key: string) => extracted[sourceField(key, values.identityType)]
+  const hints = Object.fromEntries(IDENTITY_FIELDS.flatMap(key => {
+    const read = confidence(key)
+    return read?.value != null ? [[key, `${Math.round(read.confidence)}% confidence`]] : []
+  }))
+  const checkFirst = IDENTITY_FIELDS.filter(key => {
+    const read = confidence(key)
+    return read?.value != null && read.confidence < CHECK_BELOW && values[key] === read.value
+  }).map(key => LABELS[key])
+  const canDiscard = job && !['Confirmed', 'Discarded'].includes(job.status)
+  const errorBox = error && <div role="alert" className="text-sm text-danger border border-danger/40 p-3">{error}</div>
+
+  return <Panel title="New client · Automated onboarding" right={<Button size="sm" disabled={busy} onClick={onBack}>Back to clients</Button>}>
+    {stage === 'capture' && <form onSubmit={startJob} className="p-4 sm:p-6 space-y-6">
+      <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Enter the client’s contact, employment and income details and upload their identity document. The {values.identityType === 'NRIC' ? 'NRIC' : 'passport'}’s {EXTRACTS[values.identityType as 'NRIC' | 'Passport']} are read automatically, and you review everything before the client is created. Fields marked * are required.</p>
+      <fieldset disabled={busy} className="space-y-6">
+        <ClientFields values={values} details={[]} omit={IDENTITY_FIELDS} onChange={onChange}
+          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 space-y-2">
+            <Field label="Document file *" hint="JPEG, PNG or PDF · up to 5 MB">
+              <Input type="file" name="document" required accept={onboardingApi.ACCEPTED_TYPES.join(',')} onChange={event => { setFile(event.target.files?.[0] || null); setError('') }} />
+            </Field>
+            {file && <p className="text-xs text-fg-dim">Selected: {file.name}</p>}
+          </div>} />
+      </fieldset>
+      {errorBox}
+      <div className="flex justify-end gap-3">
+        <Button type="button" disabled={busy} onClick={onBack}>Cancel</Button>
+        <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Uploading…' : 'Upload & extract'}</Button>
+      </div>
+    </form>}
+
+    {stage === 'loading' && !loadError && <p role="status" className="p-6 text-sm text-fg-dim">Loading onboarding job…</p>}
+    {loadError && <div role="alert" className="p-5 space-y-3"><p className="text-sm text-danger">{loadError}</p><Button onClick={() => setPoll(n => n + 1)}>Retry</Button></div>}
+
+    {stage === 'processing' && job && <div className="p-4 sm:p-6 space-y-6">
+      <div role="status" className="border border-line p-3 text-sm space-y-2">
+        <div className="flex items-center gap-3"><Badge tone="cyan" dot>{ONBOARDING_STATUS_LABEL[job.status]}</Badge><span className="text-fg-dim">{job.docType}{file ? ` · ${file.name}` : ''}</span></div>
+        <p>Reading the document. The details will appear here when it’s done, usually within a few seconds.</p>
+        <p className="text-fg-dim">You can go back to the client list: extraction carries on, and the job waits under Onboarding Jobs.</p>
+      </div>
+      <div className="flex justify-end gap-3">
+        <Button type="button" variant="danger" onClick={() => setDiscarding(true)}>Discard job</Button>
+        <Button type="button" onClick={onBack}>Back to clients</Button>
+      </div>
+    </div>}
+
+    {stage === 'closed' && job && <p role="status" className="p-6 text-sm text-fg-dim">
+      {job.status === 'Confirmed' ? 'This onboarding job is already confirmed.' : 'This onboarding job was discarded.'}
+    </p>}
+
+    {stage === 'review' && job && <form onSubmit={confirm} className="p-4 sm:p-6 space-y-6">
+      <div className={`border p-3 text-sm space-y-1 ${job.status === 'ExtractionReady' ? 'border-signal/40' : 'border-amber/40'}`}>
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge tone={onboardingTone(job.status)} dot>{ONBOARDING_STATUS_LABEL[job.status]}</Badge>
+          {job.overallConfidence !== null && <span className="font-mono text-xs text-fg-dim">{job.overallConfidence.toFixed(1)}% overall confidence</span>}
+        </div>
+        {job.extractionError
+          ? <p>The document could not be read automatically. Enter the identity details from the document yourself.</p>
+          : job.status === 'ManualReview' && <p>Extraction confidence is low. Check every identity field against the document.</p>}
+        {checkFirst.length > 0 && <p className="text-amber">Check these first: {checkFirst.join(', ')}.</p>}
+      </div>
+      <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Review the details against the identity document and correct anything that’s wrong. Fields marked * are required.</p>
+      <fieldset disabled={busy} className="space-y-6">
+        <ClientFields values={values} details={details} readOnly={['identityType']} hints={hints} onChange={onChange} />
+        <label className="flex gap-3 items-start text-sm"><Checkbox required checked={reviewed} onChange={event => setReviewed(event.target.checked)} />I have reviewed the client details against the identity document and confirm they are correct. This will mark the client as Verified.</label>
+      </fieldset>
+      {errorBox}
+      <div className="flex justify-end gap-3">
+        <Button type="button" variant="danger" disabled={busy || !canDiscard} onClick={() => setDiscarding(true)}>Discard job</Button>
+        <Button variant="primary" type="submit" disabled={busy || !reviewed}>{busy ? 'Creating…' : 'Create client'}</Button>
+      </div>
+    </form>}
+
+    {discarding && job && <ReasonDialog title="Discard onboarding job" explanation={DISCARD_MESSAGE} confirmLabel="Discard job"
+      notFoundMessage="This onboarding job no longer exists."
+      onConfirm={reason => api.discardOnboardingJob(job.jobId, reason)}
+      onDone={() => { setDiscarding(false); onBack() }} onClose={() => setDiscarding(false)} />}
+  </Panel>
+}
+
+type PendingJob = { jobId: string; docType: 'NRIC' | 'Passport'; status: JobStatus; clientName: string | null; overallConfidence: number | null }
+
+/** This agent's jobs awaiting review (Pending Verification: ManualReview / ExtractionReady). */
+export function usePendingOnboardingJobs(api: typeof onboardingApi = onboardingApi, revision = 0, enabled = true) {
+  const [jobs, setJobs] = useState<PendingJob[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    // Every list read is audited server-side, so only Agents (who see the list) ask.
+    if (!enabled) return
+    const controller = new AbortController()
+    api.listPendingJobs({ pageSize: 100, signal: controller.signal })
+      .then((page: { items: PendingJob[] }) => { setJobs(page.items); setError(null) })
+      .catch((caught: Error) => { if (!controller.signal.aborted) setError(caught.message || 'Onboarding jobs could not be loaded.') })
+    return () => controller.abort()
+  }, [api, revision, enabled])
+  return { jobs, error }
+}
+
+export const pendingJobName = (job: PendingJob) => job.clientName || 'Name not read'
+
+/** The client list's Onboarding Jobs box: start a new job, or review one that is ready. */
+export function OnboardingJobsSection({ api = onboardingApi, onStart, onReview }: { api?: typeof onboardingApi; onStart: () => void; onReview: (jobId: string) => void }) {
+  const { jobs, error } = usePendingOnboardingJobs(api)
+  return <div className="space-y-2">
+    <div className="flex justify-between items-center gap-3 border border-line px-3 py-2">
+      <p className="text-xs text-fg-dim">Upload an NRIC or passport to pre-fill a new client’s details.</p><Button size="sm" variant="primary" onClick={onStart}>Start</Button>
+    </div>
+    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    {jobs?.map(job => <div key={job.jobId} className="flex justify-between items-center gap-3 border border-line px-3 py-2">
+      <p className="text-xs text-fg-dim"><span className="text-fg">{pendingJobName(job)}</span> · {job.docType} · Fields ready for review</p>
+      <div className="flex shrink-0 items-center gap-2">
+        <Badge tone={onboardingTone(job.status)} dot>{ONBOARDING_STATUS_LABEL[job.status]}</Badge>
+        <Button size="sm" onClick={() => onReview(job.jobId)}>Review</Button>
+      </div>
+    </div>)}
+  </div>
+}

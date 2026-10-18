@@ -34,12 +34,14 @@ export const clientSections: { title: string; fields: FieldSpec[] }[] = [
 
 export type FieldIssue = { field: string; issue: string }
 
-export function ClientFields({ values, onChange, details, readOnly = [], omit = [], sectionExtra }: {
+export function ClientFields({ values, onChange, details, readOnly = [], omit = [], hints = {}, sectionExtra }: {
   values: Record<string, string>
   onChange: (field: string, value: string) => void
   details: FieldIssue[]
   readOnly?: string[]
   omit?: string[]
+  // Replaces a field's hint (e.g. extraction confidence on the onboarding review).
+  hints?: Record<string, string>
   sectionExtra?: (title: string) => ReactNode
 }) {
   const employed = ['Employed', 'Self-Employed'].includes(values.employmentStatus)
@@ -51,13 +53,14 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
   }
 
   return <>
-    {clientSections.map(section => <section key={section.title} className="border border-line">
+    {clientSections.filter(section => section.fields.some(([key]) => !omit.includes(key)) || sectionExtra?.(section.title))
+      .map(section => <section key={section.title} className="border border-line">
       <h2 className="font-mono text-xs uppercase tracking-wider bg-panel-2 border-b border-line px-4 py-3">{section.title}</h2>
       <div className="grid sm:grid-cols-2 gap-4 p-4">
         {section.fields.filter(([key]) => !omit.includes(key)).map(([key, label, max, optional, type]) => {
           const locked = readOnly.includes(key)
           return <div key={key}>
-            <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={locked ? 'Cannot be changed' : key === 'phoneNumber' ? 'Include +country code' : key === 'dateOfBirth' ? 'Age 18–100' : undefined}>
+            <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={hints[key] ?? (locked ? 'Cannot be changed' : key === 'phoneNumber' ? 'Include +country code' : key === 'dateOfBirth' ? 'Age 18–100' : undefined)}>
               {clientOptions[key] && !locked ? <Select name={key} value={values[key]} required={required(key, optional)} aria-invalid={details.some(detail => detail.field === key)} onChange={event => onChange(key, event.target.value)}>
                 <option value="">Select…</option>{clientOptions[key].map(value => <option key={value}>{value}</option>)}
               </Select> : <Input name={key} type={type || 'text'} value={values[key]} maxLength={max} readOnly={locked} required={!locked && required(key, optional)} aria-invalid={details.some(detail => detail.field === key)}
