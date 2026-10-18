@@ -31,5 +31,16 @@ Apply `migrations/001_interaction_tables.sql` to the local database before start
 - `PUT /api/tasks/{taskId}/status`
 - `POST /api/tasks` for scoring-service system tasks
 - `POST /api/interactions/complaint-counts` for scoring-service reads
+- `GET /api/admin/interactions` — Admin rollup, filterable by agentId, type, status (outcome), complaintStatus
+- `GET /api/clients/{clientId}/snapshot` — Assembled client snapshot (profile, accounts, recent transactions, interactions, goals)
+- `GET /api/clients/{clientId}/case-summary` — Returns cached Bedrock case summary if fresh; otherwise queues generation and returns 202
 
-All writes use `withTransaction()` and write to the service-owned `audit_log` in the same transaction. Goal progress is computed in the response and is never stored. Snapshot and case-summary endpoints are separate follow-up work; snapshot will call client-service and transaction-service through `callService()` once those APIs are deployed.
+All writes use `withTransaction()` and write to the service-owned `audit_log` in the same transaction. Goal progress is computed in the response and is never stored.
+
+### Snapshot
+
+Requires `CLIENT_SERVICE_URL` and `TRANSACTION_SERVICE_URL`. Calls client-service for the profile (required; throws if unreachable), then in parallel fetches accounts and recent transactions via `callService()` and reads the 10 most recent interactions and all goals from the local DB. Sections that fail are returned as `null` and named in `unavailable`. Agents are restricted to their own assigned clients; Admins may access any. Writes one `Read` audit row.
+
+### Case summary
+
+Requires `CLIENT_SERVICE_URL` and `CASE_SUMMARY_QUEUE_URL`. Serves the cached `client_insight` row if it is under 24 hours old and no newer interaction exists. Otherwise queues a generation request to SQS (FIFO, deduplication keyed on `clientId` + latest interaction timestamp) and returns `202 { "status": "queued" }`. Agents are restricted to their own assigned clients. Writes one `Read` audit row in both the cache-hit and queued paths.
