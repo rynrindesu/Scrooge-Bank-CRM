@@ -290,6 +290,58 @@ function createApp({ database = db, authOptions = {} } = {}) {
     res.json({ items: result.rows });
   }));
 
+  const VALID_INTERACTION_TYPES = new Set(['Call', 'Meeting', 'Email', 'Complaint', 'Goal Discussion']);
+  const VALID_OUTCOMES = new Set(['Resolved', 'Follow-up Required', 'Escalated']);
+  const VALID_COMPLAINT_STATUSES = new Set(['Open', 'Investigating', 'Resolved', 'Closed']);
+
+  app.get('/api/admin/interactions', requireRole('Admin'), asyncHandler(async (req, res) => {
+    const details = [];
+    if (req.query.type && !VALID_INTERACTION_TYPES.has(req.query.type)) details.push({ field: 'type', issue: 'invalid value' });
+    if (req.query.status && !VALID_OUTCOMES.has(req.query.status)) details.push({ field: 'status', issue: 'invalid value' });
+    if (req.query.complaintStatus && !VALID_COMPLAINT_STATUSES.has(req.query.complaintStatus)) details.push({ field: 'complaintStatus', issue: 'invalid value' });
+    if (details.length) throw new AppError('VALIDATION_FAILED', 'Invalid filter values', details);
+
+    const { page, pageSize, offset } = pagination(req.query);
+    const conditions = [];
+    const params = [];
+
+    if (req.query.agentId) {
+      params.push(req.query.agentId);
+      conditions.push(`agent_id = $${params.length}`);
+    }
+    if (req.query.type) {
+      params.push(req.query.type);
+      conditions.push(`type = $${params.length}`);
+    }
+    if (req.query.status) {
+      params.push(req.query.status);
+      conditions.push(`outcome = $${params.length}`);
+    }
+    if (req.query.complaintStatus) {
+      params.push(req.query.complaintStatus);
+      conditions.push(`complaint_status = $${params.length}`);
+    }
+
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const pool = await database.getPool();
+    const [rows, count] = await Promise.all([
+      pool.query(
+        `SELECT * FROM interaction ${where} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, pageSize, offset],
+      ),
+      pool.query(`SELECT count(*)::int AS total FROM interaction ${where}`, params),
+    ]);
+
+    await database.writeAudit(pool, {
+      crudAction: 'Read',
+      entityId: 'admin-interactions',
+      agentId: actorId(req),
+      afterValue: { resource: 'interaction', filters: req.query },
+    });
+
+    res.json(pageResult(rows.rows.map(mapInteraction), page, pageSize, count.rows[0].total));
+  }));
+
   app.get('/api/clients/:clientId/snapshot', requireRole('Agent', 'Admin'), asyncHandler(createSnapshotHandler(database)));
   app.get('/api/clients/:clientId/case-summary', requireRole('Agent', 'Admin'), asyncHandler(createCaseSummaryHandler(database)));
 
