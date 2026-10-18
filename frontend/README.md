@@ -71,9 +71,10 @@ aws cloudformation deploy `
   --region ap-southeast-1
 ```
 
-Build and deploy the app using the stack outputs:
+Build and deploy the app using the stack outputs. Set the production API URL before building because Vite embeds this value in the static bundle:
 
 ```powershell
+$env:VITE_API_URL = "https://api.itsag3t1.com"
 bash frontend/scripts/deploy.sh
 ```
 
@@ -81,7 +82,7 @@ The script reads `BucketName` and `DistributionId` from the `crm-frontend` stack
 
 The S3 bucket is private. CloudFront reads it through Origin Access Control. The CloudFormation stack also maps 403 and 404 responses to `index.html` so client-side routes such as `/clients/123` survive a browser refresh.
 
-The default deployment uses CloudFront's generated HTTPS domain. A custom domain can be enabled later by redeploying `infrastructure/frontend.yaml` with `DomainName`, `CertificateArn` from `us-east-1`, and `HostedZoneId` supplied.
+The frontend is served at `https://app.itsag3t1.com`; the default CloudFront hostname remains available as a fallback. For local user-service development, override `VITE_API_URL` with `http://localhost:3001` in your uncommitted `frontend/.env`. Never publish a build whose API URL points to `localhost`.
 
 ## Client visibility (10 October permission update)
 
