@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   crm-case-summary: the AI case-summary Lambda, its SQS queue and dead-letter queue.
   When GET /api/clients/{clientId}/case-summary finds no fresh cached summary it puts a
-  message on crm-case-summary-queue -> crm-case-summary Lambda -> Bedrock -> client_insight
+  message on crm-case-summary-queue.fifo -> crm-case-summary Lambda -> Bedrock -> client_insight
   row in the interactions schema.
 
   Needs crm-network, crm-database and crm-iam deployed first.
@@ -44,7 +44,7 @@ Parameters:
   AlarmTopicArn:
     Type: String
     Default: ''
-    Description: Optional ARN of an SNS topic to notify when a message lands in crm-case-summary-dlq.
+    Description: Optional ARN of an SNS topic to notify when a message lands in crm-case-summary-dlq.fifo.
   LogRetentionDays:
     Type: Number
     Default: 14
@@ -63,7 +63,8 @@ Resources:
   CaseSummaryDeadLetterQueue:
     Type: AWS::SQS::Queue
     Properties:
-      QueueName: crm-case-summary-dlq
+      QueueName: crm-case-summary-dlq.fifo
+      FifoQueue: true
       SqsManagedSseEnabled: true
       MessageRetentionPeriod: 1209600
       Tags:
@@ -74,7 +75,9 @@ Resources:
   CaseSummaryQueue:
     Type: AWS::SQS::Queue
     Properties:
-      QueueName: crm-case-summary-queue
+      QueueName: crm-case-summary-queue.fifo
+      FifoQueue: true
+      ContentBasedDeduplication: false
       SqsManagedSseEnabled: true
       VisibilityTimeout: 360
       RedrivePolicy:
@@ -86,7 +89,7 @@ Resources:
   CaseSummaryDeadLetterQueueAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmDescription: A message is in crm-case-summary-dlq. A summary generation failed; check the Lambda logs and investigate.
+      AlarmDescription: A message is in crm-case-summary-dlq.fifo. A summary generation failed; check the Lambda logs and investigate.
       Namespace: AWS/SQS
       MetricName: ApproximateNumberOfMessagesVisible
       Dimensions:
@@ -265,7 +268,7 @@ Outputs:
 #   aws cloudformation package --template-file infrastructure/case-summary.yaml \
 #     --s3-bucket crm-deploy-<accountId> --output-template-file packaged.yaml
 #   aws cloudformation deploy --template-file packaged.yaml --stack-name crm-case-summary \
-#     --capabilities CAPABILITY_IAM \
+#     --capabilities CAPABILITY_NAMED_IAM \
 #     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy \
 #     --parameter-overrides \
 #       ClientServiceUrl=https://api.itsag3t1.com \
