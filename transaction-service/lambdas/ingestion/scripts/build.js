@@ -22,6 +22,12 @@ const esbuild = require("esbuild");
 const ROOT = path.resolve(__dirname, "..");
 const DEFAULT_OUT_DIR = path.join(ROOT, "dist");
 
+// The stub account lookup reads an accounts file at run time, and a Lambda has no repository to read it from, so the
+// build copies it into the bundle. It is the same file the mock core-banking server makes its transactions from,
+// so the Lambda and the server always agree on which accounts exist. The stack's AccountsFixturePath is its name.
+const ACCOUNTS_FIXTURE = path.resolve(ROOT, "../../../mock-core-banking/fixtures/accounts.json");
+const BUNDLED_ACCOUNTS_FILE = "accounts.json";
+
 // Optional native modules excluded from the bundle.
 // The libraries can work without them using their fallback implementations.
 const EXTERNALS = Object.freeze(["*.node", "cpu-features", "pg-native"]);
@@ -161,6 +167,13 @@ async function build({ outDir = DEFAULT_OUT_DIR, external = EXTERNALS, quiet = f
         logLevel: "warning",
     });
 
+    // Put the accounts file next to the bundle.
+    if (!fs.existsSync(ACCOUNTS_FIXTURE)) {
+        throw new Error(`The accounts file for the stub lookup was not found: ${ACCOUNTS_FIXTURE}`);
+    }
+    const accountsFile = path.join(outDir, BUNDLED_ACCOUNTS_FILE);
+    fs.copyFileSync(ACCOUNTS_FIXTURE, accountsFile);
+
     // Check whether any required dependencies were left outside the bundle.
     const runtimeRequires = runtimeRequiresOf(result.metafile);
 
@@ -176,6 +189,7 @@ async function build({ outDir = DEFAULT_OUT_DIR, external = EXTERNALS, quiet = f
 
     const summary = {
         outFile,
+        accountsFile,
         ...summarise(result, outFile),
         runtimeRequires,
         unexpectedRequires,
@@ -191,13 +205,14 @@ async function build({ outDir = DEFAULT_OUT_DIR, external = EXTERNALS, quiet = f
  * Prints the build results, including bundle size,
  * largest dependencies, and unexpected runtime imports.
  */
-function report({ outFile, bytes, inputs, byOrigin, runtimeRequires, unexpectedRequires }) {
+function report({ outFile, accountsFile, bytes, inputs, byOrigin, runtimeRequires, unexpectedRequires }) {
     const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
 
     console.log(
         `Built ${path.relative(ROOT, outFile)}: ${kb(bytes)} from ${inputs} files (target ${TARGET}, CommonJS, not minified)`,
     );
 
+    console.log(`Included ${path.relative(ROOT, accountsFile)} for the stub account lookup`);
     console.log("Largest contributors:");
 
     for (const [origin, size] of byOrigin.slice(0, 6)) {
@@ -234,4 +249,4 @@ if (require.main === module) {
 }
 
 // Export helpers so verification scripts and tests can reuse them.
-module.exports = { build, findRuntimeRequires, BUILTINS, EXTERNALS, TARGET, DEFAULT_OUT_DIR };
+module.exports = { build, findRuntimeRequires, BUILTINS, EXTERNALS, TARGET, DEFAULT_OUT_DIR, ACCOUNTS_FIXTURE, BUNDLED_ACCOUNTS_FILE };
