@@ -23,7 +23,9 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
     activeCacheSeconds: 0,
-    serviceRoutes: [],
+    // An internal service may read a client's profile: the transaction-service access check asks who the client
+    // is assigned to. Every other route still rejects service tokens.
+    serviceRoutes: [{ method: 'GET', path: '/api/clients/:clientId' }],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive })
   }));

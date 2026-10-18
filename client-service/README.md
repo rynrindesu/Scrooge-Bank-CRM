@@ -1,6 +1,6 @@
 # Client Service
 
-Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), account creation/listing under `/api/clients/:clientId/accounts`, and public `GET /health`. Client endpoints require an active, signed-in Agent. Admin and service callers are currently rejected.
+Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), account creation/listing under `/api/clients/:clientId/accounts`, and public `GET /health`. Client endpoints require an active, signed-in Agent, with these exceptions: Admins may read a client's profile and accounts, and an internal service (a service token) may read a client's profile, see "Service callers" below. Everywhere else, Admin and service callers are rejected.
 
 Manual creation requires an identity document and saves the client, its document reference,
 Create audits and retry result together. Automated onboarding still depends on agreeing
@@ -296,6 +296,16 @@ transactions (net flow 0.00). `balanceAsOf` is the summaries' `asOf`, the end of
 latest ingested SGT day. If transaction-service is unavailable or answers malformed
 data, the accounts are still returned with `balance: null` and `balanceAsOf: null`, and
 a warning without personal data is logged. Balances are never added across accounts.
+
+### Service callers
+
+One route accepts a service token (it is listed in `serviceRoutes` in `src/app.js`), and nothing else does:
+
+| Route | Used by |
+| --- | --- |
+| `GET /api/clients/:clientId` | transaction-service, to check which Agent a client is assigned to before it returns that client's transactions |
+
+A service has no signed-in user and no assigned Agent, so it reads any client, like an Admin, and gets the same reply, which includes `assignedAgentId`. Its read is audited with the service's client ID as the actor. Service tokens on any other route, or on any other method of this path, are rejected with 403 before any data is read. `COGNITO_SERVICE_CLIENT_IDS` must include the calling service's app client for its token to be recognised, so list only the services that need this.
 
 ### Account closure
 

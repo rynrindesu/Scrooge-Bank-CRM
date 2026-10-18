@@ -11,7 +11,8 @@ CREATE TABLE transactions.transaction (
   amount           numeric(15,2) NOT NULL,
   date             timestamptz   NOT NULL,
   status           text          NOT NULL,
-  batch_id         uuid          REFERENCES transactions.ingestion_batch (batch_id),
+  -- Every transaction comes from an ingested file, so it always belongs to the batch that saved it.
+  batch_id         uuid          NOT NULL REFERENCES transactions.ingestion_batch (batch_id),
   created_at       timestamptz   NOT NULL DEFAULT now(),
   updated_at       timestamptz   NOT NULL DEFAULT now(),
 

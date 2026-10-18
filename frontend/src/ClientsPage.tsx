@@ -4,6 +4,8 @@ import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal, DashC
 import * as clientApi from './api/clients.js'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
+import { IngestionPage } from './IngestionPage'
+import { AdminTransactionsPage } from './AdminTransactionsPage'
 import { EditClientForm } from './EditClientForm'
 import { ReasonDialog } from './ReasonDialog'
 import { canManageClient, canViewAllClients } from './client-actions.js'
@@ -76,6 +78,8 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [creating, setCreating] = useState(false)
+  const [showIngestion, setShowIngestion] = useState(false)
+  const [showTransactions, setShowTransactions] = useState(false)
   const [status, setStatus] = useState<StatusFilter>('')
   // Admins get the All clients view; Agents keep their own assigned list.
   const allClients = canViewAllClients(agent)
@@ -98,12 +102,17 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
 
   if (creating && !allClients) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
 
-  return <ClientList key={`${page}:${status}:${revision}`} api={api} admin={allClients} status={status}
-    onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
-    onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)} />
+  return <>
+    <ClientList key={`${page}:${status}:${revision}`} api={api} admin={allClients} status={status}
+      onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
+      onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)}
+      onTransactions={() => setShowTransactions(true)} onIngestion={() => setShowIngestion(true)} />
+    {showTransactions && <Modal title="Transactions" onClose={() => setShowTransactions(false)} wide centered viewport><AdminTransactionsPage /></Modal>}
+    {showIngestion && <Modal title="Transaction Ingestion" onClose={() => setShowIngestion(false)} wide centered viewport><IngestionPage /></Modal>}
+  </>
 }
 
-function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void }) {
+function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onTransactions, onIngestion }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onTransactions?: () => void; onIngestion?: () => void }) {
   const [query, setQuery] = useState('')
   const load = useCallback((signal: AbortSignal) => admin
     ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, signal })
@@ -113,7 +122,7 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
   const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
 
   return <div className="enter">
-    <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
+    <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>↻ Transaction Ingestion</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
       {!admin && <div className="border-b border-line bg-panel-2 px-3 py-3">
         <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs</div>
         <div className="flex justify-between items-center gap-3 border border-line px-3 py-2">
