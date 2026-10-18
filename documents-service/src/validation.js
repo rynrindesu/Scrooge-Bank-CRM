@@ -15,6 +15,14 @@ const MANUAL_FIELDS = [
   'employmentStatus', 'occupation', 'employerName', 'sourceOfIncome', 'annualIncomeBracket',
 ];
 const MAX_FIELD_LENGTH = 254;
+// Everything the agent submits on confirm: the ID fields (extracted, then
+// reviewed) plus the manual ones. identityType is not here: it is the job's
+// docType, so the document and the client record can't disagree.
+const CONFIRM_FIELDS = [
+  'fullName', 'firstName', 'lastName', 'identityNumber', 'dateOfBirth', 'gender',
+  'countryOfBirth', 'nationality', 'expiryDate', ...MANUAL_FIELDS,
+];
+const MAX_REASON_LENGTH = 500;
 
 function invalid(field, issue) {
   throw new AppError('VALIDATION_FAILED', 'Check the supplied fields', [{ field, issue }]);
@@ -53,6 +61,40 @@ function createJobInput(body) {
   return { docType: body.docType, manualFields: manualFields(body.manualFields) };
 }
 
+/**
+ * POST /api/onboarding/jobs/{jobId}/confirm body: { fields }, the reviewed and
+ * corrected draft. Shape-checked only, like manualFields: client-service's
+ * createClientRecord() applies the full rules. Empty values become null.
+ */
+function confirmJobInput(body) {
+  if (!isObject(body)) invalid('body', 'must be a JSON object');
+  for (const key of Object.keys(body)) if (key !== 'fields') invalid(key, 'is not supported');
+  if (!isObject(body.fields)) invalid('fields', 'must be an object');
+  const fields = {};
+  for (const key of CONFIRM_FIELDS) fields[key] = null;
+  for (const [key, raw] of Object.entries(body.fields)) {
+    if (!CONFIRM_FIELDS.includes(key)) invalid(key, 'is not a client field');
+    if (raw === null || raw === undefined) continue;
+    if (typeof raw !== 'string') invalid(key, 'must be a string');
+    const text = raw.trim();
+    if (text.length > MAX_FIELD_LENGTH) invalid(key, `must be at most ${MAX_FIELD_LENGTH} characters`);
+    fields[key] = text || null;
+  }
+  return { fields };
+}
+
+/** PUT /api/onboarding/jobs/{jobId}/discard body: { reason } (required, STD-API status change). */
+function discardJobInput(body) {
+  if (!isObject(body)) invalid('body', 'must be a JSON object');
+  for (const key of Object.keys(body)) if (key !== 'reason') invalid(key, 'is not supported');
+  if (typeof body.reason !== 'string' || !body.reason.trim()) invalid('reason', 'is required');
+  const reason = body.reason.trim();
+  if (reason.length > MAX_REASON_LENGTH) invalid('reason', `must be at most ${MAX_REASON_LENGTH} characters`);
+  // Line breaks are fine in a written reason; other control characters are not.
+  if (/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]/.test(reason)) invalid('reason', 'must not contain control characters');
+  return { reason };
+}
+
 /** STD-API-08 paging value: a positive integer up to `max`, or `fallback` when absent. */
 function pageNumber(value, field, fallback, max) {
   if (value === undefined) return fallback;
@@ -84,4 +126,7 @@ function listJobsQuery(query) {
   };
 }
 
-module.exports = { DOC_TYPES, STATUSES, MANUAL_FIELDS, invalid, uuid, createJobInput, listJobsQuery };
+module.exports = {
+  DOC_TYPES, STATUSES, MANUAL_FIELDS, CONFIRM_FIELDS, invalid, uuid,
+  createJobInput, listJobsQuery, confirmJobInput, discardJobInput,
+};

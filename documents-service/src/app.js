@@ -40,6 +40,11 @@ function createApp({ verifier, checkActive, jobs = createJobs({ storage: createS
     res.json(await jobs.list(req.user, v.listJobsQuery(req.query))));
   app.get('/api/onboarding/jobs/:jobId', shared.requireRole('Agent', 'Admin'), async (req, res) =>
     res.json(await jobs.get(req.user, v.uuid(req.params.jobId, 'jobId'))));
+  // IDT-96/97: review submit creates the client through client-service (Path 2).
+  app.post('/api/onboarding/jobs/:jobId/confirm', shared.requireRole('Agent'), async (req, res) =>
+    res.json(await jobs.confirm(req.user, v.uuid(req.params.jobId, 'jobId'), v.confirmJobInput(req.body))));
+  app.put('/api/onboarding/jobs/:jobId/discard', shared.requireRole('Agent'), async (req, res) =>
+    res.json(await jobs.discard(req.user, v.uuid(req.params.jobId, 'jobId'), v.discardJobInput(req.body))));
 
   app.use(shared.notFoundHandler());
   app.use(shared.errorHandler());

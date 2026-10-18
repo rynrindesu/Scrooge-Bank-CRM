@@ -9,6 +9,7 @@ const { randomUUID } = require('node:crypto');
 const shared = require('@crm/shared');
 const { AppError } = shared;
 const { uploadKey } = require('./storage');
+const { draftFields, confirmKey, maskAuditValue } = require('./draft');
 
 /** The API view of a job row (camelCase, as in the spec's OnboardingJob). */
 function toJob(row) {
@@ -18,6 +19,9 @@ function toJob(row) {
     status: row.status,
     manualFields: row.manual_fields,
     extractedFields: row.extracted_fields,
+    // manualFields + extractedFields merged in client field names: what the
+    // review form shows and the agent corrects before confirming.
+    draft: draftFields(row),
     overallConfidence: row.overall_confidence === null ? null : Number(row.overall_confidence),
     extractionError: row.extraction_error,
     discardedReason: row.discarded_reason,
@@ -54,11 +58,23 @@ function assertCanSee(actor, row) {
     throw new AppError('FORBIDDEN', 'This onboarding job belongs to another agent');
 }
 
+/** Only the agent who started a job may confirm or discard it (Path 2 creates their client). */
+function assertOwner(actor, row) {
+  if (row.created_by !== actor.userId)
+    throw new AppError('FORBIDDEN', 'This onboarding job belongs to another agent');
+}
+
+const REVIEWABLE = ['ManualReview', 'ExtractionReady'];
+const TERMINAL = ['Confirmed', 'Discarded'];
+
 /**
  * @param {{ storage: { presignUpload(key: string): Promise<{url: string, expiresAt: string}> },
  *   db?: { withTransaction: Function, query: Function, writeAudit: Function } }} deps
  */
-function createJobs({ storage, db = shared }) {
+function createJobs({
+  storage, db = shared, callService = shared.callService,
+  clientServiceUrl = () => shared.requireEnv('CLIENT_SERVICE_URL'),
+}) {
   /** POST /api/onboarding/jobs: an Open job plus a URL to upload the ID image to. */
   async function create(actor, { docType, manualFields }) {
     const jobId = randomUUID();
@@ -145,7 +161,141 @@ function createJobs({ storage, db = shared }) {
     });
   }
 
-  return { create, get, list };
+  /** Locks the job row for a status change, and checks who may change it. */
+  async function lockOwnJob(tx, actor, jobId) {
+    const { rows } = await tx.query('SELECT * FROM onboarding_job WHERE job_id = $1 FOR UPDATE', [jobId]);
+    if (!rows[0]) throw new AppError('NOT_FOUND', 'Onboarding job not found');
+    assertOwner(actor, rows[0]);
+    return rows[0];
+  }
+
+  /**
+   * POST /api/onboarding/jobs/{jobId}/confirm (IDT-96, IDT-97). The agent's submit
+   * is the verification: client-service creates the Verified client through
+   * createClientRecord() (Path 2), and only then is the job Confirmed.
+   *
+   * The job row stays locked during the call, so a discard can't slip in between
+   * creating the client and confirming the job. If client-service rejects the
+   * fields (duplicate email/phone, a validation rule), the rejection is audited,
+   * the job keeps its status and the error goes back to the agent to correct and
+   * retry. If this transaction fails after the client was created, a retry sends
+   * the same idempotency key and client-service returns the same client.
+   */
+  async function confirm(actor, jobId, { fields }) {
+    const idempotencyKey = confirmKey(jobId);
+    const outcome = await db.withTransaction(async (tx) => {
+      const row = await lockOwnJob(tx, actor, jobId);
+      if (row.status === 'Confirmed') throw new AppError('INVALID_STATE', 'This onboarding job is already confirmed');
+      if (row.status === 'Discarded') throw new AppError('INVALID_STATE', 'A discarded onboarding job cannot be confirmed');
+      if (!REVIEWABLE.includes(row.status))
+        throw new AppError('INVALID_STATE', 'Extraction has not finished yet. Try again when the draft is ready.');
+
+      let created;
+      try {
+        const { data } = await callService(`${clientServiceUrl().replace(/\/+$/, '')}/api/clients`, {
+          method: 'POST',
+          idempotencyKey,
+          // An agent is waiting on this click.
+          timeoutMs: 8000,
+          retries: 1,
+          body: {
+            onboardingJobId: jobId,
+            agentId: actor.userId,
+            objectKey: row.s3_object_key,
+            extractedFields: row.extracted_fields,
+            confidenceScore: row.overall_confidence === null ? null : Number(row.overall_confidence),
+            client: { ...fields, identityType: row.doc_type, reviewed: true },
+          },
+        });
+        created = data;
+      } catch (err) {
+        if (!(err instanceof AppError)) throw err;
+        // Client creation rejected: jobId, reason, time (the row's). Committed
+        // even though the confirm fails, and the job stays unconfirmed.
+        await db.writeAudit(tx, {
+          crudAction: 'Update',
+          entityId: jobId,
+          attributeName: 'confirmation',
+          afterValue: { outcome: 'Rejected', errorCode: err.code, reason: err.message, idempotencyKey },
+          agentId: actor.userId,
+        });
+        return { error: err };
+      }
+
+      const { rows } = await tx.query(
+        `UPDATE onboarding_job SET status = 'Confirmed', client_id = $2, confirmed_at = now(), updated_at = now()
+         WHERE job_id = $1 RETURNING *`,
+        [jobId, created.clientId],
+      );
+      const after = rows[0];
+      // Agent confirmation: the fields corrected from the draft, before and after
+      // (masked like client-service's own audit rows).
+      const draft = draftFields(row);
+      for (const field of Object.keys(draft)) {
+        if ((draft[field] ?? null) === (fields[field] ?? null)) continue;
+        await db.writeAudit(tx, {
+          crudAction: 'Update',
+          entityId: jobId,
+          attributeName: field,
+          beforeValue: maskAuditValue(field, draft[field]),
+          afterValue: maskAuditValue(field, fields[field]),
+          agentId: actor.userId,
+        });
+      }
+      await db.writeAudit(tx, {
+        crudAction: 'Update',
+        entityId: jobId,
+        attributeName: 'status',
+        beforeValue: row.status,
+        afterValue: after.status,
+        agentId: actor.userId,
+      });
+      // Client created via confirm: jobId, the returned clientId and the key used.
+      await db.writeAudit(tx, {
+        crudAction: 'Update',
+        entityId: jobId,
+        attributeName: 'confirmation',
+        afterValue: { outcome: 'ClientCreated', clientId: created.clientId, idempotencyKey, confirmedAt: after.confirmed_at },
+        agentId: actor.userId,
+      });
+      return { job: toJob(after) };
+    });
+    if (outcome.error) throw outcome.error;
+    return outcome.job;
+  }
+
+  /**
+   * PUT /api/onboarding/jobs/{jobId}/discard: the agent decides not to proceed.
+   * No client is created. Allowed from any non-terminal status; crm-extraction
+   * only writes a draft to a job that is still ExtractionPending, so a job
+   * discarded mid-extraction stays Discarded.
+   */
+  async function discard(actor, jobId, { reason }) {
+    return db.withTransaction(async (tx) => {
+      const row = await lockOwnJob(tx, actor, jobId);
+      if (TERMINAL.includes(row.status))
+        throw new AppError('INVALID_STATE', `A ${row.status.toLowerCase()} onboarding job cannot be discarded`);
+      const { rows } = await tx.query(
+        `UPDATE onboarding_job SET status = 'Discarded', discarded_reason = $2, discarded_at = now(), updated_at = now()
+         WHERE job_id = $1 RETURNING *`,
+        [jobId, reason],
+      );
+      const after = rows[0];
+      // jobId, agentId, the status at the time of discard (beforeValue), the
+      // reason and discardedAt.
+      await db.writeAudit(tx, {
+        crudAction: 'Update',
+        entityId: jobId,
+        attributeName: 'status',
+        beforeValue: row.status,
+        afterValue: { status: after.status, discardedReason: reason, discardedAt: after.discarded_at },
+        agentId: actor.userId,
+      });
+      return toJob(after);
+    });
+  }
+
+  return { create, get, list, confirm, discard };
 }
 
 module.exports = { createJobs, toJob, toSummary };
