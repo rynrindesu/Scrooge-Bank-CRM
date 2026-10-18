@@ -1,6 +1,6 @@
 'use strict';
 
-const { test, before, after } = require('node:test');
+const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -122,10 +122,12 @@ const app = createApp({ database, authOptions: { verifier, checkActive: async ()
 let server, base, pool;
 const LOG_FILE = path.join(__dirname, 'snapshot', 'test-log.txt');
 
+describe('GET /api/clients/:clientId/snapshot', () => {
+
 before(async () => {
   fs.writeFileSync(LOG_FILE, '');
   pool = await shared.getPool();
-  await pool.query('TRUNCATE task, interaction, client_goal, idempotency_key RESTART IDENTITY CASCADE');
+  await pool.query('TRUNCATE client_insight, task, interaction, client_goal, idempotency_key RESTART IDENTITY CASCADE');
   const seed = fs.readFileSync(path.join(__dirname, 'snapshot/seed.sql'), 'utf8');
   for (const stmt of seed.split(';').map(s => s.trim()).filter(Boolean)) {
     await pool.query(stmt);
@@ -287,3 +289,5 @@ test('10. audit row written to audit_log on snapshot read', async () => {
   );
   assert.equal(after.rows[0].n, before.rows[0].n + 1);
 });
+
+}); // describe GET /api/clients/:clientId/snapshot
