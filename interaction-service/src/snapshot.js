@@ -1,5 +1,6 @@
 'use strict';
 
+const { SQSClient, SendMessageCommand } = require('@aws-sdk/client-sqs');
 const shared = require('@crm/shared');
 
 // Functions to map snake_case database JSON to camelCase API response object
@@ -116,4 +117,59 @@ function createSnapshotHandler(deps = {}) {
   };
 }
 
-module.exports = { createSnapshotHandler };
+function createCaseSummaryHandler(deps = {}) {
+  const callService = deps.callService || shared.callService;
+  const getPool = deps.getPool || shared.getPool;
+  const AppError = deps.AppError || shared.AppError;
+  const getSQSClient = deps.getSQSClient || (() => new SQSClient({ region: process.env.AWS_REGION || 'ap-southeast-1' }));
+
+  return async function getCaseSummary(req, res) {
+    const { clientId } = req.params;
+
+    const { data: client } = await callService(
+      `${process.env.CLIENT_SERVICE_URL}/api/clients/${clientId}`,
+      { timeoutMs: 3000, retries: 1 },
+    );
+
+    if (req.user.role === 'Agent' && client.assignedAgentId !== req.user.userId) {
+      throw new AppError('FORBIDDEN', 'You are not assigned to this client');
+    }
+
+    const pool = await getPool();
+    const { rows } = await pool.query(
+      `SELECT ci.*
+       FROM client_insight ci
+       WHERE ci.client_id = $1
+         AND ci.generated_at > now() - INTERVAL '24 hours'
+         AND NOT EXISTS (
+           SELECT 1 FROM interaction i
+           WHERE i.client_id = $1
+             AND i.created_at > ci.generated_at
+         )
+       ORDER BY ci.generated_at DESC
+       LIMIT 1`,
+      [clientId],
+    );
+
+    if (rows[0]) {
+      const row = rows[0];
+      return res.json({
+        insightId: row.insight_id,
+        clientId: row.client_id,
+        summary: row.summary,
+        generatedAt: row.generated_at,
+        modelVersion: row.model_version,
+      });
+    }
+
+    const sqs = getSQSClient();
+    await sqs.send(new SendMessageCommand({
+      QueueUrl: process.env.CASE_SUMMARY_QUEUE_URL,
+      MessageBody: JSON.stringify({ clientId, requestId: req.id }),
+    }));
+
+    res.status(202).json({ status: 'queued' });
+  };
+}
+
+module.exports = { createSnapshotHandler, createCaseSummaryHandler };
