@@ -1,7 +1,18 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { SQSClient, SendMessageCommand } = require('@aws-sdk/client-sqs');
 const shared = require('@crm/shared');
+
+function caseSummaryDeduplicationId(clientId, latestInteractionAt) {
+  const sourceVersion = latestInteractionAt instanceof Date
+    ? latestInteractionAt.toISOString()
+    : String(latestInteractionAt || 'no-interactions');
+
+  return createHash('sha256')
+    .update(`${clientId}:${sourceVersion}`)
+    .digest('hex');
+}
 
 // Functions to map snake_case database JSON to camelCase API response object
 function mapInteraction(row) {
@@ -120,6 +131,7 @@ function createSnapshotHandler(deps = {}) {
 function createCaseSummaryHandler(deps = {}) {
   const callService = deps.callService || shared.callService;
   const getPool = deps.getPool || shared.getPool;
+  const writeAudit = deps.writeAudit || shared.writeAudit;
   const AppError = deps.AppError || shared.AppError;
   const getSQSClient = deps.getSQSClient || (() => new SQSClient({ region: process.env.AWS_REGION || 'ap-southeast-1' }));
 
@@ -151,8 +163,16 @@ function createCaseSummaryHandler(deps = {}) {
       [clientId],
     );
 
+    const auditRead = (result) => writeAudit(pool, {
+      crudAction: 'Read',
+      entityId: clientId,
+      agentId: req.user.userId,
+      afterValue: { resource: 'case_summary', result },
+    });
+
     if (rows[0]) {
       const row = rows[0];
+      await auditRead('cache_hit');
       return res.json({
         insightId: row.insight_id,
         clientId: row.client_id,
@@ -162,14 +182,28 @@ function createCaseSummaryHandler(deps = {}) {
       });
     }
 
+    const latestInteractionResult = await pool.query(
+      `SELECT max(created_at) AS latest_interaction_at
+       FROM interaction
+       WHERE client_id = $1`,
+      [clientId],
+    );
+    const latestInteractionAt = latestInteractionResult.rows[0].latest_interaction_at;
+    const sourceVersion = latestInteractionAt instanceof Date
+      ? latestInteractionAt.toISOString()
+      : 'no-interactions';
+
     const sqs = getSQSClient();
     await sqs.send(new SendMessageCommand({
       QueueUrl: process.env.CASE_SUMMARY_QUEUE_URL,
-      MessageBody: JSON.stringify({ clientId, requestId: req.id }),
+      MessageGroupId: clientId,
+      MessageDeduplicationId: caseSummaryDeduplicationId(clientId, sourceVersion),
+      MessageBody: JSON.stringify({ clientId, requestId: req.id, sourceVersion }),
     }));
 
+    await auditRead('queued');
     res.status(202).json({ status: 'queued' });
   };
 }
 
-module.exports = { createSnapshotHandler, createCaseSummaryHandler };
+module.exports = { caseSummaryDeduplicationId, createSnapshotHandler, createCaseSummaryHandler };

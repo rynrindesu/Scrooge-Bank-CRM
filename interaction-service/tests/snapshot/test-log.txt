@@ -1,0 +1,1277 @@
+Test 1: happy path — all sections populated
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000001/snapshot
+  Authorization: Bearer agent
+
+Response:
+  Status: 200
+  Body:
+{
+  "client": {
+    "clientId": "c0000000-0000-4000-8000-000000000001",
+    "fullName": "Alice Ang",
+    "dateOfBirth": "1990-05-15",
+    "nationality": "Singaporean",
+    "nricPassport": "S0000001A",
+    "email": "alice.ang@example.com",
+    "phone": "+65 9111 2222",
+    "address": "123 Orchard Road #05-01, Singapore 238858",
+    "assignedAgentId": "a0000000-0000-4000-8000-000000000001",
+    "status": "Active",
+    "createdAt": "2026-01-10T08:00:00.000Z",
+    "updatedAt": "2026-01-10T08:00:00.000Z"
+  },
+  "accounts": {
+    "items": [
+      {
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountNumber": "SGD-001-234567",
+        "accountType": "Savings",
+        "balance": "8750.00",
+        "currency": "SGD",
+        "status": "Active",
+        "createdAt": "2026-01-10T08:00:00.000Z",
+        "updatedAt": "2026-09-20T00:00:00.000Z"
+      },
+      {
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountNumber": "SGD-001-234568",
+        "accountType": "Current",
+        "balance": "12500.00",
+        "currency": "SGD",
+        "status": "Active",
+        "createdAt": "2026-01-10T08:00:00.000Z",
+        "updatedAt": "2026-09-22T00:00:00.000Z"
+      }
+    ],
+    "page": 1,
+    "pageSize": 20,
+    "totalItems": 2
+  },
+  "recentTransactions": {
+    "items": [
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000015",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "2000.00",
+        "date": "2026-09-22T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000014",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Withdrawal",
+        "amount": "1500.00",
+        "date": "2026-09-21T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000010",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "300.00",
+        "date": "2026-09-20T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000013",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "5000.00",
+        "date": "2026-09-19T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000009",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Deposit",
+        "amount": "2200.00",
+        "date": "2026-09-18T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000008",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "750.00",
+        "date": "2026-09-17T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000012",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Withdrawal",
+        "amount": "3000.00",
+        "date": "2026-09-17T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000007",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Deposit",
+        "amount": "1500.00",
+        "date": "2026-09-16T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000006",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "2000.00",
+        "date": "2026-09-15T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000011",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "10000.00",
+        "date": "2026-09-15T00:00:00.000Z",
+        "status": "Completed"
+      }
+    ],
+    "page": 1,
+    "pageSize": 10,
+    "totalItems": 15
+  },
+  "recentInteractions": [
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000004",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Goal Discussion",
+      "channel": "Chat",
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-10-01T11:00:00.000Z",
+      "updatedAt": "2026-10-01T11:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000003",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Complaint",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Client complained about a failed withdrawal transaction.",
+      "outcome": "Escalated",
+      "complaintStatus": "Investigating",
+      "createdAt": "2026-09-20T09:00:00.000Z",
+      "updatedAt": "2026-09-20T09:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Meeting",
+      "channel": "In-person",
+      "goalId": null,
+      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "outcome": "Follow-up Required",
+      "complaintStatus": null,
+      "createdAt": "2026-09-15T14:00:00.000Z",
+      "updatedAt": "2026-09-15T14:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Call",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Discussed property goal progress and reviewed savings plan.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-09-05T10:00:00.000Z",
+      "updatedAt": "2026-09-05T10:00:00.000Z"
+    }
+  ],
+  "goals": [
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": "ac000000-0000-4000-8000-000000000001",
+      "goalType": "Property",
+      "goalName": "Buy HDB Flat",
+      "currentAmount": "45000.00",
+      "targetAmount": "200000.00",
+      "progressPercentage": 22.5,
+      "targetDate": "2030-12-30T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    },
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": null,
+      "goalType": "Retirement",
+      "goalName": "Retirement Fund",
+      "currentAmount": "120000.00",
+      "targetAmount": "500000.00",
+      "progressPercentage": 24,
+      "targetDate": "2040-05-14T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    }
+  ],
+  "unavailable": []
+}
+
+---
+Test 2: happy path, empty DB — interactions and goals are []
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000099/snapshot
+  Authorization: Bearer agent
+
+Response:
+  Status: 200
+  Body:
+{
+  "client": {
+    "clientId": "c0000000-0000-4000-8000-000000000099",
+    "fullName": "Empty Client",
+    "assignedAgentId": "a0000000-0000-4000-8000-000000000001",
+    "status": "Active",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z"
+  },
+  "accounts": {
+    "items": [],
+    "page": 1,
+    "pageSize": 20,
+    "totalItems": 0
+  },
+  "recentTransactions": {
+    "items": [],
+    "page": 1,
+    "pageSize": 10,
+    "totalItems": 0
+  },
+  "recentInteractions": [],
+  "goals": [],
+  "unavailable": []
+}
+
+---
+Test 3: client not found → 404
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000001/snapshot
+  Authorization: Bearer agent
+
+Response:
+  Status: 404
+  Body:
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "Client not found",
+    "requestId": "c92855aa-bcb4-4723-9865-701097648c00"
+  }
+}
+
+---
+Test 4: client service unreachable → 503
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000001/snapshot
+  Authorization: Bearer agent
+
+Response:
+  Status: 503
+  Body:
+{
+  "error": {
+    "code": "DEPENDENCY_UNAVAILABLE",
+    "message": "A required service is temporarily unavailable",
+    "requestId": "d602f02b-ded7-41fa-b3be-23cf0394f99e"
+  }
+}
+
+---
+Test 5: agent not assigned to client → 403
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000001/snapshot
+  Authorization: Bearer other-agent
+
+Response:
+  Status: 403
+  Body:
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "You are not assigned to this client",
+    "requestId": "ccb6cf57-2775-4f85-8272-29fa97bf99d6"
+  }
+}
+
+---
+Test 6: accounts call fails — accounts null, listed in unavailable
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000001/snapshot
+  Authorization: Bearer agent
+
+Response:
+  Status: 200
+  Body:
+{
+  "client": {
+    "clientId": "c0000000-0000-4000-8000-000000000001",
+    "fullName": "Alice Ang",
+    "dateOfBirth": "1990-05-15",
+    "nationality": "Singaporean",
+    "nricPassport": "S0000001A",
+    "email": "alice.ang@example.com",
+    "phone": "+65 9111 2222",
+    "address": "123 Orchard Road #05-01, Singapore 238858",
+    "assignedAgentId": "a0000000-0000-4000-8000-000000000001",
+    "status": "Active",
+    "createdAt": "2026-01-10T08:00:00.000Z",
+    "updatedAt": "2026-01-10T08:00:00.000Z"
+  },
+  "accounts": null,
+  "recentTransactions": {
+    "items": [
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000015",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "2000.00",
+        "date": "2026-09-22T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000014",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Withdrawal",
+        "amount": "1500.00",
+        "date": "2026-09-21T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000010",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "300.00",
+        "date": "2026-09-20T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000013",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "5000.00",
+        "date": "2026-09-19T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000009",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Deposit",
+        "amount": "2200.00",
+        "date": "2026-09-18T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000008",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "750.00",
+        "date": "2026-09-17T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000012",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Withdrawal",
+        "amount": "3000.00",
+        "date": "2026-09-17T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000007",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Deposit",
+        "amount": "1500.00",
+        "date": "2026-09-16T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000006",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "2000.00",
+        "date": "2026-09-15T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000011",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "10000.00",
+        "date": "2026-09-15T00:00:00.000Z",
+        "status": "Completed"
+      }
+    ],
+    "page": 1,
+    "pageSize": 10,
+    "totalItems": 15
+  },
+  "recentInteractions": [
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000004",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Goal Discussion",
+      "channel": "Chat",
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-10-01T11:00:00.000Z",
+      "updatedAt": "2026-10-01T11:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000003",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Complaint",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Client complained about a failed withdrawal transaction.",
+      "outcome": "Escalated",
+      "complaintStatus": "Investigating",
+      "createdAt": "2026-09-20T09:00:00.000Z",
+      "updatedAt": "2026-09-20T09:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Meeting",
+      "channel": "In-person",
+      "goalId": null,
+      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "outcome": "Follow-up Required",
+      "complaintStatus": null,
+      "createdAt": "2026-09-15T14:00:00.000Z",
+      "updatedAt": "2026-09-15T14:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Call",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Discussed property goal progress and reviewed savings plan.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-09-05T10:00:00.000Z",
+      "updatedAt": "2026-09-05T10:00:00.000Z"
+    }
+  ],
+  "goals": [
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": "ac000000-0000-4000-8000-000000000001",
+      "goalType": "Property",
+      "goalName": "Buy HDB Flat",
+      "currentAmount": "45000.00",
+      "targetAmount": "200000.00",
+      "progressPercentage": 22.5,
+      "targetDate": "2030-12-30T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    },
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": null,
+      "goalType": "Retirement",
+      "goalName": "Retirement Fund",
+      "currentAmount": "120000.00",
+      "targetAmount": "500000.00",
+      "progressPercentage": 24,
+      "targetDate": "2040-05-14T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    }
+  ],
+  "unavailable": [
+    "accounts"
+  ]
+}
+
+---
+Test 7: transactions call fails — recentTransactions null, listed in unavailable
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000001/snapshot
+  Authorization: Bearer agent
+
+Response:
+  Status: 200
+  Body:
+{
+  "client": {
+    "clientId": "c0000000-0000-4000-8000-000000000001",
+    "fullName": "Alice Ang",
+    "dateOfBirth": "1990-05-15",
+    "nationality": "Singaporean",
+    "nricPassport": "S0000001A",
+    "email": "alice.ang@example.com",
+    "phone": "+65 9111 2222",
+    "address": "123 Orchard Road #05-01, Singapore 238858",
+    "assignedAgentId": "a0000000-0000-4000-8000-000000000001",
+    "status": "Active",
+    "createdAt": "2026-01-10T08:00:00.000Z",
+    "updatedAt": "2026-01-10T08:00:00.000Z"
+  },
+  "accounts": {
+    "items": [
+      {
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountNumber": "SGD-001-234567",
+        "accountType": "Savings",
+        "balance": "8750.00",
+        "currency": "SGD",
+        "status": "Active",
+        "createdAt": "2026-01-10T08:00:00.000Z",
+        "updatedAt": "2026-09-20T00:00:00.000Z"
+      },
+      {
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountNumber": "SGD-001-234568",
+        "accountType": "Current",
+        "balance": "12500.00",
+        "currency": "SGD",
+        "status": "Active",
+        "createdAt": "2026-01-10T08:00:00.000Z",
+        "updatedAt": "2026-09-22T00:00:00.000Z"
+      }
+    ],
+    "page": 1,
+    "pageSize": 20,
+    "totalItems": 2
+  },
+  "recentTransactions": null,
+  "recentInteractions": [
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000004",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Goal Discussion",
+      "channel": "Chat",
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-10-01T11:00:00.000Z",
+      "updatedAt": "2026-10-01T11:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000003",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Complaint",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Client complained about a failed withdrawal transaction.",
+      "outcome": "Escalated",
+      "complaintStatus": "Investigating",
+      "createdAt": "2026-09-20T09:00:00.000Z",
+      "updatedAt": "2026-09-20T09:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Meeting",
+      "channel": "In-person",
+      "goalId": null,
+      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "outcome": "Follow-up Required",
+      "complaintStatus": null,
+      "createdAt": "2026-09-15T14:00:00.000Z",
+      "updatedAt": "2026-09-15T14:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Call",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Discussed property goal progress and reviewed savings plan.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-09-05T10:00:00.000Z",
+      "updatedAt": "2026-09-05T10:00:00.000Z"
+    }
+  ],
+  "goals": [
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": "ac000000-0000-4000-8000-000000000001",
+      "goalType": "Property",
+      "goalName": "Buy HDB Flat",
+      "currentAmount": "45000.00",
+      "targetAmount": "200000.00",
+      "progressPercentage": 22.5,
+      "targetDate": "2030-12-30T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    },
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": null,
+      "goalType": "Retirement",
+      "goalName": "Retirement Fund",
+      "currentAmount": "120000.00",
+      "targetAmount": "500000.00",
+      "progressPercentage": 24,
+      "targetDate": "2040-05-14T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    }
+  ],
+  "unavailable": [
+    "recentTransactions"
+  ]
+}
+
+---
+Test 8: both parallel calls fail — DB sections still populated
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000001/snapshot
+  Authorization: Bearer agent
+
+Response:
+  Status: 200
+  Body:
+{
+  "client": {
+    "clientId": "c0000000-0000-4000-8000-000000000001",
+    "fullName": "Alice Ang",
+    "dateOfBirth": "1990-05-15",
+    "nationality": "Singaporean",
+    "nricPassport": "S0000001A",
+    "email": "alice.ang@example.com",
+    "phone": "+65 9111 2222",
+    "address": "123 Orchard Road #05-01, Singapore 238858",
+    "assignedAgentId": "a0000000-0000-4000-8000-000000000001",
+    "status": "Active",
+    "createdAt": "2026-01-10T08:00:00.000Z",
+    "updatedAt": "2026-01-10T08:00:00.000Z"
+  },
+  "accounts": null,
+  "recentTransactions": null,
+  "recentInteractions": [
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000004",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Goal Discussion",
+      "channel": "Chat",
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-10-01T11:00:00.000Z",
+      "updatedAt": "2026-10-01T11:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000003",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Complaint",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Client complained about a failed withdrawal transaction.",
+      "outcome": "Escalated",
+      "complaintStatus": "Investigating",
+      "createdAt": "2026-09-20T09:00:00.000Z",
+      "updatedAt": "2026-09-20T09:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Meeting",
+      "channel": "In-person",
+      "goalId": null,
+      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "outcome": "Follow-up Required",
+      "complaintStatus": null,
+      "createdAt": "2026-09-15T14:00:00.000Z",
+      "updatedAt": "2026-09-15T14:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Call",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Discussed property goal progress and reviewed savings plan.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-09-05T10:00:00.000Z",
+      "updatedAt": "2026-09-05T10:00:00.000Z"
+    }
+  ],
+  "goals": [
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": "ac000000-0000-4000-8000-000000000001",
+      "goalType": "Property",
+      "goalName": "Buy HDB Flat",
+      "currentAmount": "45000.00",
+      "targetAmount": "200000.00",
+      "progressPercentage": 22.5,
+      "targetDate": "2030-12-30T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    },
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": null,
+      "goalType": "Retirement",
+      "goalName": "Retirement Fund",
+      "currentAmount": "120000.00",
+      "targetAmount": "500000.00",
+      "progressPercentage": 24,
+      "targetDate": "2040-05-14T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    }
+  ],
+  "unavailable": [
+    "accounts",
+    "recentTransactions"
+  ]
+}
+
+---
+Test 9: requests the first 10 transactions with required call options
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000001/snapshot
+  Authorization: Bearer agent
+
+Response:
+  Status: 200
+  Body:
+{
+  "client": {
+    "clientId": "c0000000-0000-4000-8000-000000000001",
+    "fullName": "Alice Ang",
+    "dateOfBirth": "1990-05-15",
+    "nationality": "Singaporean",
+    "nricPassport": "S0000001A",
+    "email": "alice.ang@example.com",
+    "phone": "+65 9111 2222",
+    "address": "123 Orchard Road #05-01, Singapore 238858",
+    "assignedAgentId": "a0000000-0000-4000-8000-000000000001",
+    "status": "Active",
+    "createdAt": "2026-01-10T08:00:00.000Z",
+    "updatedAt": "2026-01-10T08:00:00.000Z"
+  },
+  "accounts": {
+    "items": [
+      {
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountNumber": "SGD-001-234567",
+        "accountType": "Savings",
+        "balance": "8750.00",
+        "currency": "SGD",
+        "status": "Active",
+        "createdAt": "2026-01-10T08:00:00.000Z",
+        "updatedAt": "2026-09-20T00:00:00.000Z"
+      },
+      {
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountNumber": "SGD-001-234568",
+        "accountType": "Current",
+        "balance": "12500.00",
+        "currency": "SGD",
+        "status": "Active",
+        "createdAt": "2026-01-10T08:00:00.000Z",
+        "updatedAt": "2026-09-22T00:00:00.000Z"
+      }
+    ],
+    "page": 1,
+    "pageSize": 20,
+    "totalItems": 2
+  },
+  "recentTransactions": {
+    "items": [
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000015",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "2000.00",
+        "date": "2026-09-22T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000014",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Withdrawal",
+        "amount": "1500.00",
+        "date": "2026-09-21T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000010",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "300.00",
+        "date": "2026-09-20T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000013",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "5000.00",
+        "date": "2026-09-19T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000009",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Deposit",
+        "amount": "2200.00",
+        "date": "2026-09-18T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000008",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "750.00",
+        "date": "2026-09-17T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000012",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Withdrawal",
+        "amount": "3000.00",
+        "date": "2026-09-17T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000007",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Deposit",
+        "amount": "1500.00",
+        "date": "2026-09-16T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000006",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "2000.00",
+        "date": "2026-09-15T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000011",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "10000.00",
+        "date": "2026-09-15T00:00:00.000Z",
+        "status": "Completed"
+      }
+    ],
+    "page": 1,
+    "pageSize": 10,
+    "totalItems": 15
+  },
+  "recentInteractions": [
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000004",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Goal Discussion",
+      "channel": "Chat",
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-10-01T11:00:00.000Z",
+      "updatedAt": "2026-10-01T11:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000003",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Complaint",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Client complained about a failed withdrawal transaction.",
+      "outcome": "Escalated",
+      "complaintStatus": "Investigating",
+      "createdAt": "2026-09-20T09:00:00.000Z",
+      "updatedAt": "2026-09-20T09:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Meeting",
+      "channel": "In-person",
+      "goalId": null,
+      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "outcome": "Follow-up Required",
+      "complaintStatus": null,
+      "createdAt": "2026-09-15T14:00:00.000Z",
+      "updatedAt": "2026-09-15T14:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Call",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Discussed property goal progress and reviewed savings plan.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-09-05T10:00:00.000Z",
+      "updatedAt": "2026-09-05T10:00:00.000Z"
+    }
+  ],
+  "goals": [
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": "ac000000-0000-4000-8000-000000000001",
+      "goalType": "Property",
+      "goalName": "Buy HDB Flat",
+      "currentAmount": "45000.00",
+      "targetAmount": "200000.00",
+      "progressPercentage": 22.5,
+      "targetDate": "2030-12-30T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    },
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": null,
+      "goalType": "Retirement",
+      "goalName": "Retirement Fund",
+      "currentAmount": "120000.00",
+      "targetAmount": "500000.00",
+      "progressPercentage": 24,
+      "targetDate": "2040-05-14T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    }
+  ],
+  "unavailable": []
+}
+
+---
+Test 10: audit row written to audit_log on snapshot read
+
+Request:
+  GET /api/clients/c0000000-0000-4000-8000-000000000001/snapshot
+  Authorization: Bearer agent
+
+Response:
+  Status: 200
+  Body:
+{
+  "client": {
+    "clientId": "c0000000-0000-4000-8000-000000000001",
+    "fullName": "Alice Ang",
+    "dateOfBirth": "1990-05-15",
+    "nationality": "Singaporean",
+    "nricPassport": "S0000001A",
+    "email": "alice.ang@example.com",
+    "phone": "+65 9111 2222",
+    "address": "123 Orchard Road #05-01, Singapore 238858",
+    "assignedAgentId": "a0000000-0000-4000-8000-000000000001",
+    "status": "Active",
+    "createdAt": "2026-01-10T08:00:00.000Z",
+    "updatedAt": "2026-01-10T08:00:00.000Z"
+  },
+  "accounts": {
+    "items": [
+      {
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountNumber": "SGD-001-234567",
+        "accountType": "Savings",
+        "balance": "8750.00",
+        "currency": "SGD",
+        "status": "Active",
+        "createdAt": "2026-01-10T08:00:00.000Z",
+        "updatedAt": "2026-09-20T00:00:00.000Z"
+      },
+      {
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountNumber": "SGD-001-234568",
+        "accountType": "Current",
+        "balance": "12500.00",
+        "currency": "SGD",
+        "status": "Active",
+        "createdAt": "2026-01-10T08:00:00.000Z",
+        "updatedAt": "2026-09-22T00:00:00.000Z"
+      }
+    ],
+    "page": 1,
+    "pageSize": 20,
+    "totalItems": 2
+  },
+  "recentTransactions": {
+    "items": [
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000015",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "2000.00",
+        "date": "2026-09-22T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000014",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Withdrawal",
+        "amount": "1500.00",
+        "date": "2026-09-21T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000010",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "300.00",
+        "date": "2026-09-20T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000013",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "5000.00",
+        "date": "2026-09-19T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000009",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Deposit",
+        "amount": "2200.00",
+        "date": "2026-09-18T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000008",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "750.00",
+        "date": "2026-09-17T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000012",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Withdrawal",
+        "amount": "3000.00",
+        "date": "2026-09-17T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000007",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Deposit",
+        "amount": "1500.00",
+        "date": "2026-09-16T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000006",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000001",
+        "transactionType": "Withdrawal",
+        "amount": "2000.00",
+        "date": "2026-09-15T00:00:00.000Z",
+        "status": "Completed"
+      },
+      {
+        "transactionId": "t0000000-0000-4000-8000-000000000011",
+        "clientId": "c0000000-0000-4000-8000-000000000001",
+        "accountId": "ac000000-0000-4000-8000-000000000002",
+        "transactionType": "Deposit",
+        "amount": "10000.00",
+        "date": "2026-09-15T00:00:00.000Z",
+        "status": "Completed"
+      }
+    ],
+    "page": 1,
+    "pageSize": 10,
+    "totalItems": 15
+  },
+  "recentInteractions": [
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000004",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Goal Discussion",
+      "channel": "Chat",
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-10-01T11:00:00.000Z",
+      "updatedAt": "2026-10-01T11:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000003",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Complaint",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Client complained about a failed withdrawal transaction.",
+      "outcome": "Escalated",
+      "complaintStatus": "Investigating",
+      "createdAt": "2026-09-20T09:00:00.000Z",
+      "updatedAt": "2026-09-20T09:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Meeting",
+      "channel": "In-person",
+      "goalId": null,
+      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "outcome": "Follow-up Required",
+      "complaintStatus": null,
+      "createdAt": "2026-09-15T14:00:00.000Z",
+      "updatedAt": "2026-09-15T14:00:00.000Z"
+    },
+    {
+      "interactionId": "e0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "agentId": "a0000000-0000-4000-8000-000000000001",
+      "type": "Call",
+      "channel": "Phone",
+      "goalId": null,
+      "notes": "Discussed property goal progress and reviewed savings plan.",
+      "outcome": "Resolved",
+      "complaintStatus": null,
+      "createdAt": "2026-09-05T10:00:00.000Z",
+      "updatedAt": "2026-09-05T10:00:00.000Z"
+    }
+  ],
+  "goals": [
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000001",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": "ac000000-0000-4000-8000-000000000001",
+      "goalType": "Property",
+      "goalName": "Buy HDB Flat",
+      "currentAmount": "45000.00",
+      "targetAmount": "200000.00",
+      "progressPercentage": 22.5,
+      "targetDate": "2030-12-30T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    },
+    {
+      "goalId": "b0000000-0000-4000-8000-000000000002",
+      "clientId": "c0000000-0000-4000-8000-000000000001",
+      "accountId": null,
+      "goalType": "Retirement",
+      "goalName": "Retirement Fund",
+      "currentAmount": "120000.00",
+      "targetAmount": "500000.00",
+      "progressPercentage": 24,
+      "targetDate": "2040-05-14T16:00:00.000Z",
+      "status": "Active",
+      "createdAt": "2026-03-01T08:00:00.000Z",
+      "updatedAt": "2026-09-01T08:00:00.000Z"
+    }
+  ],
+  "unavailable": []
+}
+
+---

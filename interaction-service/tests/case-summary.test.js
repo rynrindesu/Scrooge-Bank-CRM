@@ -27,11 +27,17 @@ let callServiceImpl = async (url) => {
 
 // Captured SQS sends — reset before tests that check it
 let sqsSent = [];
+let sqsCommands = [];
 
 const database = {
   ...shared,
   callService: (url, opts) => callServiceImpl(url, opts),
-  getSQSClient: () => ({ send: async (cmd) => { sqsSent.push(JSON.parse(cmd.input.MessageBody)); } }),
+  getSQSClient: () => ({
+    send: async (cmd) => {
+      sqsCommands.push(cmd.input);
+      sqsSent.push(JSON.parse(cmd.input.MessageBody));
+    },
+  }),
 };
 
 const verifier = {
@@ -76,9 +82,33 @@ function get(clientId, token = 'agent') {
   });
 }
 
+async function readAuditCount(clientId) {
+  const { rows } = await pool.query(
+    `SELECT count(*)::int AS n
+     FROM interactions.audit_log
+     WHERE entity_id = $1 AND crud_action = 'Read'`,
+    [clientId],
+  );
+  return rows[0].n;
+}
+
+async function latestReadAudit(clientId) {
+  const { rows } = await pool.query(
+    `SELECT entity_id, agent_id, after_value
+     FROM interactions.audit_log
+     WHERE entity_id = $1 AND crud_action = 'Read'
+     ORDER BY date_time DESC
+     LIMIT 1`,
+    [clientId],
+  );
+  return rows[0];
+}
+
 it('1. 200 with cached insight when a fresh row exists', async () => {
   sqsSent = [];
+  sqsCommands = [];
   callServiceImpl = async (url) => ({ data: profileMap[url.split('/api/clients/')[1]] });
+  const auditsBefore = await readAuditCount(ALICE_ID);
   const res = await get(ALICE_ID);
   assert.equal(res.status, 200);
   const body = await res.json();
@@ -87,37 +117,74 @@ it('1. 200 with cached insight when a fresh row exists', async () => {
   assert.equal(body.modelVersion, 'amazon.nova-pro-v1:0');
   assert.ok(body.summary.length > 0);
   assert.equal(sqsSent.length, 0, 'must not queue when cache is fresh');
+  assert.equal(await readAuditCount(ALICE_ID), auditsBefore + 1);
+  const audit = await latestReadAudit(ALICE_ID);
+  assert.equal(audit.entity_id, ALICE_ID);
+  assert.equal(audit.agent_id, AGENT_ID);
+  assert.deepEqual(JSON.parse(audit.after_value), { resource: 'case_summary', result: 'cache_hit' });
+  assert.ok(!audit.after_value.includes(body.summary), 'summary text must not be copied into the audit log');
 });
 
 it('2. 202 and SQS message when no fresh row exists', async () => {
   sqsSent = [];
+  sqsCommands = [];
   callServiceImpl = async (url) => ({ data: profileMap[url.split('/api/clients/')[1]] });
+  const auditsBefore = await readAuditCount(EMPTY_ID);
   const res = await get(EMPTY_ID);
   assert.equal(res.status, 202);
   assert.deepEqual(await res.json(), { status: 'queued' });
   assert.equal(sqsSent.length, 1);
   assert.equal(sqsSent[0].clientId, EMPTY_ID);
+  assert.equal(sqsSent[0].sourceVersion, 'no-interactions');
+  assert.equal(sqsCommands[0].MessageGroupId, EMPTY_ID);
+  assert.match(sqsCommands[0].MessageDeduplicationId, /^[a-f0-9]{64}$/);
+  assert.equal(await readAuditCount(EMPTY_ID), auditsBefore + 1);
+  const audit = await latestReadAudit(EMPTY_ID);
+  assert.equal(audit.entity_id, EMPTY_ID);
+  assert.equal(audit.agent_id, AGENT_ID);
+  assert.deepEqual(JSON.parse(audit.after_value), { resource: 'case_summary', result: 'queued' });
 });
 
-it('3. Admin bypasses the agent assignment check', async () => {
+it('3. repeated cache misses use the same FIFO deduplication ID', async () => {
+  sqsSent = [];
+  sqsCommands = [];
+  callServiceImpl = async (url) => ({ data: profileMap[url.split('/api/clients/')[1]] });
+
+  const first = await get(EMPTY_ID);
+  const second = await get(EMPTY_ID);
+
+  assert.equal(first.status, 202);
+  assert.equal(second.status, 202);
+  assert.equal(sqsCommands.length, 2);
+  assert.equal(sqsCommands[0].MessageGroupId, EMPTY_ID);
+  assert.equal(sqsCommands[1].MessageGroupId, EMPTY_ID);
+  assert.equal(sqsCommands[0].MessageDeduplicationId, sqsCommands[1].MessageDeduplicationId);
+});
+
+it('4. Admin bypasses the agent assignment check', async () => {
   callServiceImpl = async () => ({ data: profileMap[ALICE_ID] });
   const res = await get(ALICE_ID, 'admin');
   assert.equal(res.status, 200);
   assert.equal((await res.json()).insightId, INSIGHT_ID);
 });
 
-it('4. FORBIDDEN when Agent is not assigned to the client', async () => {
+it('5. FORBIDDEN when Agent is not assigned to the client', async () => {
   callServiceImpl = async () => ({ data: profileMap[ALICE_ID] });
+  const auditsBefore = await readAuditCount(ALICE_ID);
   const res = await get(ALICE_ID, 'other-agent');
   assert.equal(res.status, 403);
+  assert.equal(await readAuditCount(ALICE_ID), auditsBefore);
 });
 
-it('5. client-service error propagates without queuing', async () => {
+it('6. client-service error propagates without queuing', async () => {
   sqsSent = [];
+  sqsCommands = [];
   callServiceImpl = async () => { throw new AppError('DEPENDENCY_UNAVAILABLE', 'client-service down'); };
+  const auditsBefore = await readAuditCount(ALICE_ID);
   const res = await get(ALICE_ID);
   assert.equal(res.status, 503);
   assert.equal(sqsSent.length, 0);
+  assert.equal(await readAuditCount(ALICE_ID), auditsBefore);
 });
 
 }); // describe GET /api/clients/:clientId/case-summary
