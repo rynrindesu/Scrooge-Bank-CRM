@@ -440,11 +440,11 @@ Resources:
       Tags:
         - { Key: project, Value: crm }
 
-  # Limitation: SQS cannot be capped below 2 concurrent invocations, but the function's reserved
-  # concurrency is 1 (so two runs never overlap). If a second message arrives during a run, that
-  # attempt is throttled and the message comes back after the 60-minute visibility timeout. It is
-  # delayed, not lost, but every throttled receive counts toward maxReceiveCount. The cap of 2
-  # only limits how many attempts SQS makes; it does not remove throttling.
+  # No ScalingConfig here: Lambda rejects a MaximumConcurrency (minimum 2) above the function's
+  # reserved concurrency (1). The reserved concurrency of 1 is what stops two runs overlapping.
+  # If a second message arrives during a run, that attempt is throttled and the message comes back
+  # after the 60-minute visibility timeout. It is delayed, not lost, but every throttled receive
+  # counts toward maxReceiveCount.
   IngestionEventSourceMapping:
     Type: AWS::Lambda::EventSourceMapping
     Properties:
@@ -452,8 +452,6 @@ Resources:
       FunctionName: !Ref IngestionFunction
       BatchSize: 1
       Enabled: true
-      ScalingConfig:
-        MaximumConcurrency: 2
 
 # Exports the SQS queue URL for the Admin re-trigger endpoint.
 # Transaction Service uses INGESTION_QUEUE_URL and sqs:SendMessage
