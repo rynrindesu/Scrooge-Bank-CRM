@@ -82,6 +82,19 @@ function isFollowUpRequired(body) {
   return body.outcome === 'Follow-up Required' || body.type === 'Complaint';
 }
 
+function interactionTaskNotes(interaction) {
+  const summary = interaction.notes.trim().replace(/\s+/g, ' ').slice(0, 100);
+  return `${interaction.type} · ${interaction.interaction_id}${summary ? ` — ${summary}` : ''}`;
+}
+
+function initialGoalAmount(body) {
+  return body.currentAmount ?? '0.00';
+}
+
+function shouldResolveOnTaskCompletion(interaction) {
+  return Boolean(interaction && interaction.outcome !== 'Resolved');
+}
+
 function defaultDueDate() {
   const date = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
   return date.toISOString().slice(0, 10);
@@ -105,9 +118,9 @@ function createApp({ database = db } = {}) {
     if (details.length) throw new AppError('VALIDATION_FAILED', 'Goal fields are invalid', details);
     const row = await database.withTransaction(async (tx) => {
       const result = await tx.query(
-        `INSERT INTO client_goal (client_id, account_id, goal_type, goal_name, target_amount, target_date)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [req.params.clientId, req.body.accountId || null, req.body.goalType, req.body.goalName.trim(), req.body.targetAmount, req.body.targetDate],
+        `INSERT INTO client_goal (client_id, account_id, goal_type, goal_name, current_amount, target_amount, target_date)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [req.params.clientId, req.body.accountId || null, req.body.goalType, req.body.goalName.trim(), initialGoalAmount(req.body), req.body.targetAmount, req.body.targetDate],
       );
       await database.writeAudit(tx, {
         crudAction: 'Create', entityId: result.rows[0].goal_id, afterValue: result.rows[0], agentId: actorId(req),
@@ -170,7 +183,7 @@ function createApp({ database = db } = {}) {
         const taskResult = await tx.query(
           `INSERT INTO task (interaction_id, client_id, assigned_agent_id, due_date, priority, source, notes)
            VALUES ($1, $2, $3, $4, $5, 'Agent', $6) RETURNING *`,
-          [interaction.interaction_id, req.params.clientId, actorId(req), req.body.dueDate || defaultDueDate(), req.body.type === 'Complaint' ? 'High' : 'Med', req.body.taskNotes || `Follow up on ${req.body.type.toLowerCase()}`],
+          [interaction.interaction_id, req.params.clientId, actorId(req), defaultDueDate(), req.body.type === 'Complaint' ? 'High' : 'Med', interactionTaskNotes(interaction)],
         );
         task = taskResult.rows[0];
       }
@@ -240,7 +253,7 @@ function createApp({ database = db } = {}) {
       let cascaded = null;
       if (req.body.status === 'Done' && current.interaction_id) {
         const linked = await tx.query('SELECT * FROM interaction WHERE interaction_id = $1 FOR UPDATE', [current.interaction_id]);
-        if (linked.rows[0]?.type !== 'Complaint' && linked.rows[0]?.outcome !== 'Resolved') {
+        if (shouldResolveOnTaskCompletion(linked.rows[0])) {
           const interaction = await tx.query("UPDATE interaction SET outcome = 'Resolved', updated_at = now() WHERE interaction_id = $1 RETURNING *", [current.interaction_id]);
           await database.auditChanges(tx, { entityId: current.interaction_id, agentId: actorId(req), before: linked.rows[0], after: interaction.rows[0], fields: ['outcome'] });
           cascaded = mapInteraction(interaction.rows[0]);
@@ -293,4 +306,4 @@ function createApp({ database = db } = {}) {
   return app;
 }
 
-module.exports = { createApp };
+module.exports = { createApp, initialGoalAmount, interactionTaskNotes, shouldResolveOnTaskCompletion };

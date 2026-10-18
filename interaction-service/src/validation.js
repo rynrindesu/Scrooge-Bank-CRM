@@ -17,7 +17,7 @@ function validateGoal(body, partial = false) {
   if (!partial || body.goalName !== undefined) problems.push((typeof body.goalName !== 'string' || body.goalName.trim() === '') && { field: 'goalName', issue: 'is required' });
   if (!partial || body.targetAmount !== undefined) problems.push((typeof body.targetAmount !== 'string' && typeof body.targetAmount !== 'number' || Number(body.targetAmount) <= 0) && { field: 'targetAmount', issue: 'must be greater than zero' });
   if (!partial || body.targetDate !== undefined) problems.push((typeof body.targetDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.targetDate)) && { field: 'targetDate', issue: 'must be YYYY-MM-DD' });
-  if (body.currentAmount !== undefined) problems.push(Number(body.currentAmount) < 0 && { field: 'currentAmount', issue: 'cannot be negative' });
+  if (body.currentAmount !== undefined) problems.push((!['string', 'number'].includes(typeof body.currentAmount) || !Number.isFinite(Number(body.currentAmount)) || Number(body.currentAmount) < 0) && { field: 'currentAmount', issue: 'must be a finite non-negative amount' });
   if (body.status !== undefined) problems.push(!GOAL_STATUSES.has(body.status) && { field: 'status', issue: 'must be Active, Completed or Cancelled' });
   return issues(...problems);
 }
