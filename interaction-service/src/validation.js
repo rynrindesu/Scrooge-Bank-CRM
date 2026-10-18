@@ -1,7 +1,7 @@
 const GOAL_TYPES = new Set(['Property', 'Retirement', 'Education', 'Other']);
 const GOAL_STATUSES = new Set(['Active', 'Completed', 'Cancelled']);
-const INTERACTION_TYPES = new Set(['Call', 'Meeting', 'Email', 'Complaint', 'Goal Discussion']);
-const CHANNELS = new Set(['Phone', 'Email', 'In-person', 'Chat']);
+const INTERACTION_TYPES = new Set(['Complaint', 'Goal Discussion', 'Account Servicing', 'Financial Planning/Product Review', 'General Enquiry']);
+const CHANNELS = new Set(['Phone', 'Email', 'In-Person', 'Video Call']);
 const OUTCOMES = new Set(['Resolved', 'Follow-up Required', 'Escalated']);
 const PRIORITIES = new Set(['Low', 'Med', 'High']);
 const TASK_STATUSES = new Set(['Open', 'In-progress', 'Done']);

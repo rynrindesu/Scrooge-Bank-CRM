@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { COMPLAINT_STATUSES, nextComplaintStatus, validateGoal, validateInteraction, validateTask } = require('../src/validation');
-const { initialGoalAmount, interactionTaskNotes, shouldResolveOnTaskCompletion } = require('../src/app');
+const { initialGoalAmount, interactionTaskNotes, isFollowUpRequired, shouldResolveOnTaskCompletion } = require('../src/app');
 
 test('goal validation accepts the feature contract and rejects invalid fields', () => {
   assert.deepEqual(validateGoal({ goalType: 'Retirement', goalName: 'Retirement fund', targetAmount: '100000.00', targetDate: '2035-12-31' }), []);
@@ -14,9 +14,19 @@ test('goal creation preserves supplied current amount and defaults an omitted am
   assert.equal(validateGoal({ goalType: 'Property', goalName: 'House', targetAmount: '100000.00', targetDate: '2030-01-01', currentAmount: 'not-a-number' }).length, 1);
 });
 
-test('interaction validation accepts complaint fields', () => {
+test('interaction validation accepts the purpose and channel contract', () => {
   assert.deepEqual(validateInteraction({ type: 'Complaint', channel: 'Email', notes: 'Fee dispute', outcome: 'Follow-up Required' }), []);
-  assert.equal(validateInteraction({ type: 'Call', channel: 'Phone', notes: 4, outcome: 'Resolved' }).length, 1);
+  assert.deepEqual(validateInteraction({ type: 'Financial Planning/Product Review', channel: 'Video Call', notes: 'Portfolio review', outcome: 'Resolved' }), []);
+  assert.equal(validateInteraction({ type: 'General Enquiry', channel: 'Chat', notes: 'Unsupported channel', outcome: 'Resolved' }).length, 1);
+  assert.equal(validateInteraction({ type: 'Call', channel: 'Phone', notes: 'Legacy type', outcome: 'Resolved' }).length, 1);
+  assert.equal(validateInteraction({ type: 'General Enquiry', channel: 'In-Person', notes: 4, outcome: 'Resolved' }).length, 1);
+});
+
+test('resolved complaints do not create follow-up tasks', () => {
+  assert.equal(isFollowUpRequired({ type: 'Complaint', outcome: 'Resolved' }), false);
+  assert.equal(isFollowUpRequired({ type: 'Complaint', outcome: 'Escalated' }), true);
+  assert.equal(isFollowUpRequired({ type: 'Complaint', outcome: 'Follow-up Required' }), true);
+  assert.equal(isFollowUpRequired({ type: 'General Enquiry', outcome: 'Resolved' }), false);
 });
 
 test('complaint transitions are forward-only and Closed is terminal', () => {
@@ -33,7 +43,7 @@ test('system task validation requires the assigned agent and due date', () => {
 });
 
 test('interaction follow-up task notes identify their source interaction', () => {
-  assert.equal(interactionTaskNotes({ interaction_id: 'interaction-1', type: 'Complaint', notes: '  Fee   dispute  ' }), 'Complaint · interaction-1 — Fee dispute');
+  assert.equal(interactionTaskNotes({ interaction_id: 'interaction-1', type: 'Complaint', notes: '  Fee   dispute  ' }), 'Complaint · interaction-1: Fee dispute');
 });
 
 test('completing a complaint task resolves its interaction outcome but leaves complaint stage separate', () => {

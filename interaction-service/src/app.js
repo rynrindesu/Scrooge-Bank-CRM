@@ -79,12 +79,12 @@ function mapTask(row) {
 }
 
 function isFollowUpRequired(body) {
-  return body.outcome === 'Follow-up Required' || body.type === 'Complaint';
+  return body.outcome === 'Follow-up Required' || (body.type === 'Complaint' && body.outcome !== 'Resolved');
 }
 
 function interactionTaskNotes(interaction) {
   const summary = interaction.notes.trim().replace(/\s+/g, ' ').slice(0, 100);
-  return `${interaction.type} · ${interaction.interaction_id}${summary ? ` — ${summary}` : ''}`;
+  return `${interaction.type} · ${interaction.interaction_id}${summary ? `: ${summary}` : ''}`;
 }
 
 function initialGoalAmount(body) {
@@ -306,4 +306,4 @@ function createApp({ database = db } = {}) {
   return app;
 }
 
-module.exports = { createApp, initialGoalAmount, interactionTaskNotes, shouldResolveOnTaskCompletion };
+module.exports = { createApp, initialGoalAmount, interactionTaskNotes, isFollowUpRequired, shouldResolveOnTaskCompletion };
