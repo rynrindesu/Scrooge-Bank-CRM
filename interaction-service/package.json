@@ -5,9 +5,10 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --env-file=.env --watch src/server.js",
-    "test": "node --env-file=.env --test tests/*.test.js"
+    "test": "node --env-file=.env --test --test-concurrency=1 tests/*.test.js"
   },
   "dependencies": {
+    "@aws-sdk/client-sqs": "^3.1148.0",
     "@crm/shared": "*",
     "express": "^5.2.1"
   },
