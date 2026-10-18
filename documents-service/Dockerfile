@@ -15,8 +15,10 @@ COPY shared ./shared
 # Only the API: the crm-extraction Lambda (documents-service/lambdas) ships separately.
 COPY documents-service/package.json documents-service/package.json
 COPY documents-service/src documents-service/src
-# RDS CA bundle for DB_SSL_CA when connecting to Aurora.
+# RDS CA bundle for DB_SSL_CA when connecting to Aurora. Download it into certs/
+# first (see certs/README.md); the build stops here if it is missing.
 COPY certs ./certs
+RUN test -s /app/certs/global-bundle.pem
 USER node
 EXPOSE 3000
 CMD ["node", "documents-service/src/server.js"]
