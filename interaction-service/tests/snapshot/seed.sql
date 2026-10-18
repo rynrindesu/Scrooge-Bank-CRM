@@ -19,3 +19,7 @@ INSERT INTO task (task_id, interaction_id, client_id, assigned_agent_id, due_dat
 VALUES
   ('f0000000-0000-4000-8000-000000000001', 'e0000000-0000-4000-8000-000000000002', 'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', '2026-09-17', 'High', 'In-progress', 'Agent', 'Follow up on annual review action items with Alice.', '2026-09-15T14:00:00Z', '2026-09-15T14:00:00Z'),
   ('f0000000-0000-4000-8000-000000000002', 'e0000000-0000-4000-8000-000000000006', 'c0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000001', '2026-10-07', 'Med',  'Open',        'Agent', 'Send retirement planning materials to Bob.',         '2026-10-05T15:00:00Z', '2026-10-05T15:00:00Z');
+
+INSERT INTO client_insight (insight_id, client_id, summary, generated_at, model_version, created_at, updated_at)
+VALUES
+  ('d0000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-000000000001', 'Alice Ang is an active client with two financial goals and recent complaint history requiring follow-up.', now() - INTERVAL '1 hour', 'amazon.nova-pro-v1:0', now() - INTERVAL '1 hour', now() - INTERVAL '1 hour');
