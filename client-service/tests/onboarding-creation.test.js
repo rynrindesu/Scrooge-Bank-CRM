@@ -171,9 +171,9 @@ test('POST /api/clients takes service tokens on Path 2 only, and user tokens on 
   assert.equal(calls.length, 1);
 });
 
-test('the app lists POST /api/clients as its only service route', async t => {
+test('the app lets service tokens reach Path 2 on POST /api/clients, but not the client list', async t => {
   const call = await serve(t, createApp({ ...auth, db: { withTransaction: async () => { throw new Error('unexpected'); } } }));
-  // Reaches Path 2 validation (400), rather than the 403 every other route gives service tokens.
+  // Reaches Path 2 validation (400), rather than the 403 non-service routes give service tokens.
   assert.equal((await call('/api/clients', 'service', 'POST', { headers: { 'Idempotency-Key': randomUUID() } })).status, 400);
-  assert.equal((await call(`/api/clients/${clientId}`, 'service')).status, 403);
+  assert.equal((await call('/api/clients', 'service')).status, 403);
 });

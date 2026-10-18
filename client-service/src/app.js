@@ -23,8 +23,13 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
     activeCacheSeconds: 0,
-    // Path 2 client creation from Documents Service (Feature 6 confirm).
-    serviceRoutes: [{ method: 'POST', path: '/api/clients' }],
+    // An internal service may read a client's profile: the transaction-service access check asks who the client
+    // is assigned to. Documents Service creates clients from onboarding jobs (Feature 6 confirm, Path 2).
+    // Every other route still rejects service tokens.
+    serviceRoutes: [
+      { method: 'GET', path: '/api/clients/:clientId' },
+      { method: 'POST', path: '/api/clients' }
+    ],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive })
   }));

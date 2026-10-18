@@ -7,6 +7,10 @@ const {
     safeFailureMessage,
     saveIngestionBatch,
     findIngestedBatch,
+    buildUnsupportedFileSummary,
+    safeFileName,
+    findFailedBatchByMessage,
+    databaseFailureMessage,
     SKIP_STATUSES,
     SYSTEM_AGENT,
 } = require("../src/db/ingestion-batch");
@@ -221,7 +225,16 @@ test("the audit entry is a Create of the batch with the documented afterValue", 
     assert.deepEqual(db.state.audits[0], {
         crudAction: "Create",
         entityId: BATCH_ID,
-        afterValue: { sourceFile: null, status: "PartiallySuccessful", recordsAccepted: 3, recordsRejected: 1 },
+        afterValue: {
+            sourceFile: null,
+            status: "PartiallySuccessful",
+            recordsProcessed: 4,
+            recordsAccepted: 3,
+            recordsRejected: 1,
+            startTime: START.toISOString(),
+            endTime: END.toISOString(),
+            errorMessage: null,
+        },
         agentId: SYSTEM_AGENT,
     });
     assert.equal(SYSTEM_AGENT, "system:ingestion");
@@ -247,7 +260,16 @@ test("a Failed batch is saved the same way, and audited too", async () => {
     assert.equal(db.state.statements.length, 1, "no transactions");
     const params = db.state.statements[0].params;
     assert.deepEqual([params[0], params[8], params[10]], [null, "The account lookup request failed", null], "no source file, the message, no checksum");
-    assert.deepEqual(db.state.audits[0].afterValue, { sourceFile: null, status: "Failed", recordsAccepted: 0, recordsRejected: 0 });
+    assert.deepEqual(db.state.audits[0].afterValue, {
+        sourceFile: null,
+        status: "Failed",
+        recordsProcessed: 0,
+        recordsAccepted: 0,
+        recordsRejected: 0,
+        startTime: START.toISOString(),
+        endTime: END.toISOString(),
+        errorMessage: "The account lookup request failed",
+    });
     assert.equal(db.state.committed, true);
 });
 
@@ -327,4 +349,65 @@ test("a database failure is passed on, never answered as 'not found'", async () 
         findIngestedBatch(CHECKSUM, { query: async () => { throw failure; } }),
         (err) => err === failure,
     );
+});
+
+// ---------------------------------------------------------------------------------------------
+// Unsupported files
+// ---------------------------------------------------------------------------------------------
+
+test("an unsupported file's summary is a Failed one with the file name in the message", () => {
+    assert.deepEqual(buildUnsupportedFileSummary("notes.txt"), {
+        status: "Failed",
+        recordsProcessed: 0,
+        recordsAccepted: 0,
+        recordsRejected: 0,
+        rejectionDetails: [],
+        errorMessage: 'Unsupported file name or format: "notes.txt". Expected transactions_YYYYMMDD.csv',
+    });
+});
+
+test("a file name is cleaned to plain characters and shortened to 100", () => {
+    assert.equal(safeFileName("transactions_20261340.csv"), "transactions_20261340.csv");
+    assert.equal(safeFileName("my report (final).csv"), "my report ?final?.csv");
+    assert.equal(safeFileName("a'; DROP TABLE x; --"), "a?? DROP TABLE x? --");
+    assert.equal(safeFileName("new\nline\ttab"), "new?line?tab");
+    assert.equal(safeFileName("é.csv"), "?.csv");
+    const long = safeFileName("a".repeat(500));
+    assert.equal(long, `${"a".repeat(100)}...`);
+});
+
+test("finds an unsupported file already recorded: one read-only query, the message as a parameter", async () => {
+    const message = buildUnsupportedFileSummary("notes.txt").errorMessage;
+    const { query, calls } = fakeQuery([{ batch_id: BATCH_ID }]);
+    assert.deepEqual(await findFailedBatchByMessage(message, { query }), { batchId: BATCH_ID });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].text, /^\s*SELECT\b/i);
+    assert.doesNotMatch(calls[0].text, /\b(INSERT|UPDATE|DELETE)\b/i);
+    assert.deepEqual(calls[0].params, [message]);
+    assert.ok(!calls[0].text.includes("notes.txt"), "the message is never part of the SQL text");
+});
+
+test("an unsupported file not recorded yet gives null, and a database error is passed on", async () => {
+    assert.equal(await findFailedBatchByMessage("m", { query: fakeQuery([]).query }), null);
+    const failure = new Error("connection lost");
+    await assert.rejects(findFailedBatchByMessage("m", { query: async () => { throw failure; } }), (err) => err === failure);
+});
+
+test("databaseFailureMessage: unreachable, failed while doing something, or the fallback for anything else", () => {
+    const fallback = "generic";
+    const doing = "saving the transactions";
+    for (const code of ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "57P01", "53300", "08000", "08006"]) {
+        assert.equal(databaseFailureMessage({ code }, doing, fallback), "The database could not be reached", code);
+    }
+    for (const code of ["23505", "40P01", "42P01", "22P02"]) {
+        assert.equal(databaseFailureMessage({ code }, doing, fallback), "The database failed while saving the transactions", code);
+    }
+    for (const value of [new TypeError("x"), { code: 5 }, { code: "ENOENT" }, { code: "some-code" }, null, undefined, "text"]) {
+        assert.equal(databaseFailureMessage(value, doing, fallback), fallback);
+    }
+});
+
+test("databaseFailureMessage never includes the driver's message", () => {
+    const err = Object.assign(new Error("duplicate key value violates unique constraint (SECRET-ID)"), { code: "23505" });
+    assert.doesNotMatch(databaseFailureMessage(err, "saving the transactions", "generic"), /SECRET-ID|duplicate/);
 });

@@ -20,9 +20,10 @@ test('authentication and input errors are rejected before touching client data',
     for (const token of [null, 'tampered', 'disabled']) {
       assert.equal((await call(path, token)).status, 401);
     }
-    // Admins may view a single profile (IDT-65), but not the Agent's own list.
-    for (const token of path === '/api/clients' ? ['admin', 'service'] : ['service']) {
-      assert.equal((await call(path, token)).status, 403);
+    // Admins may view a single profile (IDT-65) and so may a service (the access check in transaction-service),
+    // but neither may use the Agent's own list.
+    if (path === '/api/clients') {
+      for (const token of ['admin', 'service']) assert.equal((await call(path, token)).status, 403);
     }
   }
 
