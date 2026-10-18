@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useStore } from './store'
-import { Panel, Button, Field, Input, Badge, Modal, Empty, KeyVal } from './ui'
+import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal, DashCard } from './ui'
 import * as clientApi from './api/clients.js'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
+import { EditClientForm } from './EditClientForm'
+import { ReasonDialog } from './ReasonDialog'
+import { canManageClient, canViewAllClients } from './client-actions.js'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -26,8 +29,10 @@ type ClientProfile = ClientSummary & {
   address: string; city: string; state: string; country: string; postalCode: string
   employmentStatus: string; occupation: string | null; employerName: string | null
   sourceOfIncome: string; annualIncomeBracket: string; identityType: string; identityNumber: string
+  deactivationReason: string | null
 }
 type ClientPage = { items: ClientSummary[]; page: number; pageSize: number; totalItems: number }
+type StatusFilter = '' | 'Active' | 'Deactivated'
 const PAGE_SIZE = 20
 
 function errorMessage(error: unknown) {
@@ -71,13 +76,15 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [creating, setCreating] = useState(false)
+  const [status, setStatus] = useState<StatusFilter>('')
+  // Admins get the All clients view; Agents keep their own assigned list.
+  const allClients = canViewAllClients(agent)
   useEffect(() => {
     if (initialClientId || initialJobId) onInitialClientConsumed?.()
   }, [initialClientId, initialJobId, onInitialClientConsumed])
 
-  if (agent.role !== 'agent') return <Panel title="Clients">
-    <Empty label="Client access for administrators is not available yet." />
-    <div className="px-4 pb-4"><Button disabled>View All Clients · Not available yet</Button></div>
+  if (agent.role !== 'agent' && !allClients) return <Panel title="Clients">
+    <Empty label="Your account cannot access this client view." />
   </Panel>
 
   function back() {
@@ -89,41 +96,49 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   }
   if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
 
-  if (creating) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
+  if (creating && !allClients) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
 
-  return <ClientList key={`${page}:${revision}`} api={api} page={page} onPage={setPage} onSelect={setSelected} onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)} />
+  return <ClientList key={`${page}:${status}:${revision}`} api={api} admin={allClients} status={status}
+    onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
+    onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)} />
 }
 
-function ClientList({ api, page, onPage, onSelect, onRetry, onCreate }: { api: typeof clientApi; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void }) {
+function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void }) {
   const [query, setQuery] = useState('')
-  const load = useCallback((signal: AbortSignal) => api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, page])
+  const load = useCallback((signal: AbortSignal) => admin
+    ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, signal })
+    : api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, admin, page, status])
   const { data, error, loading } = useClientResource<ClientPage>(load)
   const clients = data?.items ?? []
   const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
 
   return <div className="enter">
-    <Panel title="Clients" right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button><Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button></div>}>
-      <div className="border-b border-line bg-panel-2 px-3 py-3">
+    <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
+      {!admin && <div className="border-b border-line bg-panel-2 px-3 py-3">
         <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs</div>
         <div className="flex justify-between items-center gap-3 border border-line px-3 py-2">
           <p className="text-xs text-fg-dim">Automated onboarding is not available yet. Use New Client for manual entry.</p><Button size="sm" disabled>Review</Button>
         </div>
-      </div>
+      </div>}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
         <div className="w-full max-w-md"><Field label="Search this page"><Input placeholder="name / id / email…" value={query} disabled={loading || !!error} onChange={event => setQuery(event.target.value)} /></Field></div>
+        {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>
+          <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
+        </Select></Field></div>}
         {data && <span className="font-mono text-[10px] text-fg-faint">Showing {filtered.length} of {clients.length} on this page</span>}
       </div>
       {loading && <p role="status" className="p-6 text-sm text-fg-dim">Loading clients…</p>}
       {error && <LoadError message={error} onRetry={onRetry} />}
-      {data && <div className="overflow-x-auto"><table className="w-full min-w-[640px] table-fixed text-[13px]">
-        <colgroup><col /><col className="w-28" /><col className="w-36" /><col className="w-10" /></colgroup>
+      {data && <div className="overflow-x-auto"><table className={`w-full ${admin ? 'min-w-[820px]' : 'min-w-[640px]'} table-fixed text-[13px]`}>
+        <colgroup><col />{admin && <col className="w-80" />}<col className="w-28" /><col className="w-36" /><col className="w-10" /></colgroup>
         <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line">
-          <th className="text-left font-normal px-4 py-2.5">Client</th><th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
+          <th className="text-left font-normal px-4 py-2.5">Client</th>{admin && <th className="text-left font-normal px-4 py-2.5">Assigned agent</th>}<th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
         </tr></thead>
         <tbody>
-          {filtered.length === 0 && <tr><td colSpan={4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : 'No clients are currently assigned to you'} /></td></tr>}
+          {filtered.length === 0 && <tr><td colSpan={admin ? 5 : 4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
           {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
             <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
+            {admin && <td className="px-4 py-3 font-mono text-[11px] text-fg-dim break-all">{client.assignedAgentId}</td>}
             <td className="px-4 py-3 text-center text-fg-dim" aria-label="Account count not available yet" title="Not available yet">—</td>
             <td className="px-4 py-3"><Status status={client.status} /></td><td className="px-4 py-3 text-fg-faint" aria-hidden="true">▸</td>
           </tr>)}
@@ -138,8 +153,12 @@ function ClientList({ api, page, onPage, onSelect, onRetry, onCreate }: { api: t
   </div>
 }
 
+function Placeholder({ title }: { title: string }) {
+  return <DashCard title={title}><div className="font-mono text-[11px] text-fg-faint">Not available yet</div></DashCard>
+}
+
 function Status({ status }: { status: ClientSummary['status'] }) {
-  return <Badge tone={status === 'Active' ? 'signal' : 'neutral'}>{status === 'Deactivated' ? 'Deleted' : status}</Badge>
+  return <Badge tone={status === 'Active' ? 'signal' : 'neutral'}>{status}</Badge>
 }
 function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return <div role="alert" className="p-5 space-y-3"><p className="text-sm text-danger">{message}</p><Button onClick={onRetry}>Retry</Button></div>
@@ -153,6 +172,10 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
   const load = useCallback((signal: AbortSignal) => api.getClient(clientId, { signal }), [api, clientId])
   const { data: client, error, loading } = useClientResource<ClientProfile>(load)
   const [showDetails, setShowDetails] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [deactivating, setDeactivating] = useState(false)
+  // Hidden for other roles and states; the API enforces the same rules.
+  const canEdit = canManageClient(agent, client)
   useEffect(() => {
     if (!showDetails) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowDetails(false) }
@@ -165,30 +188,44 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
     <button onClick={onBack} className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← {backLabel}</button>
     {loading && <p role="status" className="p-5 text-fg-dim">Loading client profile…</p>}
     {error && <LoadError message={error} onRetry={onRetry} />}
-    {client && <>
-      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button><Button size="sm" variant="ghost" disabled>Edit</Button><Button size="sm" variant="danger" disabled>Delete</Button></div>}>
+    {client && editing && <EditClientForm client={client} api={api} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRetry() }} />}
+    {client && !editing && <>
+      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button>{canEdit && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Edit</Button>}{canEdit && <Button size="sm" variant="danger" onClick={() => setDeactivating(true)}>Deactivate</Button>}</div>}>
         <div className="p-5">
           <div className="flex items-start gap-4">
             <div className="w-16 h-16 shrink-0 border border-line bg-panel-2 flex items-center justify-center font-mono text-xl font-semibold text-signal">{initials}</div>
-            <div className="min-w-0"><h1 className="text-2xl font-mono font-semibold text-fg break-words">{client.fullName}</h1>
-              <div className="font-mono text-[11px] text-fg-dim mt-1">Relationship agent: {agent.name} · onboarded {dateText(client.createdAt)}</div>
-              <div className="flex flex-wrap gap-2 mt-2"><Status status={client.status} /><Badge tone={client.verificationStatus === 'Verified' ? 'signal' : client.verificationStatus === 'Rejected' ? 'danger' : 'amber'}>{client.verificationStatus}</Badge></div>
-              <div className="font-mono text-[11px] text-fg-faint mt-3">Churn Risk · Not available yet</div>
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h1 className="text-2xl font-mono font-semibold text-fg break-words">{client.fullName}</h1>
+                  <div className="font-mono text-[11px] text-fg-dim mt-1">{agent.role === 'agent' ? `Relationship agent: ${agent.name}` : `Assigned agent: ${client.assignedAgentId}`} · onboarded {dateText(client.createdAt)}</div>
+                </div>
+                {/* Sits on the right of the header; contents are left-aligned within it */}
+                <div className="flex flex-col items-start gap-1.5">
+                  <div className="flex flex-wrap gap-2"><Status status={client.status} /><Badge tone={client.verificationStatus === 'Verified' ? 'signal' : client.verificationStatus === 'Rejected' ? 'danger' : 'amber'}>{client.verificationStatus}</Badge></div>
+                  <span className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-fg-faint">Churn Risk · Not available yet</span>
+                </div>
+              </div>
+              {client.status === 'Deactivated' && client.deactivationReason && <p className="mt-2 text-xs text-fg-dim break-words whitespace-pre-line"><span className="font-mono uppercase tracking-[0.12em] text-fg-faint">Deactivation reason · </span>{client.deactivationReason}</p>}
             </div>
           </div>
           <div className="mt-4"><Details client={client} personalOnly /></div>
-          <p className="mt-3 text-xs text-fg-faint">Editing and deletion are not available yet.</p>
         </div>
       </Panel>
-      <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agentId={agent.id} api={api} />
+      {/* Client workspace cards. Only Accounts is connected so far (read-only for Admins);
+          the others belong to services that are not built yet and show no sample data. */}
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {['Goals', 'Interactions', 'Tasks', 'Transactions', 'Case Summary'].map(title => <section key={title} className="border border-line bg-panel p-4 min-h-36" aria-label={`${title}: not available yet`}>
-          <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim">{title} <span className="text-fg-faint">—</span></h2><p className="mt-5 font-mono text-[11px] text-fg-faint">Not available yet</p>
-        </section>)}
+        {['Goals', 'Interactions', 'Tasks'].map(title => <Placeholder key={title} title={title} />)}
+        <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
+        {['Transactions', 'Case Summary'].map(title => <Placeholder key={title} title={title} />)}
       </div>
+      {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
+        explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}
+        onConfirm={reason => api.deactivateClient(client.clientId, reason)}
+        onDone={() => { setDeactivating(false); onRetry() }} onClose={() => setDeactivating(false)} />}
       {showDetails && <Modal title={`Client Details · ${client.fullName}`} onClose={() => setShowDetails(false)} wide centered viewport>
         <Details client={client} />
-        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setShowDetails(false)}>Close</Button><Button variant="primary" disabled>Edit</Button></div>
+        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setShowDetails(false)}>Close</Button>{canEdit && <Button variant="primary" onClick={() => { setShowDetails(false); setEditing(true) }}>Edit</Button>}</div>
       </Modal>}
     </>}
   </div>
