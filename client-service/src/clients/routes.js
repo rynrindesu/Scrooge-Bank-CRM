@@ -5,14 +5,17 @@ const shared = require("@crm/shared");
 const { uploadDocument } = require("../middleware/upload");
 const { requireSubmissionKey } = require("../middleware/idempotency");
 
+// An Agent, an Admin or an internal service. A service token only gets this far on the routes that
+// app.js lists in serviceRoutes, so using this guard on a route does not open it to services by itself.
+function agentAdminOrService(req, res, next) {
+    if (req.caller && req.caller.type === "service") return next();
+    return shared.requireRole("Agent", "Admin")(req, res, next);
+}
+
 function createClientsRouter(controller) {
     const router = express.Router();
     router.get("/", shared.requireRole("Agent"), controller.list);
-    router.get(
-        "/:clientId",
-        shared.requireRole("Agent", "Admin"),
-        controller.get,
-    );
+    router.get("/:clientId", agentAdminOrService, controller.get);
     router.put("/:clientId", shared.requireRole("Agent"), controller.update);
     router.put(
         "/:clientId/deactivate",
