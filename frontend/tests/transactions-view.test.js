@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { transactionsQuery, mapTransaction, mapTransactionPage, formatAmount, isUuid, summaryQuery, mapSummary, weeklyBuckets, niceCeil, axisLabel, signedAmount } from '../src/api/transactions-view.js';
+import { transactionsQuery, mapTransaction, mapTransactionPage, formatAmount, isUuid, summaryQuery, mapSummary, weeklyBuckets, niceCeil, axisLabel, signedAmount, mapTransactionDetail } from '../src/api/transactions-view.js';
 
 const CLIENT = 'AAAAAAAA-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const apiRow = {
@@ -110,4 +110,17 @@ test('a signed amount puts the sign in front, with separators, and zero has none
     assert.equal(signedAmount('-1234.50'), '−1,234.50');
     assert.equal(signedAmount('0.00'), '0.00');
     assert.equal(signedAmount('-0.00'), '0.00');
+});
+
+test('a transaction detail adds the batch, source file and ingestion time, and a missing field is null', () => {
+    const full = mapTransactionDetail({ ...apiRow, sourceFile: 'raw/transactions/2026/10/14/transactions_20261014.csv', ingestedAt: '2026-10-14T18:00:09.000Z' });
+    assert.deepEqual(full, {
+        transactionId: apiRow.transactionId, clientId: CLIENT, accountId: apiRow.accountId, type: 'Deposit', amount: '1500.00',
+        date: apiRow.date, status: 'Completed', batchId: apiRow.batchId,
+        sourceFile: 'raw/transactions/2026/10/14/transactions_20261014.csv', ingestedAt: '2026-10-14T18:00:09.000Z'
+    });
+    const bare = mapTransactionDetail({ ...apiRow, batchId: null });
+    assert.equal(bare.batchId, null);
+    assert.equal(bare.sourceFile, null);
+    assert.equal(bare.ingestedAt, null);
 });

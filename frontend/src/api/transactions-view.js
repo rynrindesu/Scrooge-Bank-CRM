@@ -50,6 +50,18 @@ export function mapTransaction(api) {
     };
 }
 
+// One transaction in full, for the detail window: the list fields plus the batch, the file it came from
+// and when it was saved. A field the API leaves out is null, never invented.
+export function mapTransactionDetail(api) {
+    const text = value => (value === undefined || value === null || value === '' ? null : String(value));
+    return {
+        ...mapTransaction(api),
+        batchId: text(api.batchId),
+        sourceFile: text(api.sourceFile),
+        ingestedAt: text(api.ingestedAt)
+    };
+}
+
 export function mapTransactionPage(api) {
     return {
         items: Array.isArray(api?.items) ? api.items.map(mapTransaction) : [],

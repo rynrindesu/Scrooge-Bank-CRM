@@ -4,9 +4,10 @@
 //   listClientTransactions(clientId, filters)         one client's transactions, with the account, type, status,
 //                                                     date and paging filters
 //   getClientTransactionSummary(clientId, filters)    that client's totals and per-day sums for the last days
+//   getTransaction(transactionId)                     one transaction in full, for its detail window
 // Replies go through transactions-view.js, which renames the fields to the ones the screen uses.
 import { authenticatedGet } from './users.js';
-import { transactionsQuery, mapTransactionPage, summaryQuery, mapSummary } from './transactions-view.js';
+import { transactionsQuery, mapTransactionPage, mapTransactionDetail, summaryQuery, mapSummary } from './transactions-view.js';
 
 // Same address as the Ingestion screen: transaction-service has its own while developing, and in AWS every
 // service is behind the one API address.
@@ -23,8 +24,11 @@ export function createTransactionsApi(get = authenticatedGet, baseUrl = base) {
         },
         async getClientTransactionSummary(clientId, filters = {}, { signal } = {}) {
             return mapSummary(await get(baseUrl, `/api/clients/${encodeURIComponent(clientId)}/transactions/summary?${summaryQuery(filters)}`, { signal }));
+        },
+        async getTransaction(transactionId, { signal } = {}) {
+            return mapTransactionDetail(await get(baseUrl, `/api/transactions/${encodeURIComponent(transactionId)}`, { signal }));
         }
     };
 }
 
-export const { listTransactions, listClientTransactions, getClientTransactionSummary } = createTransactionsApi();
+export const { listTransactions, listClientTransactions, getClientTransactionSummary, getTransaction } = createTransactionsApi();

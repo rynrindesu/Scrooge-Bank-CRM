@@ -1,22 +1,28 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Field, Select, Badge, Empty } from './ui'
+import { Button, Field, Select, Badge, Empty, Modal, KeyVal } from './ui'
 import { fmtTime } from './store'
 import * as clientApi from './api/clients.js'
-import { listClientTransactions, getClientTransactionSummary } from './api/transactions.js'
+import { listClientTransactions, getClientTransactionSummary, getTransaction } from './api/transactions.js'
 import { formatAmount, signedAmount, weeklyBuckets, niceCeil, axisLabel } from './api/transactions-view.js'
 
 /* The Transactions tab of one client, opened from the client page (Agent). The three totals and the weekly chart come
    from the summary endpoint and the table from the client's transaction list, both on transaction-service.
    Totals and chart cover the last 30 days and follow the account filter; the type and status filters only change
-   the table. Rows are not clickable. */
+   the table. Clicking a row opens that transaction's details (GET /api/transactions/{id}). */
 
 type Tone = NonNullable<React.ComponentProps<typeof Badge>['tone']>
 type Account = { accountId: string; type: string }
 type Summary = { days: number; totalDeposits: string; totalWithdrawals: string; netFlow: string; daily: { date: string; deposits: string; withdrawals: string }[] }
 type Row = { transactionId: string; accountId: string; type: string; amount: string; date: string; status: string }
+type Detail = Row & { clientId: string; batchId: string | null; sourceFile: string | null; ingestedAt: string | null }
 
 const PAGE_SIZE = 20
 const statusTone = (s: string): Tone => (s === 'Completed' ? 'signal' : s === 'Failed' ? 'danger' : 'amber')
+const detailError = (error: any) =>
+  error?.status === 401 ? 'Your session ended. Sign in again to view this transaction.'
+    : error?.status === 403 ? 'You do not have access to this transaction.'
+      : error?.status === 404 ? 'This transaction was not found.'
+        : 'Unable to load this transaction. Please retry.'
 const loadError = (error: any, what: string) =>
   error?.status === 401 ? `Your session ended. Sign in again to view ${what}.`
     : error?.status === 403 ? 'You do not have access to this client.'
@@ -91,6 +97,10 @@ export function ClientTransactions({ clientId }: { clientId: string }) {
   const [summaryError, setSummaryError] = useState('')
   const [list, setList] = useState<{ items: Row[]; totalItems: number; pageSize: number } | null>(null)
   const [listError, setListError] = useState('')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [detail, setDetail] = useState<Detail | null>(null)
+  const [detailFailure, setDetailFailure] = useState('')
+  const [detailReload, setDetailReload] = useState(0)
 
   // The account filter is a convenience: if the accounts cannot be loaded, the tab still works with all accounts.
   useEffect(() => {
@@ -120,6 +130,18 @@ export function ClientTransactions({ clientId }: { clientId: string }) {
       .catch((e: any) => { if (!controller.signal.aborted) { setList(null); setListError(loadError(e, 'transactions')) } })
     return () => controller.abort()
   }, [clientId, account, type, status, page, reload])
+
+  // Opening a transaction loads it in full, one read that is audited on the transaction.
+  useEffect(() => {
+    setDetail(null)
+    setDetailFailure('')
+    if (!selectedId) return
+    const controller = new AbortController()
+    getTransaction(selectedId, { signal: controller.signal })
+      .then((result: Detail) => setDetail(result))
+      .catch((e: any) => { if (!controller.signal.aborted) setDetailFailure(detailError(e)) })
+    return () => controller.abort()
+  }, [selectedId, detailReload])
 
   const filter = (set: (value: string) => void) => (value: string) => { set(value); setPage(1) }
   const filtered = accountId !== 'all' || type !== 'all' || status !== 'all'
@@ -181,7 +203,7 @@ export function ClientTransactions({ clientId }: { clientId: string }) {
                   ))}
                 </tr></thead>
                 <tbody>{rows.map((t) => (
-                  <tr key={t.transactionId}>
+                  <tr key={t.transactionId} onClick={() => setSelectedId(t.transactionId)} className="cursor-pointer hover:bg-panel-2">
                     <td className="border-b border-line-soft overflow-hidden px-2 py-2.5 font-mono text-fg-dim"><span className="block truncate" title={t.transactionId}>{t.transactionId}</span></td>
                     <td className="border-b border-line-soft truncate whitespace-nowrap px-2 py-2.5 font-mono text-fg-faint">{fmtTime(t.date)}</td>
                     <td className="border-b border-line-soft overflow-hidden px-2 py-2.5 font-mono text-fg-dim"><span className="block truncate" title={t.accountId}>{t.accountId}</span></td>
@@ -203,6 +225,35 @@ export function ClientTransactions({ clientId }: { clientId: string }) {
           </div>
         )}
       </div>
+      {selectedId && (
+        <Modal title={`Transaction Details · ${selectedId}`} onClose={() => setSelectedId(null)} centered>
+          {detailFailure ? (
+            <div className="space-y-4">
+              <div role="alert" className="flex items-center justify-between gap-3 border border-danger/40 bg-danger-dim/40 px-3 py-2">
+                <span className="text-[13px] text-fg">{detailFailure}</span>
+                <Button size="sm" onClick={() => setDetailReload((n) => n + 1)}>Retry</Button>
+              </div>
+              <div className="flex justify-end"><Button onClick={() => setSelectedId(null)}>Close</Button></div>
+            </div>
+          ) : !detail ? <Empty label="Loading transaction…" /> : (
+            <div className="space-y-4">
+              <div className="grid sm:grid-cols-2 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
+                <KeyVal k="Transaction ID" v={detail.transactionId} />
+                <KeyVal k="Status" v={<Badge tone={statusTone(detail.status)}>{detail.status}</Badge>} />
+                <KeyVal k="Date" v={fmtTime(detail.date)} />
+                <KeyVal k="Type" v={detail.type} mono={false} />
+                <KeyVal k="Amount" v={`${detail.type === 'Deposit' ? '+' : '−'}${formatAmount(detail.amount)}`} />
+                <KeyVal k="Account" v={detail.accountId} />
+                <div className="sm:col-span-2"><KeyVal k="Batch ID" v={detail.batchId ?? '—'} /></div>
+                <div className="sm:col-span-2"><KeyVal k="Source File" v={detail.sourceFile ?? '—'} /></div>
+                <div className="sm:col-span-2"><KeyVal k="Ingested At" v={detail.ingestedAt ? fmtTime(detail.ingestedAt) : '—'} /></div>
+              </div>
+              <div className="font-mono text-[10px] text-fg-faint">Read-only · ingested from the core-banking system</div>
+              <div className="flex justify-end"><Button onClick={() => setSelectedId(null)}>Close</Button></div>
+            </div>
+          )}
+        </Modal>
+      )}
     </div>
   )
 }

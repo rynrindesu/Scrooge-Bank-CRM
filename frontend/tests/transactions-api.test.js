@@ -69,3 +69,16 @@ test('the summary asks for that client with the days and account, and maps the t
     assert.equal(summary.netFlow, '3.00');
     assert.equal(summary.daily.length, 1);
 });
+
+test('opening a transaction asks for that one transaction, with the id encoded, and maps the detail', async () => {
+    const { get, calls } = fakeGet({ ...row, sourceFile: 'raw/transactions/2026/10/14/transactions_20261014.csv', ingestedAt: '2026-10-14T18:00:09.000Z' });
+    const api = createTransactionsApi(get, 'http://svc.test');
+    const signal = new AbortController().signal;
+    const detail = await api.getTransaction('11111111-0000-4000-8000-000000000001', { signal });
+    assert.equal(calls[0].path, '/api/transactions/11111111-0000-4000-8000-000000000001');
+    assert.equal(calls[0].options.signal, signal);
+    assert.equal(detail.sourceFile, 'raw/transactions/2026/10/14/transactions_20261014.csv');
+    assert.equal(detail.type, 'Withdrawal');
+    await api.getTransaction('a/b?c');
+    assert.equal(calls[1].path, '/api/transactions/a%2Fb%3Fc');
+});
