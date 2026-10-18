@@ -8,7 +8,7 @@ const {
   withTransaction, writeAudit, auditChanges,
 } = db;
 const { validateGoal, validateInteraction, validateTask, nextComplaintStatus } = require('./validation');
-const { createSnapshotHandler } = require('./snapshot');
+const { createSnapshotHandler, createCaseSummaryHandler } = require('./snapshot');
 
 const PAGE_SIZE_DEFAULT = 20;
 const PAGE_SIZE_MAX = 100;
@@ -291,6 +291,7 @@ function createApp({ database = db, authOptions = {} } = {}) {
   }));
 
   app.get('/api/clients/:clientId/snapshot', requireRole('Agent', 'Admin'), asyncHandler(createSnapshotHandler(database)));
+  app.get('/api/clients/:clientId/case-summary', requireRole('Agent', 'Admin'), asyncHandler(createCaseSummaryHandler(database)));
 
   app.use(notFoundHandler());
   app.use(errorHandler());
