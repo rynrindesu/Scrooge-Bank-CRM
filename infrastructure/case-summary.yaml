@@ -1,0 +1,279 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  crm-case-summary: the AI case-summary Lambda, its SQS queue and dead-letter queue.
+  When GET /api/clients/{clientId}/case-summary finds no fresh cached summary it puts a
+  message on crm-case-summary-queue -> crm-case-summary Lambda -> Bedrock -> client_insight
+  row in the interactions schema.
+
+  Needs crm-network, crm-database and crm-iam deployed first.
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Default: crm-network
+    Description: Its exports are read as <NetworkStackName>-VpcId, -PrivateSubnetA and -PrivateSubnetB.
+  DatabaseStackName:
+    Type: String
+    Default: crm-database
+    Description: Its exports are read as <DatabaseStackName>-ClusterEndpoint, -Port, -DbName, -DbSecurityGroupId, -InteractionsDbSecretArn and -KmsKeyArn.
+  ClientServiceUrl:
+    Type: String
+    Default: ''
+    Description: Base URL of client-service, e.g. https://api.itsag3t1.com. Used to fetch the client profile for richer summaries.
+  TransactionServiceUrl:
+    Type: String
+    Description: Base URL of transaction-service, e.g. https://api.itsag3t1.com. Used to fetch recent transactions for case summaries.
+  CognitoTokenUrl:
+    Type: String
+    Default: ''
+    Description: Cognito token endpoint the Lambda uses to obtain a service token when calling client-service.
+  CognitoServiceScope:
+    Type: String
+    Default: crm/internal
+    Description: OAuth scope for the service token.
+  ServiceClientSecretArn:
+    Type: String
+    Default: ''
+    Description: >
+      ARN of the Secrets Manager secret holding the Cognito service client {"clientId","clientSecret"}
+      (an output of cognito-service-client.yaml). When set, the Lambda may read it.
+  BedrockModelId:
+    Type: String
+    Default: amazon.nova-pro-v1:0
+    Description: Bedrock foundation model ID used to generate case summaries.
+  AlarmTopicArn:
+    Type: String
+    Default: ''
+    Description: Optional ARN of an SNS topic to notify when a message lands in crm-case-summary-dlq.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30, 60, 90]
+
+Conditions:
+  HasClientServiceUrl: !Not [!Equals [!Ref ClientServiceUrl, '']]
+  HasCognitoTokenUrl: !Not [!Equals [!Ref CognitoTokenUrl, '']]
+  HasServiceClientSecret: !Not [!Equals [!Ref ServiceClientSecretArn, '']]
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
+
+Resources:
+
+  # ---------- Queues ----------
+
+  CaseSummaryDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: crm-case-summary-dlq
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Visibility timeout is 6x the Lambda timeout (6 * 60 = 360 s).
+  # After 3 failed receives the message moves to the DLQ.
+  CaseSummaryQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: crm-case-summary-queue
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 360
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt CaseSummaryDeadLetterQueue.Arn
+        maxReceiveCount: 3
+      Tags:
+        - { Key: project, Value: crm }
+
+  CaseSummaryDeadLetterQueueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A message is in crm-case-summary-dlq. A summary generation failed; check the Lambda logs and investigate.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt CaseSummaryDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+
+  # ---------- Network access ----------
+
+  CaseSummaryFunctionSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: crm-case-summary
+      GroupDescription: crm-case-summary Lambda. Outbound only; no inbound rules.
+      VpcId:
+        Fn::ImportValue: !Sub '${NetworkStackName}-VpcId'
+      SecurityGroupEgress:
+        - Description: HTTPS to Secrets Manager, Bedrock, Cognito and client-service (via NAT)
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - Description: PostgreSQL to the Aurora cluster
+          IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          DestinationSecurityGroupId:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-DbSecurityGroupId'
+      Tags:
+        - { Key: project, Value: crm }
+
+  DbIngressFromCaseSummary:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId:
+        Fn::ImportValue: !Sub '${DatabaseStackName}-DbSecurityGroupId'
+      Description: crm-case-summary Lambda
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref CaseSummaryFunctionSecurityGroup
+
+  # ---------- Lambda ----------
+
+  CaseSummaryFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies:
+        - PolicyName: case-summary-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadInteractionsDbSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  Fn::ImportValue: !Sub '${DatabaseStackName}-InteractionsDbSecretArn'
+              - Sid: DecryptDbKmsKey
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::ImportValue: !Sub '${DatabaseStackName}-KmsKeyArn'
+              - Sid: InvokeCaseSummaryModel
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}'
+              - Sid: ConsumeCaseSummaryQueue
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt CaseSummaryQueue.Arn
+              - !If
+                - HasServiceClientSecret
+                - Sid: ReadServiceClientSecret
+                  Effect: Allow
+                  Action: secretsmanager:GetSecretValue
+                  Resource: !Ref ServiceClientSecretArn
+                - !Ref AWS::NoValue
+      Tags:
+        - { Key: project, Value: crm }
+
+  CaseSummaryFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/crm-case-summary
+      RetentionInDays: !Ref LogRetentionDays
+
+  CaseSummaryFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: CaseSummaryFunctionLogGroup
+    Metadata:
+      cfn-lint:
+        config:
+          ignore_checks: [W3002]
+    Properties:
+      FunctionName: crm-case-summary
+      Description: Generates a Bedrock case summary for a client and writes it to the interactions schema.
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Code: ../interaction-service/lambdas/case-summary/dist/
+      Role: !GetAtt CaseSummaryFunctionRole.Arn
+      MemorySize: 256
+      Timeout: 60
+      VpcConfig:
+        SubnetIds:
+          - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetA'
+          - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetB'
+        SecurityGroupIds:
+          - !Ref CaseSummaryFunctionSecurityGroup
+      Environment:
+        Variables:
+          SERVICE_NAME: case-summary
+          LOG_LEVEL: info
+          DB_HOST:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-ClusterEndpoint'
+          DB_PORT:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-Port'
+          DB_NAME:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-DbName'
+          DB_SCHEMA: interactions
+          DB_SECRET_ARN:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-InteractionsDbSecretArn'
+          DB_POOL_MAX: '1'
+          DB_SSL: 'true'
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          CLIENT_SERVICE_URL: !If [HasClientServiceUrl, !Ref ClientServiceUrl, !Ref 'AWS::NoValue']
+          TRANSACTION_SERVICE_URL: !Ref TransactionServiceUrl
+          COGNITO_TOKEN_URL: !If [HasCognitoTokenUrl, !Ref CognitoTokenUrl, !Ref 'AWS::NoValue']
+          COGNITO_SERVICE_SCOPE: !Ref CognitoServiceScope
+          SERVICE_CLIENT_SECRET_ARN: !If [HasServiceClientSecret, !Ref ServiceClientSecretArn, !Ref 'AWS::NoValue']
+      Tags:
+        - { Key: project, Value: crm }
+
+  CaseSummaryEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt CaseSummaryQueue.Arn
+      FunctionName: !Ref CaseSummaryFunction
+      BatchSize: 1
+      Enabled: true
+
+Outputs:
+  QueueUrl:
+    Value: !Ref CaseSummaryQueue
+    Export: { Name: !Sub '${AWS::StackName}-QueueUrl' }
+  QueueArn:
+    Value: !GetAtt CaseSummaryQueue.Arn
+    Export: { Name: !Sub '${AWS::StackName}-QueueArn' }
+  DeadLetterQueueUrl:
+    Description: Messages that failed 3 times. Check here when a summary was not generated.
+    Value: !Ref CaseSummaryDeadLetterQueue
+  FunctionSecurityGroupId:
+    Value: !Ref CaseSummaryFunctionSecurityGroup
+    Export: { Name: !Sub '${AWS::StackName}-FunctionSecurityGroupId' }
+
+# ---------------------------------------------------------------------------
+# Deploy (after crm-network, crm-database and crm-iam exist), from the repo root:
+#   npm run build --workspace @crm/case-summary
+#   aws cloudformation package --template-file infrastructure/case-summary.yaml \
+#     --s3-bucket crm-deploy-<accountId> --output-template-file packaged.yaml
+#   aws cloudformation deploy --template-file packaged.yaml --stack-name crm-case-summary \
+#     --capabilities CAPABILITY_IAM \
+#     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy \
+#     --parameter-overrides \
+#       ClientServiceUrl=https://api.itsag3t1.com \
+#       TransactionServiceUrl=https://api.itsag3t1.com \
+#       CognitoTokenUrl=<token-endpoint> \
+#       ServiceClientSecretArn=<arn>
+#
+# The crm-interaction-service stack must also:
+#   - Grant sqs:SendMessage on !ImportValue crm-case-summary-QueueArn to the ECS task role
+#   - Set CASE_SUMMARY_QUEUE_URL=!ImportValue crm-case-summary-QueueUrl on the task definition
+# ---------------------------------------------------------------------------
