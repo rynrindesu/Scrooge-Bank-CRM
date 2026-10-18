@@ -36,6 +36,8 @@ function createApp({ verifier, checkActive, jobs = createJobs({ storage: createS
   // Express 5 passes rejected promises to errorHandler, so no asyncHandler.
   app.post('/api/onboarding/jobs', shared.requireRole('Agent'), async (req, res) =>
     res.status(201).json(await jobs.create(req.user, v.createJobInput(req.body))));
+  app.get('/api/onboarding/jobs', shared.requireRole('Agent', 'Admin'), async (req, res) =>
+    res.json(await jobs.list(req.user, v.listJobsQuery(req.query))));
   app.get('/api/onboarding/jobs/:jobId', shared.requireRole('Agent', 'Admin'), async (req, res) =>
     res.json(await jobs.get(req.user, v.uuid(req.params.jobId, 'jobId'))));
 
