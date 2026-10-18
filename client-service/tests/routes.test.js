@@ -42,9 +42,9 @@ test('authentication and input errors are rejected before touching client data',
   for (const token of [null, 'tampered', 'disabled']) {
     assert.equal((await call('/api/clients', token, 'POST')).status, 401);
   }
-  for (const token of ['admin', 'service']) {
-    assert.equal((await call('/api/clients', token, 'POST')).status, 403);
-  }
+  assert.equal((await call('/api/clients', 'admin', 'POST')).status, 403);
+  // Service tokens reach Path 2 (onboarding confirm), which still needs a key and a valid body.
+  assert.equal((await call('/api/clients', 'service', 'POST')).status, 400);
   assert.equal(accesses, 0);
 });
 

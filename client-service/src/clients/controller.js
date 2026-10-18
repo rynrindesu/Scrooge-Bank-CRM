@@ -10,6 +10,7 @@ const {
 const { submissionKey } = require("../middleware/idempotency");
 const {
     validateClientInput,
+    validateOnboardingInput,
     validateClientUpdate,
     validateReason,
     validateAccountInput,
@@ -149,8 +150,25 @@ function createClientsController(service) {
         res.status(201).json(result);
     }
 
+    // Path 2: Documents Service confirms an onboarding job (service token only).
+    async function createFromOnboarding(req, res) {
+        if (Object.keys(req.query).length)
+            invalid("query", "Query parameters are not accepted.");
+        if (!req.is("application/json"))
+            invalid("payload", "Submit onboarding details as application/json.");
+        const { input, ...details } = validateOnboardingInput(req.body);
+        res.status(201).json(
+            await service.createFromOnboarding({
+                ...details,
+                idempotencyKey: req.submissionKey,
+                input,
+            }),
+        );
+    }
+
     return {
         list,
+        createFromOnboarding,
         listAll,
         get,
         update,

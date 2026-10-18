@@ -1,10 +1,11 @@
 # Client Service
 
-Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), account creation/listing under `/api/clients/:clientId/accounts`, and public `GET /health`. Client endpoints require an active, signed-in Agent. Admin and service callers are currently rejected.
+Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), account creation/listing under `/api/clients/:clientId/accounts`, and public `GET /health`. Client endpoints require an active, signed-in Agent. Admins may read profiles and accounts; service tokens are accepted only on `POST /api/clients` (Path 2).
 
 Manual creation requires an identity document and saves the client, its document reference,
-Create audits and retry result together. Automated onboarding still depends on agreeing
-document confirmation, trusted actor identity and failure recovery with Documents Service.
+Create audits and retry result together. AI-assisted onboarding (Path 2) reaches the same
+`createClientRecord()` through the same `POST /api/clients`, called by Documents Service
+with a service token when an Agent confirms an onboarding job (see below).
 Agents can separately open CRM account records for their active, verified clients.
 Client creation and verification do not automatically open an account. Funding and
 external core-banking provisioning are not implemented.
@@ -28,9 +29,48 @@ required whenever `status = 'Deactivated'`. Apply migrations in number order as
 `clients_svc`, each in a transaction. Migration `003_account_deposit_and_closure.sql`
 adds `account.initial_deposit` (`numeric(15,2)`, 0.00 or more, required; existing
 accounts get 0.00) and `account.closure_reason` (1–500 characters, required when
-`status = 'Closed'`).
-Shared schema setup creates the audit table. The upload/onboarding
-workflow and its confirmation contract still need to be agreed with Documents Service.
+`status = 'Closed'`). Migration `004_autofill_document.sql` adds
+`client_document.extracted_fields` (JSON object) and `confidence_score` (0–100), set
+only when `source = 'AutofillExtraction'`.
+Shared schema setup creates the audit table.
+
+## Path 2: creation from an onboarding job (Feature 6 confirm)
+
+`POST /api/clients` is the only route listed in `serviceRoutes`. A service token
+goes to the JSON Path 2 handler; a user token goes to the multipart Path 1 handler
+(Agents only), so an Agent can never send a Path 2 body. Documents Service sends:
+
+```json
+{
+  "onboardingJobId": "<uuid>",
+  "agentId": "<uuid of the Agent who reviewed and confirmed the job>",
+  "objectKey": "onboarding/<onboardingJobId>/document",
+  "extractedFields": { "fullName": { "value": "...", "confidence": 99.1 } },
+  "confidenceScore": 97.25,
+  "client": { "fullName": "...", "identityType": "NRIC", "...": "every Path 1 field", "reviewed": true }
+}
+```
+
+with an `Idempotency-Key` derived from the job, so a retried confirm returns the
+first result instead of creating a second client. `client` runs through
+`validateClientInput()`, the same rules as Path 1; error details keep plain field
+names so the review form can highlight them. The client is created Verified,
+assigned to that Agent, with `onboarding_job_id` set (unique, so one job makes at
+most one client). No file is uploaded: the object is already in the documents
+bucket, and a HEAD request checks it exists and supplies its version, size and
+type. The `client_document` row is `AutofillExtraction` with the extracted fields
+and confidence. The client's Create audit records `source`, `onboardingJobId` and
+the idempotency key. A duplicate email or phone returns `DUPLICATE` and rolls
+everything back, including the retry claim, so the Agent can correct and retry.
+
+The `agentId` comes from the body because a service token carries no user. Only
+service tokens reach this handler, and Documents Service takes it from the
+Agent's own validated token. The team currently shares one Cognito service
+client, so this route cannot tell Documents Service apart from other services.
+
+In AWS the task role also needs `s3:GetObject` (which HEAD uses) on
+`crm-client-documents-<acct>/onboarding/*`, and `kms:Decrypt` on the
+`crm-extraction` documents key.
 
 The document table stores a bucket, object key and optional version ID, not the
 file itself. Inserting a row does not upload a file to S3. A required `client_id`

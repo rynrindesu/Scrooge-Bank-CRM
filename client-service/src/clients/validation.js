@@ -197,7 +197,41 @@ function validateAccountInput(raw) {
   return { type: raw.type, currency, branchId, initialDeposit };
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const onboardingFields = ['onboardingJobId', 'agentId', 'objectKey', 'extractedFields', 'confidenceScore', 'client'];
+
+// Path 2 body from Documents Service (service token only). The client fields go
+// through validateClientInput unchanged, so both paths share every rule; their
+// error details keep the plain field names the review form shows.
+function validateOnboardingInput(raw, now = new Date()) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid('payload', 'Onboarding details are required.');
+  for (const field of Object.keys(raw)) {
+    if (!onboardingFields.includes(field)) invalid(field, 'This field is not accepted.');
+  }
+  for (const field of ['onboardingJobId', 'agentId']) {
+    if (typeof raw[field] !== 'string' || !UUID.test(raw[field])) invalid(field, 'Provide a UUID.');
+  }
+  const onboardingJobId = raw.onboardingJobId.toLowerCase();
+  // The job's own upload prefix, which only Documents Service issues upload URLs for.
+  if (typeof raw.objectKey !== 'string' || !raw.objectKey.startsWith(`onboarding/${onboardingJobId}/`)
+      || raw.objectKey.length > 300 || raw.objectKey.includes('..')) {
+    invalid('objectKey', 'Provide the onboarding job\'s document key.');
+  }
+  const extractedFields = raw.extractedFields ?? null;
+  if (extractedFields !== null && (typeof extractedFields !== 'object' || Array.isArray(extractedFields))) {
+    invalid('extractedFields', 'Provide an object or null.');
+  }
+  const confidenceScore = raw.confidenceScore ?? null;
+  if (confidenceScore !== null && (typeof confidenceScore !== 'number' || !(confidenceScore >= 0 && confidenceScore <= 100))) {
+    invalid('confidenceScore', 'Provide a number from 0 to 100, or null.');
+  }
+  return {
+    onboardingJobId, agentId: raw.agentId.toLowerCase(), objectKey: raw.objectKey,
+    extractedFields, confidenceScore, input: validateClientInput(raw.client, now)
+  };
+}
+
 module.exports = {
-  choices, editableFields, validateClientInput, validateClientUpdate, checkClientUpdate,
+  choices, editableFields, validateClientInput, validateOnboardingInput, validateClientUpdate, checkClientUpdate,
   validateReason, validateAccountInput
 };

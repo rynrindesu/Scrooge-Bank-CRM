@@ -30,12 +30,21 @@ function createClientsRouter(controller) {
         shared.requireRole("Agent"),
         controller.createAccount,
     );
+    // Path 1: a signed-in Agent (multipart). Service tokens skip to Path 2.
     router.post(
         "/",
+        (req, res, next) => next(req.user ? undefined : "route"),
         shared.requireRole("Agent"),
         requireSubmissionKey,
         uploadDocument,
         controller.create,
+    );
+    // Path 2: Documents Service confirming an onboarding job (JSON, service token).
+    router.post(
+        "/",
+        shared.requireService(),
+        requireSubmissionKey,
+        controller.createFromOnboarding,
     );
     return router;
 }

@@ -23,7 +23,8 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
     activeCacheSeconds: 0,
-    serviceRoutes: [],
+    // Path 2 client creation from Documents Service (Feature 6 confirm).
+    serviceRoutes: [{ method: 'POST', path: '/api/clients' }],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive })
   }));
