@@ -1075,7 +1075,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           {!readOnly && <div className="flex justify-end mb-3"><Button size="sm" variant="primary" onClick={() => { setOpen(null); setShowLog(true) }}>+ Log Interaction</Button></div>}
           {interactions.length === 0 ? <Empty label="No interactions logged" /> : (
             <ul className="space-y-3">
-              {interactions.map((i) => <InteractionRow key={i.id} interaction={i} canManageComplaint={canEdit} highlighted={i.id === initialInteractionId} />)}
+              {interactions.map((i) => <InteractionRow key={i.id} interaction={i} highlighted={i.id === initialInteractionId} />)}
             </ul>
           )}
         </Modal>
@@ -1091,6 +1091,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
                     <div className="flex items-center gap-2 flex-wrap"><span className="font-mono text-[11px] text-fg-dim">{t.id}</span><Badge tone={pTone(t.priority)}>{t.priority}</Badge><Badge tone={t.source === 'system' ? 'violet' : 'cyan'}>{t.source}</Badge></div>
                     <div className="text-[13px] text-fg-dim mt-1">{t.notes}</div>
                     <div className="font-mono text-[10px] text-fg-faint mt-0.5">due {fmtDate(t.dueDate)}</div>
+                    {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} readOnly={readOnly} /></div>}
                   </div>
                   {t.status === 'Done'
                     ? <Badge tone="signal">Completed</Badge>
@@ -1821,7 +1822,37 @@ function TaskRow({ task: t, readOnly = false, onViewClient }: { task: Task; read
   )
 }
 
-function InteractionRow({ interaction: i, showClient = false, onViewClient, canManageComplaint = false, highlighted = false }: { interaction: Interaction; showClient?: boolean; onViewClient?: (clientId: string) => void; canManageComplaint?: boolean; highlighted?: boolean }) {
+function ComplaintTaskLifecycle({ interactionId, readOnly = false }: { interactionId: string; readOnly?: boolean }) {
+  const { state, advanceComplaintStatus } = useStore()
+  const [confirmStep, setConfirmStep] = useState(false)
+  const [toast, setToast] = useState('')
+  const interaction = state.interactions.find((item) => item.id === interactionId)
+  if (!interaction || interaction.type !== 'Complaint') return null
+  const status = interaction.complaintStatus ?? 'Open'
+  const nextStatus = COMPLAINT_STATUSES[COMPLAINT_STATUSES.indexOf(status) + 1]
+  const nextAction = COMPLAINT_NEXT_ACTION[status]
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-fg-faint">Complaint stage</span>
+        <Badge tone={complaintTone(status)} dot>{status}</Badge>
+        {!readOnly && nextStatus && nextAction && <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); setConfirmStep(true) }}>{nextAction} →</Button>}
+      </div>
+      {confirmStep && nextStatus && nextAction && (
+        <ConfirmDialog
+          title={`${nextAction} · ${interaction.id}`}
+          message={<>Advance the complaint from <strong>{status}</strong> to <strong>{nextStatus}</strong>? This change is regulator-facing and audited.</>}
+          confirmLabel={nextAction}
+          onClose={() => setConfirmStep(false)}
+          onConfirm={() => { const result = advanceComplaintStatus(interaction.id); setConfirmStep(false); if (result) setToast(`Complaint ${interaction.id} moved to ${result}.`) }}
+        />
+      )}
+      {toast && <Toast message={toast} onClose={() => setToast('')} />}
+    </>
+  )
+}
+
+function InteractionRow({ interaction: i, showClient = false, onViewClient, highlighted = false }: { interaction: Interaction; showClient?: boolean; onViewClient?: (clientId: string) => void; highlighted?: boolean }) {
   const { state } = useStore()
   const [expanded, setExpanded] = useState(false)
   const c = showClient ? state.clients.find((x) => x.id === i.clientId) : null
@@ -1866,19 +1897,15 @@ function InteractionRow({ interaction: i, showClient = false, onViewClient, canM
           {onViewClient && <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); onViewClient(i.clientId) }}>View Client →</Button>}
         </div>
       </li>
-      {expanded && <InteractionDetailModal interaction={i} canManageComplaint={canManageComplaint} onClose={() => setExpanded(false)} />}
+      {expanded && <InteractionDetailModal interaction={i} onClose={() => setExpanded(false)} />}
     </>
   )
 }
 
-function InteractionDetailModal({ interaction: i, canManageComplaint, onClose }: { interaction: Interaction; canManageComplaint: boolean; onClose: () => void }) {
-  const { state, advanceComplaintStatus } = useStore()
-  const [confirmStep, setConfirmStep] = useState(false)
-  const [toast, setToast] = useState('')
+function InteractionDetailModal({ interaction: i, onClose }: { interaction: Interaction; onClose: () => void }) {
+  const { state } = useStore()
   const complaintStatus = i.type === 'Complaint' ? i.complaintStatus ?? 'Open' : null
   const linkedGoal = i.goalId ? state.goals.find((g) => g.id === i.goalId) ?? null : null
-  const nextStatus = complaintStatus ? COMPLAINT_STATUSES[COMPLAINT_STATUSES.indexOf(complaintStatus) + 1] : undefined
-  const nextAction = complaintStatus ? COMPLAINT_NEXT_ACTION[complaintStatus] : null
   return (
     <>
       <Modal title={`${i.type} · ${i.id}`} onClose={onClose} wide centered viewport>
@@ -1909,26 +1936,11 @@ function InteractionDetailModal({ interaction: i, canManageComplaint, onClose }:
                   </React.Fragment>
                 ))}
               </div>
-              {canManageComplaint && nextAction && (
-                <div className="flex justify-end">
-                  <Button size="sm" onClick={() => setConfirmStep(true)}>{nextAction} →</Button>
-                </div>
-              )}
             </div>
           )}
           <div className="font-mono text-[10px] text-fg-faint">{i.id} · {fmtTime(i.createdAt)} · {userName(state.users, i.agentId)}</div>
         </div>
       </Modal>
-      {confirmStep && complaintStatus && nextStatus && (
-        <ConfirmDialog
-          title={`${nextAction} · ${i.id}`}
-          message={<>Move this complaint from <strong>{complaintStatus}</strong> to <strong>{nextStatus}</strong>? Complaint status changes are regulator-facing and recorded in the audit trail.</>}
-          confirmLabel={nextAction!}
-          onClose={() => setConfirmStep(false)}
-          onConfirm={() => { const next = advanceComplaintStatus(i.id); setConfirmStep(false); if (next) setToast(`Complaint ${i.id} moved to ${next}.`) }}
-        />
-      )}
-      {toast && <Toast message={toast} onClose={() => setToast('')} />}
     </>
   )
 }
@@ -1938,7 +1950,6 @@ const completionMessage = (taskId: string, r: TaskCompletionResult | null) => [
   `${taskId} marked as completed.`,
   r?.loggedInteractionId ? `Interaction ${r.loggedInteractionId} logged and linked.` : '',
   r?.cascadedInteractionId ? `Linked interaction ${r.cascadedInteractionId} auto-resolved.` : '',
-  r?.complaintNotCascaded ? `Complaint ${r.complaintNotCascaded} still needs explicit resolution.` : '',
 ].filter(Boolean).join(' ')
 type TaskSourceFilter = 'all' | Task['source']
 
@@ -2088,6 +2099,8 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                               Generated from interaction {sourceInteraction(t)!.id}
                             </div>
                           )}
+                          {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
+                          {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
                         </>
                       )}
                     </td>
@@ -2220,6 +2233,8 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
                 <KeyVal k="Outcome" v={<Badge tone={oTone(interaction.outcome)}>{interaction.outcome}</Badge>} />
               </div>
               <KeyVal k="Interaction Notes" v={<span className="whitespace-pre-line leading-relaxed">{interaction.notes}</span>} mono={false} />
+              {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
+              {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
             </div>
           </section>
         )}
