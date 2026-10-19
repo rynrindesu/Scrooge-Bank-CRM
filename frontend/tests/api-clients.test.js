@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
-import { listClients, getClient, createClient, createAccount, listAccounts } from '../src/api/clients.js';
+import { listClients, listAdminClients, getClient, updateClient, deactivateClient, createClient, createAccount, listAccounts, closeAccount } from '../src/api/clients.js';
 
 let calls;
 const tokens = { accessToken: 'agent-token', refreshToken: 'refresh-token', expiresIn: 900, user: { userId: 'agent-a' } };
@@ -161,7 +161,7 @@ test('creation requires a document before sending and rejects Pending success re
     await assert.rejects(createClient({}, file, 'key'), /could not be confirmed/);
 });
 
-const accountInput = { type: 'Savings', currency: 'SGD', branchId: 'BR-012' };
+const accountInput = { type: 'Savings', currency: 'SGD', branchId: 'BR-012', initialDeposit: '1500.00' };
 const accountResult = { ...accountInput, clientId: created.clientId, accountId: created.documentId,
     status: 'Active', openedAt: '2026-10-14T00:00:00.000Z' };
 test('account creation sends authenticated JSON with retry key and validates the response', async () => {
@@ -207,4 +207,57 @@ test('account listing encodes IDs and account creation preserves state errors', 
     assert.equal(calls[0].url, 'http://localhost:3002/api/clients/id%2Fspace%20here/accounts');
     globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'INVALID_STATE', message: 'Verify the client before opening an account.' } }) });
     await assert.rejects(createAccount(created.clientId, accountInput, 'key'), { status: 409, code: 'INVALID_STATE' });
+});
+test('client update sends only the given changes with PUT and surfaces API errors', async () => {
+    await signIn();
+    stubFetch({ clientId: 'id', city: 'Jurong' });
+    assert.deepEqual(await updateClient('id/space', { city: 'Jurong' }), { clientId: 'id', city: 'Jurong' });
+    assert.equal(calls[0].url, 'http://localhost:3002/api/clients/id%2Fspace');
+    assert.equal(calls[0].method, 'PUT');
+    assert.equal(calls[0].body, JSON.stringify({ city: 'Jurong' }));
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
+    assert.equal(calls[0].headers['Idempotency-Key'], undefined);
+    globalThis.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: { code: 'VALIDATION_FAILED', message: 'Check the highlighted fields.', details: [{ field: 'email', issue: 'Enter a valid email address.' }] } }) });
+    await assert.rejects(updateClient('id', { email: 'x' }), { status: 400, code: 'VALIDATION_FAILED', details: [{ field: 'email', issue: 'Enter a valid email address.' }] });
+    auth.clearSession();
+    await assert.rejects(updateClient('id', { city: 'Jurong' }), { status: 401 });
+});
+test('client deactivation sends the reason with PUT to the deactivate route', async () => {
+    await signIn();
+    stubFetch({ clientId: 'id', status: 'Deactivated', deactivationReason: 'Moved' });
+    assert.equal((await deactivateClient('id/x', 'Moved')).status, 'Deactivated');
+    assert.equal(calls[0].url, 'http://localhost:3002/api/clients/id%2Fx/deactivate');
+    assert.equal(calls[0].method, 'PUT');
+    assert.equal(calls[0].body, JSON.stringify({ reason: 'Moved' }));
+    globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'INVALID_STATE', message: 'This client is already deactivated.' } }) });
+    await assert.rejects(deactivateClient('id', 'Again'), { status: 409, code: 'INVALID_STATE', message: 'This client is already deactivated.' });
+});
+test('account creation must confirm the initial deposit that was sent', async () => {
+    await signIn();
+    stubFetch({ ...accountResult, initialDeposit: '0.00' });
+    await assert.rejects(createAccount(created.clientId, accountInput, 'key'), /could not be confirmed/);
+});
+test('account closure sends the reason with PUT and keeps 409 and 503 distinguishable', async () => {
+    await signIn();
+    stubFetch({ ...accountResult, status: 'Closed', closureReason: 'Client request' });
+    assert.equal((await closeAccount('acc/1', 'Client request')).status, 'Closed');
+    assert.equal(calls[0].url, 'http://localhost:3002/api/accounts/acc%2F1/close');
+    assert.equal(calls[0].method, 'PUT');
+    assert.equal(calls[0].body, JSON.stringify({ reason: 'Client request' }));
+    globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'INVALID_STATE', message: 'The account balance must be zero before it can be closed.' } }) });
+    await assert.rejects(closeAccount('acc', 'x'), { status: 409, message: 'The account balance must be zero before it can be closed.' });
+    globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({ error: { code: 'DEPENDENCY_UNAVAILABLE', message: 'Service unavailable' } }) });
+    await assert.rejects(closeAccount('acc', 'x'), { status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+});
+test('the admin list sends page, pageSize and status only when a status is chosen', async () => {
+    await signIn();
+    const page = { items: [], page: 2, pageSize: 20, totalItems: 21 };
+    stubFetch(page);
+    assert.deepEqual(await listAdminClients({ page: 2, status: 'Deactivated' }), page);
+    assert.equal(calls[0].url, 'http://localhost:3002/api/admin/clients?page=2&pageSize=20&status=Deactivated');
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
+    await listAdminClients();
+    assert.equal(calls[1].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20');
+    await listAdminClients({ status: '' });
+    assert.equal(calls[2].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20', 'All sends no status');
 });

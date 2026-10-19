@@ -426,3 +426,26 @@ test("a connection that succeeds is not destroyed", async () => {
     const { calls } = await connect();
     assert.equal(calls.destroy, 0);
 });
+
+test("lists the unsupported files in the outbound folder, and only regular files", async () => {
+    const { sftp, calls } = await connect({
+        list: [
+            { name: "transactions_20261001.csv", type: "-" },
+            { name: "transactions_20261340.csv", type: "-" },
+            { name: "notes.txt", type: "-" },
+            { name: "archive", type: "d" },
+            { name: "transactions_20261002.csv.tmp", type: "-" },
+        ],
+    });
+    assert.deepEqual(await sftp.listUnsupportedFiles(), [{ name: "notes.txt" }, { name: "transactions_20261340.csv" }]);
+    assert.deepEqual(calls.list, [REMOTE_DIR]);
+});
+
+test("a failed listing of unsupported files becomes the same safe SftpError", async () => {
+    const { sftp } = await connect({ list: new Error("No such file /outbound") });
+    await assert.rejects(sftp.listUnsupportedFiles(), (err) => {
+        assert.equal(err.kind, "list");
+        assert.equal(err.message, "Could not list files on the SFTP server");
+        return true;
+    });
+});

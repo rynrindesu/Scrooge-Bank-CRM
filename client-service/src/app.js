@@ -4,13 +4,13 @@ const express = require('express');
 const shared = require('@crm/shared');
 const { createClients } = require('./clients/service');
 const { createClientsController } = require('./clients/controller');
-const { createClientsRouter } = require('./clients/routes');
+const { createClientsRouter, createAccountsRouter, createAdminClientsRouter } = require('./clients/routes');
 
-// verifier/checkActive are injectable for tests; production uses shared Cognito
-// verification and the authenticated User Service status check.
-function createApp({ db = shared, verifier, checkActive, storage } = {}) {
+// verifier/checkActive/callService are injectable for tests; production uses shared
+// Cognito verification, the User Service status check and real service calls.
+function createApp({ db = shared, verifier, checkActive, storage, callService } = {}) {
   const app = express();
-  const clients = createClients(db, storage);
+  const clients = createClients(db, storage, { ...(callService && { callService }) });
   const controller = createClientsController(clients);
   app.disable('x-powered-by');
   app.use(shared.cors());
@@ -23,12 +23,16 @@ function createApp({ db = shared, verifier, checkActive, storage } = {}) {
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
     activeCacheSeconds: 0,
-    serviceRoutes: [],
+    // An internal service may read a client's profile: the transaction-service access check asks who the client
+    // is assigned to. Every other route still rejects service tokens.
+    serviceRoutes: [{ method: 'GET', path: '/api/clients/:clientId' }],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive })
   }));
 
   app.use('/api/clients', createClientsRouter(controller));
+  app.use('/api/accounts', createAccountsRouter(controller));
+  app.use('/api/admin/clients', createAdminClientsRouter(controller));
 
   app.use(shared.notFoundHandler());
   app.use(shared.errorHandler());

@@ -97,9 +97,9 @@ The S3 bucket is private. CloudFront reads it through Origin Access Control. The
 
 `src/ClientsPage.tsx` keeps the Figma client table, profile header and grouped
 full-details dialog. `pages.tsx` re-exports it for the existing navigation.
-The API returns only the signed-in Agent's assigned clients; original creation
-history does not grant access. Admin client access remains a placeholder because
-the current backend only accepts Agents.
+For Agents the API returns only their assigned clients; original creation
+history does not grant access. Admins (and Root Admin) get the All clients view
+instead, described below.
 
 - `src/api/clients.js` calls Client Service using the existing in-memory login
   session from `src/api/users.js`. No client records or tokens are added to
@@ -113,9 +113,10 @@ the current backend only accepts Agents.
 - New Client opens `src/NewClientForm.tsx` for manual entry with an optional identity file.
   It uses `POST /api/clients` and opens the saved profile only after a confirmed
   response. The Agent must review the details and any attached document before submitting.
-- Accounts, automated onboarding, document viewing, goals, interactions, tasks,
-  transactions, case summaries and churn risk retain placeholders. Review, Edit
-  and Delete remain disabled. Unavailable counts are dashes, not fabricated zeroes.
+- Automated onboarding, document viewing, goals, interactions, tasks,
+  transactions, case summaries and churn risk retain placeholders. Review remains
+  disabled. Unavailable counts are dashes, not fabricated zeroes.
+- Edit (Agents, Active clients only) opens `src/EditClientForm.tsx`; see below.
 - Empty, loading, retry, inaccessible-profile and expired-session states are
   explicit. Navigation cancels requests and ignores late responses. Returning
   to the list reloads current assignment rather than reusing a cached profile.
@@ -163,10 +164,75 @@ injected test API and is not an entry point in the production build.
 Checked through computer use: next/previous pages, current-page search,
 full-details dialog without another profile request, nullable identity fields,
 visible disabled actions, empty lists, list/profile errors and retry, reassigned
-client 404, expired session 401, Admin placeholder with no API call, and leaving
+client 404, expired session 401, Admin placeholder with no API call (now replaced by
+the All clients list; its fixture scenario "admin" has not been re-checked visually), and leaving
 a slow profile request without displaying its late result. Existing API/auth
 tests verify token reuse, refresh, cancellation and late-session rejection.
 Live Cognito-to-local-backend operation still requires a configured environment.
+
+### Editing a client
+
+Edit opens `EditClientForm.tsx`, prefilled from the loaded profile. It shares its
+fields and client-side rules with the create form through `ClientFields.tsx`. Client
+ID, assigned agent, status and verification are shown read-only, and the identity
+type and number cannot be changed; document upload is not part of editing. Save is
+enabled once something changes and sends only the changed fields (computed in
+`src/client-edit.js`) with `PUT /api/clients/:clientId`. On success the profile
+reloads from the API; Cancel discards the changes. Validation issues appear under
+their fields, a duplicate email/phone message appears on both contact fields, and
+other 400/409 messages appear at the top of the form.
+
+### Accounts panel
+
+The profile follows the prototype's workspace layout: a header with status and churn
+risk on the right, then six cards (`DashCard` in `src/ui.tsx`). Only Accounts is
+connected; Goals, Interactions, Tasks, Transactions and Case Summary say "Not available
+yet" rather than showing sample data.
+
+`src/ClientAccounts.tsx` loads `GET /api/clients/:clientId/accounts`. Agents can open
+and close accounts on their clients; Admins see the same card, table and details
+read-only, without + Account or Close Account. The Accounts card shows the
+first two accounts; clicking it opens the Accounts window (table with Account ID, Type,
+Opened, Balance, Status and View, plus **+ Account**). View opens Account Details (ID,
+type, status, opening date, initial deposit, current balance, currency, branch, closure
+reason) with **Close Account**. Account IDs are UUIDs, so tables show the first block and
+the details window shows the full ID. The balance trend and View Transactions need
+transaction history and say "Not available yet". Each account shows its
+balance in its own currency, for example
+`SGD 84,210.55` or `-SGD 150.25`. `formatMoney` in `src/money.js` adds separators to
+the decimal string itself; money is never converted to a JS number. A `null` balance
+(transaction-service unavailable) shows "Balance unavailable". One line, "Balance as
+of 16 Oct 2026", uses the earliest `balanceAsOf` in Asia/Singapore time and is hidden
+when no balance is available. There is no total, because accounts can hold different
+currencies. Closed accounts show their closure reason.
+
+Open Account now asks for an initial deposit (0.00 or more), normalized to a
+2-decimal string before it is saved for retry and sent. Close account (Agents, Active
+accounts only) opens the shared reason dialog; on success the list reloads. 409 and
+400 messages stay in the dialog; a 503 shows "Balance couldn't be checked right now.
+Try again later."
+
+### All clients (Admins)
+
+When the signed-in user is an Admin, the Clients page reuses the same list and table
+but loads `GET /api/admin/clients`. It adds a status filter (All / Active /
+Deactivated; All sends no `status`), an Assigned agent column showing the
+`assignedAgentId` the API returns, and a status badge per row. Paging uses the
+response's `page`, `pageSize` and `totalItems`, and changing the filter returns to
+page 1. New Client and onboarding review are hidden. Opening a row shows the profile
+with no Edit, Deactivate or account actions; Admins see its accounts read-only.
+The app has no URL routes, so the Admin list is chosen by role rather than by a
+separate route.
+
+### Deactivating a client
+
+There is no client delete. Deactivate (Agents, Active clients only) opens
+`ReasonDialog.tsx`, which explains that the client leaves the active list but is
+kept for records, and requires a reason of up to 500 characters with a live count.
+Confirm stays disabled until a reason is entered and while the request is in flight.
+On success the profile reloads, showing the Deactivated badge and the reason, and
+Edit and Deactivate are hidden. API messages for 400/409 stay inside the dialog.
+Visibility rules and dialog error handling live in `src/client-actions.js`.
 
 ### Manual client creation
 

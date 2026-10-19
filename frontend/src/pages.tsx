@@ -1,7 +1,7 @@
 import { canViewClient } from './client-access.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useStore, type IngestionBatch, fmtMoney, fmtDate, fmtTime, userName, RISK_ANALYSIS_DURATION_MS, COMPLAINT_STATUSES, type ComplaintStatus, type Account, type TaskCompletionResult, type UpdateClientResult, validateClientField, singaporeLocation, GENDER_OPTIONS, type ClientFieldKey, needsFollowUpTask, EXTRACTION_THRESHOLD, type OnboardingJob, type OnboardingJobStatus, goalProgress, type GoalDiscussionInput, type ClientGoal, type InteractionInput, type Client, type RiskLevel, type Task, type Interaction, type Transaction, type User } from './store'
-import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast } from './ui'
+import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast, DashCard } from './ui'
 
 /* Scope helper: Agent visibility follows original creation, not reassignment. */
 function useVisibleClients() {
@@ -559,21 +559,6 @@ function TransactionsView({ accounts, initialAccountId = null, showClient = fals
 }
 
 /* Dashboard card shell — clickable, opens full detail */
-function DashCard({ title, count, tone = 'neutral', onClick, children }: { title: string; count?: React.ReactNode; tone?: Tone; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button onClick={onClick} className="group text-left bg-panel border border-line hover:border-fg-dim transition-colors flex flex-col cursor-pointer">
-      <header className="flex items-center justify-between gap-3 px-4 h-10 border-b border-line">
-        <h2 className="font-mono text-[11px] tracking-[0.18em] uppercase text-fg-dim">{title}</h2>
-        <div className="flex items-center gap-2">
-          {count !== undefined && <span className={`font-mono text-[11px] tnum ${TEXT[tone] ?? 'text-fg-dim'}`}>{count}</span>}
-          <span className="font-mono text-[11px] text-fg-faint group-hover:text-signal transition-colors">↗</span>
-        </div>
-      </header>
-      <div className="p-4 flex-1">{children}</div>
-    </button>
-  )
-}
-
 /* Full client detail — card-grid dashboard; each card expands to full view */
 type CardId = 'goals' | 'interactions' | 'tasks' | 'accounts' | 'txns' | 'summary'
 function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: readOnlyView = false, onViewChurnDetails, initialInteractionId = null }: { client: Client; onBack: () => void; backLabel?: string; readOnly?: boolean; onViewChurnDetails?: (clientId: string) => void; initialInteractionId?: string | null }) {
@@ -686,7 +671,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           <div className="flex gap-2">
             <Button size="sm" variant="ghost" onClick={() => setDetailsMode('view')}>View Full Details</Button>
             {canEdit && <Button size="sm" variant="ghost" onClick={() => setDetailsMode('edit')}>Edit</Button>}
-            {canEdit && client.status !== 'Deactivated' && <Button size="sm" variant="danger" onClick={() => setConfirmDeleteClient(true)}>Delete</Button>}
+            {canEdit && client.status !== 'Deactivated' && <Button size="sm" variant="danger" onClick={() => setConfirmDeleteClient(true)}>Deactivate</Button>}
           </div>
         }>
           <div className="p-5">
@@ -700,7 +685,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
                   </div>
                   {/* Sits on the right of the header; contents are left-aligned within it */}
                   <div className="flex flex-col items-start gap-1.5">
-                    <Badge tone={client.status === 'Active' ? 'signal' : 'neutral'}>{client.status === 'Deactivated' ? 'Deleted' : client.status}</Badge>
+                    <Badge tone={client.status === 'Active' ? 'signal' : 'neutral'}>{client.status}</Badge>
                     {/* Churn risk summary — the full analysis lives on the Churn Risk page */}
                     {risk && !deactivated && (
                       <div className="mt-2 flex flex-col items-start gap-1 text-left">
@@ -1039,9 +1024,9 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
       {showLog && <Modal title={`Log Interaction · ${client.id}`} onClose={() => { setShowLog(false); setLogGoalId(null) }} wide centered><LogInteractionForm clients={[client]} presetGoalId={logGoalId} onSubmit={(d, goal) => { logInteraction(d, goal); setShowLog(false); setLogGoalId(null) }} /></Modal>}
       {confirmDeleteClient && (
         <ConfirmDialog
-          title="Delete Client"
-          message={`Delete ${client.firstName} ${client.lastName}? This cannot be undone. The profile, accounts and history are retained for audit purposes.`}
-          confirmLabel="Delete Client"
+          title="Deactivate Client"
+          message={`Deactivate ${client.firstName} ${client.lastName}? They will be removed from the active list. The profile, accounts and history are kept for records.`}
+          confirmLabel="Deactivate Client"
           destructive
           onClose={() => setConfirmDeleteClient(false)}
           onConfirm={() => { setConfirmDeleteClient(false); deleteClient(client.id) }}
@@ -2730,101 +2715,6 @@ function NewClientModal({ jobId: resumedJobId, onClose, onDone }: { jobId: strin
         </div>
       )}
     </Drawer>
-  )
-}
-
-const ingestionTone = (s: IngestionBatch['status']): Tone => (s === 'Successful' ? 'signal' : s === 'Failed' ? 'danger' : 'amber')
-
-function IngestionPage() {
-  const { state, runIngestion } = useStore()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [running, setRunning] = useState<string | null>(null) // 'simulate' | batchId being retried
-  const [toast, setToast] = useState('')
-  const batches = state.ingestionBatches
-  const latest = batches[0]
-  const selected = batches.find((b) => b.batchId === selectedId) ?? null
-  const needsRetry = (b: IngestionBatch) => b.status === 'Failed' && !b.retriedBy
-
-  const run = (trigger: 'Simulated' | 'Retry', retryOf?: string) => {
-    setRunning(retryOf ?? 'simulate')
-    setTimeout(() => {
-      const b = runIngestion(trigger, retryOf)
-      setRunning(null)
-      setToast(`${b.batchId} · ${b.status} — ${b.accepted} accepted, ${b.rejected} rejected`)
-      if (retryOf) setSelectedId(b.batchId)
-    }, 900)
-  }
-
-  return (
-    <div className="enter space-y-4">
-      <Panel title="Ingestion Status">
-        <div className="grid sm:grid-cols-2 gap-x-8 px-5 py-2">
-          <KeyVal k="Automatic Ingestion" v={<Badge tone="signal" dot>Active</Badge>} />
-          <KeyVal k="Latest Run" v={latest ? <span className="flex items-center gap-2"><Badge tone={ingestionTone(latest.status)}>{latest.status}</Badge><span className="text-fg-dim">{fmtTime(latest.completedAt)}</span></span> : '—'} />
-        </div>
-      </Panel>
-
-      <Panel title={`Ingestion History · ${batches.length}`}>
-        <div className="overflow-x-auto">
-          <table className="w-full text-[12px]">
-            <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line">
-              <th className="text-left font-normal px-2 py-2">Batch ID</th><th className="text-left font-normal px-2 py-2">Date / Time</th><th className="text-left font-normal px-2 py-2">Triggered By</th><th className="text-left font-normal px-2 py-2">Status</th>
-              <th className="text-right font-normal px-2 py-2">Processed</th><th className="text-right font-normal px-2 py-2">Accepted</th><th className="text-right font-normal px-2 py-2">Rejected</th>
-            </tr></thead>
-            <tbody>{batches.map((b) => (
-              <tr key={b.batchId} onClick={() => setSelectedId(b.batchId)} className="cursor-pointer border-b border-line-soft hover:bg-panel-2">
-                <td className="whitespace-nowrap px-2 py-2.5 font-mono text-fg">{b.batchId}</td>
-                <td className="whitespace-nowrap px-2 py-2.5 font-mono text-fg-dim">{fmtTime(b.startedAt)}</td>
-                <td className="px-2 py-2.5 text-[12px] text-fg-dim">{b.triggeredBy}{b.trigger !== 'Scheduled' && <div className="font-mono text-[10px] text-fg-faint">{b.trigger === 'Retry' ? 'retry' : 'demo run'}</div>}</td>
-                <td className="whitespace-nowrap px-2 py-2.5"><Badge tone={ingestionTone(b.status)}>{b.status}</Badge>{b.retriedBy && <div className="mt-1 font-mono text-[10px] text-fg-faint">retried → {b.retriedBy}</div>}
-                  {needsRetry(b) && <div className="mt-1.5" onClick={(e) => e.stopPropagation()}><Button size="sm" variant="danger" disabled={running !== null} onClick={() => run('Retry', b.batchId)}>{running === b.batchId ? 'Retrying…' : 'Retry Ingestion'}</Button></div>}</td>
-                <td className="px-2 py-2.5 text-right font-mono tnum text-fg-dim">{b.processed}</td>
-                <td className="px-2 py-2.5 text-right font-mono tnum text-signal">{b.accepted}</td>
-                <td className={`px-2 py-2.5 text-right font-mono tnum ${b.rejected ? 'text-danger' : 'text-fg-faint'}`}>{b.rejected}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      </Panel>
-
-      {selected && (
-        <Modal title={`Ingestion Batch · ${selected.batchId}`} onClose={() => setSelectedId(null)} wide centered>
-          <div className="space-y-4">
-            <div className="grid sm:grid-cols-3 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
-              <KeyVal k="Status" v={<Badge tone={ingestionTone(selected.status)}>{selected.status}</Badge>} />
-              <KeyVal k="Started" v={fmtTime(selected.startedAt)} />
-              <KeyVal k="Triggered By" v={`${selected.triggeredBy}${selected.trigger === 'Retry' ? ` · retry of ${selected.retryOf}` : selected.trigger === 'Simulated' ? ' · demo run' : ''}`} mono={false} />
-              <KeyVal k="Processed" v={String(selected.processed)} />
-              <KeyVal k="Accepted" v={String(selected.accepted)} />
-              <KeyVal k="Rejected" v={String(selected.rejected)} />
-              <div className="sm:col-span-3"><KeyVal k="Source File" v={selected.sourceFile} /></div>
-            </div>
-            {selected.errorMessage && (
-              <div role="alert" className="border border-danger/40 bg-danger-dim/40 px-3 py-2">
-                <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-danger">Error Message</div>
-                <div className="mt-1 text-[13px] text-fg">{selected.errorMessage}</div>
-              </div>
-            )}
-            {(selected.rejectionDetails.length > 0 || !selected.errorMessage) && <div>
-              <h4 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim mb-2">Rejection Details · {selected.rejectionDetails.length}</h4>
-              {selected.rejectionDetails.length === 0 ? <Empty label="No rejected records — every record was accepted" /> : (
-                <table className="w-full text-[13px]">
-                  <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line"><th className="text-left font-normal px-3 py-2">Record ID</th><th className="text-left font-normal px-3 py-2">Account</th><th className="text-left font-normal px-3 py-2">Reason</th></tr></thead>
-                  <tbody>{selected.rejectionDetails.map((r, i) => (
-                    <tr key={i} className="border-b border-line-soft"><td className="px-3 py-2.5 font-mono text-fg-dim">{r.recordId}</td><td className="px-3 py-2.5 font-mono text-fg-dim">{r.accountId}</td><td className="px-3 py-2.5 text-danger">{r.reason}</td></tr>
-                  ))}</tbody>
-                </table>
-              )}
-            </div>}
-            <div className="flex justify-end gap-2">
-              <Button onClick={() => setSelectedId(null)}>Close</Button>
-              {needsRetry(selected) && <Button variant="danger" disabled={running !== null} onClick={() => run('Retry', selected.batchId)}>{running === selected.batchId ? 'Retrying…' : 'Retry Ingestion'}</Button>}
-            </div>
-          </div>
-        </Modal>
-      )}
-      {toast && <Toast message={toast} onClose={() => setToast('')} />}
-    </div>
   )
 }
 
