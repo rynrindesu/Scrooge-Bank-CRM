@@ -38,6 +38,7 @@ Resources:
   ConfirmationRole:
     Type: AWS::IAM::Role
     Properties:
+      PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -172,6 +173,10 @@ Outputs:
     Value: !GetAtt RecoveryConfirmation.Arn
   RecoveryAuditQueueUrl:
     Value: !Ref RecoveryQueue
+    Export: {Name: !Sub '${AWS::StackName}-QueueUrl'}
+  RecoveryAuditQueueArn:
+    Value: !GetAtt RecoveryQueue.Arn
+    Export: {Name: !Sub '${AWS::StackName}-QueueArn'}
   RecoveryAuditDeadLetterQueueUrl:
     Value: !Ref DeadLetterQueue
   RecoveryAuditConsumerPolicyArn:
