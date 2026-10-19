@@ -205,8 +205,9 @@ Resources:
 
   # Visibility timeout is 6x the Lambda timeout.
   # After 3 failed receives, messages go to the DLQ.
-  # Lambda concurrency is 1, but SQS minimum is 2, so overlapping
-  # ingestion requests may be throttled and exhaust retries.
+  # The function's reserved concurrency of 1 stops two runs overlapping. A message that arrives
+  # during a run is throttled and comes back after the visibility timeout (see the comment above
+  # IngestionEventSourceMapping), and every throttled receive counts toward the 3.
   IngestionQueue:
     Type: AWS::SQS::Queue
     Properties:

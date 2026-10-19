@@ -39,10 +39,14 @@ test("from the Lambda's working directory the stub lookup finds the bundled file
 
     const before = process.cwd();
     process.chdir(outDir); // on AWS the working directory is the code folder, so a relative path is resolved against it
-    t.after(() => process.chdir(before));
-
-    const lookup = createStubLookup({ fixturePath: "accounts.json" });
-    const found = await lookup([sample.accountId, "12345678-1234-4234-8234-123456789012"]);
+    let found;
+    try {
+        const lookup = createStubLookup({ fixturePath: "accounts.json" });
+        found = await lookup([sample.accountId, "12345678-1234-4234-8234-123456789012"]);
+    } finally {
+        // Go back before the temporary folder is deleted: Windows cannot delete the folder the process is still in.
+        process.chdir(before);
+    }
     assert.deepEqual(Object.keys(found), [sample.accountId.toLowerCase()]);
     assert.equal(found[sample.accountId.toLowerCase()].clientId, sample.clientId);
 });
