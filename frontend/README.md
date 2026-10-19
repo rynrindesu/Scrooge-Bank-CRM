@@ -26,7 +26,7 @@ Recovery stays on Cognito's sign-in page via “Forgot your password?”. See [t
 
 ## Audit Trail
 
-`src/AuditPage.jsx` reads real user-account and authentication records from `GET /api/audit`; it never falls back to browser audit data. Root Admin sees all user-service records. Ordinary Admins see their own activity, records about themselves, and records whose actor or target is an Agent. Unattributed system/authentication records are Root-only unless their target is in the Admin's permitted scope. Agents and service clients cannot access the endpoint.
+`src/AuditPage.jsx` reads real user-account and authentication records from `GET /api/user-audit`; it never falls back to browser audit data. Root Admin sees all user-service records. Ordinary Admins see their own activity, records about themselves, and records whose actor or target is an Agent. Unattributed system/authentication records are Root-only unless their target is in the Admin's permitted scope. Agents and service clients cannot access the endpoint.
 
 The page provides action, exact actor/target ID and local-date filters, cursor-based Previous/Next pagination, Refresh, and record details with before/after values. Names are current display names; IDs are the recorded identities. Cognito's `Observed` result appears as “Outcome unconfirmed”, never as successful authentication. SQL audit reads are themselves logged. Client/transaction/other-service audit records are not included until those backends are connected.
 
@@ -49,7 +49,18 @@ npm install
 npm run dev --workspace frontend
 ```
 
-Create a local `frontend/.env` from `.env.example` when connecting to backend services. Only public `VITE_` values belong in this file.
+Create `frontend/.env` from `.env.example`. The default User Service address is the deployed API:
+
+```dotenv
+VITE_API_URL=https://api.itsag3t1.com
+# VITE_API_URL=http://localhost:3001
+```
+
+To use a local User Service, comment out the deployed address and uncomment the
+localhost address. Keep only one `VITE_API_URL` active. Restart Vite after changing
+it, or rebuild and redeploy the frontend for a hosted website. When a local
+frontend calls AWS, its localhost origin also needs matching backend CORS and
+Cognito redirect settings. Only public `VITE_` values belong in this file.
 
 ## Production build
 

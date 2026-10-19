@@ -260,7 +260,7 @@ export async function logout() {
 }
 export const me = () => request('/api/users/me');
 export const updateMe = input => request('/api/users/me', 'PUT', input);
-export const listAudit = (query = '') => request(`/api/audit${query ? `?${query}` : ''}`);
+export const listAudit = (query = '') => request(`/api/user-audit${query ? `?${query}` : ''}`);
 export const listUsers = (query = '') => request(`/api/users${query ? `?${query}` : ''}`);
 export const createUser = (input, key) => request('/api/users', 'POST', input, { 'Idempotency-Key': key }); // reuse key for retries of the same form submission
 export const operation = (jobId) => request(`/api/users/operations/${encodeURIComponent(jobId)}`);

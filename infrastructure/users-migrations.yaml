@@ -1,0 +1,31 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Separate user-service migration credential. Never grant the API task access to this secret.
+
+Resources:
+  MigrationSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: crm/db/users-migrator
+      Description: Aurora users_migrator credential for user-service schema migrations only.
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"users_migrator"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+      Tags:
+        - {Key: project, Value: crm}
+        - {Key: purpose, Value: users-schema-migration}
+
+Outputs:
+  MigrationDbSecretArn:
+    Description: MIGRATION_DB_SECRET_ARN for the migration job only.
+    Value: !Ref MigrationSecret
+    Export:
+      Name: !Sub '${AWS::StackName}-MigrationDbSecretArn'
+
+# Deploy as crm-users-migrations using the team's crm-cfn-deploy role.
+# SQL administrator setup must assign this credential to users_migrator.
+# Retention keeps the database login recoverable if this stack is removed.
+# The retained secret continues to incur Secrets Manager charges until explicitly deleted.
