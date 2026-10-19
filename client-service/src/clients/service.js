@@ -50,6 +50,8 @@ const ACCOUNT_COLUMNS = `account_id AS "accountId", client_id AS "clientId",
   initial_deposit::text AS "initialDeposit", closure_reason AS "closureReason"`;
 
 const ROUTE = "POST /api/clients";
+// Path 2 keys are scoped separately, so they can never replay a Path 1 result.
+const ONBOARDING_ROUTE = "POST /api/clients (onboarding)";
 const clientFields = {
     fullName: "full_name",
     firstName: "first_name",
@@ -125,12 +127,15 @@ async function createClientRecord(
     } catch (error) {
         throw duplicateContactError(error);
     }
-    // Keep identity/contact/income values out of the audit payload.
+    // Keep identity/contact/income values out of the audit payload. Path 2 also
+    // records the job and the idempotency key it was confirmed with (Feature 2 audit).
     await shared.writeAudit(tx, {
         crudAction: "Create",
         entityId: clientId,
         agentId,
-        afterValue: { source },
+        afterValue: onboardingJobId
+            ? { source, onboardingJobId, idempotencyKey }
+            : { source },
     });
     return clientId;
 }
@@ -455,6 +460,120 @@ function createClients(
         }
     }
 
+    /**
+     * Path 2 (Feature 6 confirm): Documents Service calls POST /api/clients with a
+     * service token on behalf of the Agent who reviewed the onboarding job. The ID
+     * image is already in S3 under onboarding/{jobId}/, so nothing is uploaded here:
+     * the ClientDocument points at that object (checked with HEAD) and keeps the
+     * extracted fields and confidence.
+     */
+    async function createFromOnboarding({
+        agentId,
+        onboardingJobId,
+        idempotencyKey,
+        input,
+        objectKey,
+        extractedFields,
+        confidenceScore,
+    }) {
+        const requestHash = createHash("sha256")
+            .update(
+                JSON.stringify({
+                    input,
+                    onboardingJobId,
+                    objectKey,
+                    extractedFields,
+                    confidenceScore,
+                }),
+            )
+            .digest("hex");
+        const verificationStatus = "Verified";
+        try {
+            return await db.withTransaction(async (tx) => {
+                await tx.query("SET LOCAL lock_timeout = '5s'");
+                await tx.query("SET LOCAL statement_timeout = '20s'");
+                // Same claim table as Path 1. A rejected attempt rolls the claim back,
+                // so the agent can correct the fields and retry with the same key.
+                const claim = await tx.query(
+                    `INSERT INTO clients.command_result
+          (actor_id, route, key_value, request_hash) VALUES ($1,$2,$3,$4)
+          ON CONFLICT (actor_id, route, key_value) DO NOTHING RETURNING key_value`,
+                    [agentId, ONBOARDING_ROUTE, idempotencyKey, requestHash],
+                );
+                if (!claim.rowCount) {
+                    const { rows } = await tx.query(
+                        `SELECT request_hash, response_body
+            FROM clients.command_result WHERE actor_id=$1 AND route=$2 AND key_value=$3`,
+                        [agentId, ONBOARDING_ROUTE, idempotencyKey],
+                    );
+                    const previous = rows[0];
+                    if (previous?.request_hash !== requestHash) {
+                        throw new shared.AppError(
+                            "IDEMPOTENCY_CONFLICT",
+                            "This onboarding job was already confirmed with different details.",
+                        );
+                    }
+                    if (!previous.response_body)
+                        throw new shared.AppError(
+                            "DEPENDENCY_UNAVAILABLE",
+                            "This submission is still being processed. Retry it.",
+                        );
+                    return previous.response_body;
+                }
+
+                let clientId;
+                try {
+                    clientId = await createClientRecord(tx, {
+                        input,
+                        agentId,
+                        assignedAgentId: agentId,
+                        verificationStatus,
+                        source: "AutofillExtraction",
+                        onboardingJobId,
+                        idempotencyKey,
+                    });
+                } catch (error) {
+                    if (
+                        shared.isUniqueViolation(error) &&
+                        error.constraint === "client_onboarding_job_id_key"
+                    ) {
+                        throw new shared.AppError(
+                            "DUPLICATE",
+                            "A client was already created from this onboarding job.",
+                        );
+                    }
+                    throw error;
+                }
+                const stored = await storage.describeUpload({ objectKey });
+                const documentId = await createDocumentRecord(tx, {
+                    clientId,
+                    identityType: input.identityType,
+                    expiryDate: input.expiryDate,
+                    stored,
+                    document: stored,
+                    agentId,
+                    source: "AutofillExtraction",
+                    extractedFields,
+                    confidenceScore,
+                });
+                const result = { clientId, documentId, verificationStatus };
+                await tx.query(
+                    `UPDATE clients.command_result SET response_status=201, response_body=$4
+          WHERE actor_id=$1 AND route=$2 AND key_value=$3`,
+                    [agentId, ONBOARDING_ROUTE, idempotencyKey, result],
+                );
+                return result;
+            });
+        } catch (error) {
+            if (error instanceof shared.AppError) throw error;
+            // PostgreSQL errors can include submitted personal data; do not log them.
+            throw new shared.AppError(
+                "DEPENDENCY_UNAVAILABLE",
+                "Client creation could not be confirmed. Retry the same submission.",
+            );
+        }
+    }
+
     async function createAccount({ clientId, agentId, input, idempotencyKey }) {
         // Route includes the client so a retry key is scoped to both actor and client.
         const route = `POST /api/clients/${clientId}/accounts`;
@@ -689,6 +808,7 @@ function createClients(
         updateClient,
         deactivateClient,
         createManual,
+        createFromOnboarding,
         createAccount,
         listAccounts,
         closeAccount,

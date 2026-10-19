@@ -2,6 +2,9 @@ import { canViewClient } from './client-access.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useStore, type IngestionBatch, fmtMoney, fmtDate, fmtTime, userName, RISK_ANALYSIS_DURATION_MS, COMPLAINT_STATUSES, type ComplaintStatus, type Account, type TaskCompletionResult, type UpdateClientResult, validateClientField, singaporeLocation, GENDER_OPTIONS, type ClientFieldKey, needsFollowUpTask, EXTRACTION_THRESHOLD, type OnboardingJob, type OnboardingJobStatus, goalProgress, type GoalDiscussionInput, type ClientGoal, type InteractionInput, type Client, type RiskLevel, type Task, type Interaction, type Transaction, type User } from './store'
 import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast, DashCard } from './ui'
+import { ReasonDialog } from './ReasonDialog'
+import { DISCARD_MESSAGE, ONBOARDING_STATUS_LABEL as JOB_STATUS_LABEL, onboardingTone as jobTone, pendingJobName, usePendingOnboardingJobs } from './AutomatedOnboarding'
+import * as onboardingApi from './api/onboarding.js'
 
 /* Scope helper: Agent visibility follows original creation, not reassignment. */
 function useVisibleClients() {
@@ -35,13 +38,21 @@ const BG: Record<string, string> = { signal: 'bg-signal', amber: 'bg-amber', dan
  * DASHBOARD
  * ================================================================== */
 export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onReviewJob?: (jobId: string) => void }) {
-  const { state, currentUser, discardOnboardingJob } = useStore()
-  const [discardJob, setDiscardJob] = useState<OnboardingJob | null>(null)
-  const myJobs = state.onboardingJobs.filter((job) => job.createdBy === currentUser?.id)
-  const pendingJobs = myJobs.filter((job) => job.status === 'ManualReview' || job.status === 'ExtractionReady').sort((a, b) => +new Date(b.extractedAt ?? b.createdAt) - +new Date(a.extractedAt ?? a.createdAt))
-  const processingJobs = myJobs.filter((job) => job.status === 'Open' || job.status === 'ExtractionPending').length
+  const { state, currentUser } = useStore()
   const clients = useVisibleClients()
   const isAgent = currentUser?.role === 'agent'
+  // Pending Verification comes from the Documents API (Feature 6), not the prototype store
+  const [jobsRevision, setJobsRevision] = useState(0)
+  const [discardJob, setDiscardJob] = useState<{ jobId: string; name: string } | null>(null)
+  const { jobs: pendingJobs } = usePendingOnboardingJobs(onboardingApi, jobsRevision, isAgent)
+  const [processingJobs, setProcessingJobs] = useState(0)
+  useEffect(() => {
+    if (!isAgent) return
+    const controller = new AbortController()
+    onboardingApi.listPendingJobs({ pageSize: 1, statuses: ['Open', 'ExtractionPending'], signal: controller.signal })
+      .then((page: { totalItems: number }) => setProcessingJobs(page.totalItems)).catch(() => {})
+    return () => controller.abort()
+  }, [isAgent, jobsRevision])
   const myTasks = state.tasks.filter((t) => (isAgent ? t.assignedAgentId === currentUser?.id : true) && t.status !== 'Done')
   const highRisk = state.risk.filter((r) => r.riskLevel === 'High' && clients.some((c) => c.id === r.clientId))
   const agents = state.users.filter((user) => user.role === 'agent')
@@ -74,41 +85,44 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
       </div>
 
       {discardJob && (
-        <ConfirmDialog
-          title={`Discard Onboarding · ${jobDisplayName(discardJob)}`}
-          message="Discard this onboarding job? No client will be created and it will be removed from Pending Verification."
+        <ReasonDialog
+          title={`Discard Onboarding · ${discardJob.name}`}
+          explanation={DISCARD_MESSAGE}
           confirmLabel="Discard Onboarding"
-          destructive
+          notFoundMessage="This onboarding job no longer exists."
+          onConfirm={(reason) => onboardingApi.discardOnboardingJob(discardJob.jobId, reason)}
+          onDone={() => { setDiscardJob(null); setJobsRevision((n) => n + 1) }}
           onClose={() => setDiscardJob(null)}
-          onConfirm={() => { discardOnboardingJob(discardJob.jobId); setDiscardJob(null) }}
         />
       )}
 
       <div className="grid lg:grid-cols-2 gap-4">
         {isAgent && <Panel title="Client Profile — Pending Verification" right={<Button size="sm" variant="ghost" onClick={() => go('clients')}>Open ▸</Button>}>
           {/* Onboarding jobs (Manual Review / Extraction Ready) waiting for this agent's confirmation */}
-          {pendingJobs.length === 0 ? (
+          {!pendingJobs ? (
+            <Empty label="Loading onboarding jobs…" />
+          ) : pendingJobs.length === 0 ? (
             <Empty label={processingJobs ? 'Documents are still being processed' : 'No onboarding awaiting verification'} />
           ) : (
             <ul>
               {pendingJobs.map((job) => (
                 <li key={job.jobId} className="flex items-center justify-between gap-3 px-4 py-3 border-b border-line-soft last:border-0">
                   <div className="min-w-0">
-                    <div className="text-[13px] text-fg truncate">{jobDisplayName(job)}</div>
+                    <div className="text-[13px] text-fg truncate">{pendingJobName(job)}</div>
                     <div className="font-mono text-[11px] text-fg-faint mt-0.5">
-                      <span className={TEXT[onboardingTone(job.status)]}>● {ONBOARDING_STATUS_LABEL[job.status]}</span> · {job.docType}
+                      <span className={TEXT[jobTone(job.status)]}>● {JOB_STATUS_LABEL[job.status]}</span> · {job.docType}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
-                    <span className={`font-mono text-[13px] tnum ${(job.overallConfidence ?? 0) >= EXTRACTION_THRESHOLD ? 'text-signal' : 'text-amber'}`}>{Math.round((job.overallConfidence ?? 0) * 100)}%</span>
+                    <span className={`font-mono text-[13px] tnum ${job.status === 'ExtractionReady' ? 'text-signal' : 'text-amber'}`}>{job.overallConfidence === null ? '—' : `${Math.round(job.overallConfidence)}%`}</span>
                     <Button size="sm" onClick={() => onReviewJob?.(job.jobId)}>Review ▸</Button>
-                    <button onClick={() => setDiscardJob(job)} aria-label={`Discard onboarding for ${jobDisplayName(job)}`} title="Discard onboarding" className="font-mono text-[12px] text-fg-faint hover:text-danger cursor-pointer">✕</button>
+                    <button onClick={() => setDiscardJob({ jobId: job.jobId, name: pendingJobName(job) })} aria-label={`Discard onboarding for ${pendingJobName(job)}`} title="Discard onboarding" className="font-mono text-[12px] text-fg-faint hover:text-danger cursor-pointer">✕</button>
                   </div>
                 </li>
               ))}
             </ul>
           )}
-          {processingJobs > 0 && pendingJobs.length > 0 && <div className="border-t border-line-soft px-4 py-2 font-mono text-[10px] text-fg-faint">{processingJobs} more document{processingJobs === 1 ? ' is' : 's are'} still being processed.</div>}
+          {processingJobs > 0 && pendingJobs && pendingJobs.length > 0 && <div className="border-t border-line-soft px-4 py-2 font-mono text-[10px] text-fg-faint">{processingJobs} more document{processingJobs === 1 ? ' is' : 's are'} still being processed.</div>}
         </Panel>}
 
         <Panel title="High-Risk Watchlist" className={!isAgent ? 'lg:col-span-2' : ''} right={<Button size="sm" variant="ghost" onClick={() => go('risk')}>Open ▸</Button>}>

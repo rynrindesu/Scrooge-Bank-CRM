@@ -9,6 +9,7 @@ import { AdminTransactionsPage } from './AdminTransactionsPage'
 import { EditClientForm } from './EditClientForm'
 import { ReasonDialog } from './ReasonDialog'
 import { canManageClient, canViewAllClients } from './client-actions.js'
+import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -78,6 +79,9 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [creating, setCreating] = useState(false)
+  // Automated onboarding page: null = closed; jobId null = a new job.
+  // A job opened from the dashboard's Pending Verification starts open here.
+  const [onboarding, setOnboarding] = useState<{ jobId: string | null } | null>(initialJobId ? { jobId: initialJobId } : null)
   const [showIngestion, setShowIngestion] = useState(false)
   const [showTransactions, setShowTransactions] = useState(false)
   const [status, setStatus] = useState<StatusFilter>('')
@@ -102,17 +106,22 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
 
   if (creating && !allClients) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
 
+  if (onboarding && !allClients) return <AutomatedOnboarding key={onboarding.jobId ?? 'new'} agent={agent} jobId={onboarding.jobId}
+    onBack={() => { setOnboarding(null); setRevision(value => value + 1) }}
+    onConfirmed={clientId => { setOnboarding(null); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
+
   return <>
     <ClientList key={`${page}:${status}:${revision}`} api={api} admin={allClients} status={status}
       onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
       onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)}
+      onStartOnboarding={() => setOnboarding({ jobId: null })} onReview={jobId => setOnboarding({ jobId })}
       onTransactions={() => setShowTransactions(true)} onIngestion={() => setShowIngestion(true)} />
     {showTransactions && <Modal title="Transactions" onClose={() => setShowTransactions(false)} wide centered viewport><AdminTransactionsPage /></Modal>}
     {showIngestion && <Modal title="Transaction Ingestion" onClose={() => setShowIngestion(false)} wide centered viewport><IngestionPage /></Modal>}
   </>
 }
 
-function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onTransactions, onIngestion }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onTransactions?: () => void; onIngestion?: () => void }) {
+function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onStartOnboarding, onReview, onTransactions, onIngestion }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onStartOnboarding: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void }) {
   const [query, setQuery] = useState('')
   const load = useCallback((signal: AbortSignal) => admin
     ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, signal })
@@ -125,9 +134,7 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
     <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>↻ Transaction Ingestion</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
       {!admin && <div className="border-b border-line bg-panel-2 px-3 py-3">
         <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs</div>
-        <div className="flex justify-between items-center gap-3 border border-line px-3 py-2">
-          <p className="text-xs text-fg-dim">Automated onboarding is not available yet. Use New Client for manual entry.</p><Button size="sm" disabled>Review</Button>
-        </div>
+        <OnboardingJobsSection onStart={onStartOnboarding} onReview={onReview} />
       </div>}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
         <div className="w-full max-w-md"><Field label="Search this page"><Input placeholder="name / id / email…" value={query} disabled={loading || !!error} onChange={event => setQuery(event.target.value)} /></Field></div>

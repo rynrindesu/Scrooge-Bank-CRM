@@ -31,6 +31,9 @@ function createStorage() {
   const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
   const client = new S3Client({
     region: getConfig().region,
+    // Without this the SDK signs a CRC32 of an empty body into the URL, and S3
+    // rejects the browser's upload of the real file (BadDigest).
+    requestChecksumCalculation: 'WHEN_REQUIRED',
     ...(s3Endpoint && {
       endpoint: s3Endpoint,
       forcePathStyle: true,

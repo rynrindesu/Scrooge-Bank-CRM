@@ -30,14 +30,18 @@ function validateDocument(file) {
 }
 
 // Participate in client creation's transaction so metadata and audit commit together.
-async function createDocumentRecord(tx, { clientId, identityType, expiryDate, stored, document, agentId }) {
+// Path 2 passes source AutofillExtraction with the extracted fields and confidence.
+async function createDocumentRecord(tx, { clientId, identityType, expiryDate, stored, document, agentId,
+  source = 'ManualUpload', extractedFields = null, confidenceScore = null }) {
   const saved = await tx.query(`INSERT INTO clients.client_document
     (client_id, document_type, bucket_name, object_key, object_version_id,
-     content_type, size_bytes, sha256, source, uploaded_by, uploaded_at, expiry_date)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ManualUpload',$9,$10,$11)
+     content_type, size_bytes, sha256, source, uploaded_by, uploaded_at, expiry_date,
+     extracted_fields, confidence_score)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
     RETURNING document_id`,
   [clientId, identityType, stored.bucketName, stored.objectKey, stored.objectVersionId,
-    document.contentType, document.sizeBytes, document.sha256, agentId, stored.uploadedAt, expiryDate]);
+    document.contentType, document.sizeBytes, document.sha256, source, agentId, stored.uploadedAt, expiryDate,
+    extractedFields === null ? null : JSON.stringify(extractedFields), confidenceScore]);
   const documentId = saved.rows[0].document_id;
   await shared.writeAudit(tx, { crudAction: 'Create', entityId: documentId, agentId });
   return documentId;

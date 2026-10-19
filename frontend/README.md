@@ -268,3 +268,30 @@ and `lost create response` scenarios. For the latter, submit with or without a s
 then retry: the request trace should show the same submission key twice and the
 screen should open one created client. Fixture data is in memory and resets on
 page reload; it does not prove real Cognito/S3 connectivity.
+
+## Automated onboarding (Feature 6)
+
+`src/AutomatedOnboarding.tsx` follows manual entry (`NewClientForm`): the same page
+layout, `ClientFields` sections, labels, Singapore defaults, review checkbox and
+buttons, so both creation paths ask for exactly the same fields. `+ New Client`
+stays manual entry; the client list's **Onboarding Jobs** box has **Start** for a
+new automated onboarding and **Review** for each job whose extraction finished.
+
+- Start: contact/address and employment/income details are sent as the job's
+  `manualFields`, then the file is PUT straight to S3 with the presigned URL. The
+  identity fields are left out here because the document provides them.
+- Processing: polls `GET /api/onboarding/jobs/{jobId}` every 3 s. Going back keeps
+  the job; it waits under Onboarding Jobs and on the dashboard's Pending Verification.
+- Review: all `ClientFields`, filled from the job's `draft`, with each extracted
+  field's confidence as its hint and low-confidence fields listed first. Create
+  client sends every field to `POST /api/onboarding/jobs/{jobId}/confirm`; a
+  rejection keeps the job and highlights the fields client-service named. Discard
+  requires a reason.
+
+`ClientFields` gained two optional props for this: `hints` (replaces a field's hint)
+and skipping a section whose fields are all omitted. Existing forms are unchanged.
+
+For isolated browser checks with Vite running, open
+`/tests/onboarding-screen.html?scenario=capture` (also `processing`, `review`,
+`manual-review`, `rejected`, `list`). It uses synthetic fixtures and makes no
+backend/AWS calls.

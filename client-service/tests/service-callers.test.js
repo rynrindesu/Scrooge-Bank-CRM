@@ -54,7 +54,6 @@ test('a service is refused everywhere else: other routes (including the accounts
   const refused = [
     [`/api/clients/${id}/accounts`, 'GET'],
     ['/api/clients', 'GET'],
-    ['/api/clients', 'POST'],
     [`/api/clients/${id}`, 'PUT'],
     [`/api/clients/${id}/deactivate`, 'PUT'],
     [`/api/clients/${id}/accounts`, 'POST'],
@@ -64,6 +63,9 @@ test('a service is refused everywhere else: other routes (including the accounts
   for (const [path, method] of refused) {
     assert.equal((await call(path, 'service', method, method === 'GET' ? {} : json)).status, 403, `${method} ${path}`);
   }
+  // POST /api/clients is the other service route (Path 2, onboarding confirm): an empty body
+  // fails its validation (400), not the service check, still before any data is touched.
+  assert.equal((await call('/api/clients', 'service', 'POST', json)).status, 400);
   assert.equal(accesses, 0);
 });
 

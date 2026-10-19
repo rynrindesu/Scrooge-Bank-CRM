@@ -24,8 +24,12 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
   app.use(shared.authenticate({
     activeCacheSeconds: 0,
     // An internal service may read a client's profile: the transaction-service access check asks who the client
-    // is assigned to. Every other route still rejects service tokens.
-    serviceRoutes: [{ method: 'GET', path: '/api/clients/:clientId' }],
+    // is assigned to. Documents Service creates clients from onboarding jobs (Feature 6 confirm, Path 2).
+    // Every other route still rejects service tokens.
+    serviceRoutes: [
+      { method: 'GET', path: '/api/clients/:clientId' },
+      { method: 'POST', path: '/api/clients' }
+    ],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive })
   }));
