@@ -168,10 +168,22 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={[]} omit={IDENTITY_FIELDS} onChange={onChange}
           sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 space-y-2">
-            <Field label="Document file *" hint="JPEG, PNG or PDF · up to 5 MB">
-              <Input type="file" name="document" required accept={onboardingApi.ACCEPTED_TYPES.join(',')} onChange={event => { setFile(event.target.files?.[0] || null); setError('') }} />
-            </Field>
-            {file && <p className="text-xs text-fg-dim">Selected: {file.name}</p>}
+            {file
+              // Once chosen, show just the file (no browser "Browse…"/"Choose File" button). Not a
+              // <label> like Field, so clicking the heading can't trigger Remove.
+              ? <div>
+                  <div className="flex items-baseline justify-between mb-1.5">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim">Document file *</span>
+                    <span className="font-mono text-[10px] text-fg-faint">JPEG, PNG or PDF · up to 5 MB</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border border-line bg-ink px-3 h-9 text-[13px]">
+                    <span className="truncate text-fg">{file.name}</span>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => { setFile(null); setError('') }}>Remove</Button>
+                  </div>
+                </div>
+              : <Field label="Document file *" hint="JPEG, PNG or PDF · up to 5 MB">
+                  <Input type="file" name="document" required accept={onboardingApi.ACCEPTED_TYPES.join(',')} onChange={event => { setFile(event.target.files?.[0] || null); setError('') }} />
+                </Field>}
           </div>} />
       </fieldset>
       {errorBox}
