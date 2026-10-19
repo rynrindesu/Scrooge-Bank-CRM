@@ -168,22 +168,16 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={[]} omit={IDENTITY_FIELDS} onChange={onChange}
           sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 space-y-2">
-            {file
-              // Once chosen, show just the file (no browser "Browse…"/"Choose File" button). Not a
-              // <label> like Field, so clicking the heading can't trigger Remove.
-              ? <div>
-                  <div className="flex items-baseline justify-between mb-1.5">
-                    <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim">Document file *</span>
-                    <span className="font-mono text-[10px] text-fg-faint">JPEG, PNG or PDF · up to 5 MB</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 border border-line bg-ink px-3 h-9 text-[13px]">
-                    <span className="truncate text-fg">{file.name}</span>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => { setFile(null); setError('') }}>Remove</Button>
-                  </div>
-                </div>
-              : <Field label="Document file *" hint="JPEG, PNG or PDF · up to 5 MB">
-                  <Input type="file" name="document" required accept={onboardingApi.ACCEPTED_TYPES.join(',')} onChange={event => { setFile(event.target.files?.[0] || null); setError('') }} />
-                </Field>}
+            {/* The browser's own picker is hidden: the box shows "Choose file", then only the
+                chosen file's name. Field is a <label>, so clicking the box opens the picker
+                (also to pick a different file). Startup checks that a file was chosen. */}
+            <Field label="Document file *" hint="JPEG, PNG or PDF · up to 5 MB">
+              <input type="file" name="document" className="peer sr-only" accept={onboardingApi.ACCEPTED_TYPES.join(',')}
+                onChange={event => { const chosen = event.target.files?.[0]; if (chosen) setFile(chosen); setError(''); event.target.value = '' }} />
+              <span className="flex items-center w-full bg-ink border border-line px-3 h-9 text-[13px] cursor-pointer transition-colors hover:border-fg-dim peer-focus-visible:border-signal">
+                {file ? <span className="truncate text-fg">{file.name}</span> : <span className="text-fg-dim">Choose file</span>}
+              </span>
+            </Field>
           </div>} />
       </fieldset>
       {errorBox}
