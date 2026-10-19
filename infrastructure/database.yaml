@@ -19,12 +19,12 @@ Parameters:
     Description: Aurora PostgreSQL version available in ap-southeast-1. Must support Serverless v2 and the Data API (16.1+). List options with "aws rds describe-db-engine-versions --engine aurora-postgresql --query DBEngineVersions[].EngineVersion".
   MinCapacity:
     Type: Number
-    Default: 0.5
+    Default: 0
     AllowedValues: [0, 0.5, 1, 2]
     Description: Minimum ACUs per instance. 0 lets idle instances pause (cheapest, but the first query after a pause waits ~15 s and failover demos are slower). 0.5 keeps them warm.
   MaxCapacity:
     Type: Number
-    Default: 4
+    Default: 2
     AllowedValues: [1, 2, 4, 8, 16]
     Description: Maximum ACUs per instance. Caps cost under load.
   BackupRetentionDays:
@@ -32,6 +32,15 @@ Parameters:
     Default: 7
     MinValue: 1
     MaxValue: 35
+  SecondsUntilAutoPause:
+    Type: Number
+    Default: 900
+    MinValue: 300
+    MaxValue: 86400
+    Description: Idle seconds (no connections) before an instance pauses. Only used when MinCapacity is 0.
+
+Conditions:
+  AutoPause: !Equals [!Ref MinCapacity, 0]
 
 Resources:
   # ---------- Encryption ----------
@@ -115,6 +124,7 @@ Resources:
       ServerlessV2ScalingConfiguration:
         MinCapacity: !Ref MinCapacity
         MaxCapacity: !Ref MaxCapacity
+        SecondsUntilAutoPause: !If [AutoPause, !Ref SecondsUntilAutoPause, !Ref 'AWS::NoValue']
       BackupRetentionPeriod: !Ref BackupRetentionDays
       PreferredBackupWindow: '18:00-19:00'
       PreferredMaintenanceWindow: 'sun:19:00-sun:20:00'
