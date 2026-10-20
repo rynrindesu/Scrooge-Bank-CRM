@@ -271,27 +271,33 @@ page reload; it does not prove real Cognito/S3 connectivity.
 
 ## Automated onboarding (Feature 6)
 
-`src/AutomatedOnboarding.tsx` follows manual entry (`NewClientForm`): the same page
-layout, `ClientFields` sections, labels, Singapore defaults, review checkbox and
-buttons, so both creation paths ask for exactly the same fields. `+ New Client`
-stays manual entry; the client list's **Onboarding Jobs** box has **Start** for a
-new automated onboarding and **Review** for each job whose extraction finished.
+`+ New Client` opens `src/AutomatedOnboarding.tsx`. Its **Enter details manually
+instead** link opens manual entry (`NewClientForm`), whose **← Back to automated
+onboarding** link returns. Both use the same `ClientFields` sections, labels and
+Singapore defaults, and the same `DocumentFileField` picker ("Choose file", then
+only the chosen file's name).
 
 - Start: contact/address and employment/income details are sent as the job's
   `manualFields`, then the file is PUT straight to S3 with the presigned URL. The
   identity fields are left out here because the document provides them.
 - Processing: polls `GET /api/onboarding/jobs/{jobId}` every 3 s. Going back keeps
-  the job; it waits under Onboarding Jobs and on the dashboard's Pending Verification.
-- Review: all `ClientFields`, filled from the job's `draft`, with each extracted
-  field's confidence as its hint and low-confidence fields listed first. Create
-  client sends every field to `POST /api/onboarding/jobs/{jobId}/confirm`; a
-  rejection keeps the job and highlights the fields client-service named. Discard
-  requires a reason.
+  the job; it waits under **Onboarding Jobs** on the client list (shown only when
+  jobs are waiting) and on the dashboard's Pending Verification.
+- Review: the uploaded document (a 5-minute link from
+  `GET /api/onboarding/jobs/{jobId}/document`; PDFs open in a new tab), then all
+  `ClientFields` filled from the job's `draft`, each extracted field showing its
+  confidence. Create client sends every field to
+  `POST /api/onboarding/jobs/{jobId}/confirm`; a rejection keeps the job and
+  highlights the fields client-service named. Discard requires a reason.
+- Low score (Manual Review): **Retry with another photo** starts a new job with the
+  same details and the new file, and discards this one ("Retried with a new
+  photo"), since a job takes only one upload. **Enter manually instead** keeps every
+  field and the attached document, and drops the confidence hints.
 
-`ClientFields` gained two optional props for this: `hints` (replaces a field's hint)
-and skipping a section whose fields are all omitted. Existing forms are unchanged.
+`ClientFields` has two optional props for this: `hints` (replaces a field's hint)
+and skipping a section whose fields are all omitted.
 
 For isolated browser checks with Vite running, open
 `/tests/onboarding-screen.html?scenario=capture` (also `processing`, `review`,
-`manual-review`, `rejected`, `list`). It uses synthetic fixtures and makes no
-backend/AWS calls.
+`manual-review`, `rejected`, `list`). It uses synthetic fixtures and a specimen
+image, and makes no backend/AWS calls.

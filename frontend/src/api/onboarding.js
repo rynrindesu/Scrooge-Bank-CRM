@@ -56,6 +56,11 @@ export function getOnboardingJob(jobId, { signal } = {}) {
     return authenticatedGet(base, `/api/onboarding/jobs/${encodeURIComponent(jobId)}`, { signal });
 }
 
+/** A short-lived link to view the job's uploaded document (shown beside the review form). */
+export function getDocumentLink(jobId, { signal } = {}) {
+    return authenticatedGet(base, `/api/onboarding/jobs/${encodeURIComponent(jobId)}/document`, { signal });
+}
+
 /**
  * The agent's "Pending verification" list: summaries of jobs ready to review.
  * `statuses` defaults to the two reviewable ones; the dashboard also counts the

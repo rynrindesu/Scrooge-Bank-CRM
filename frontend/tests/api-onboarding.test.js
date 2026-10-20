@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
 import {
     checkDocumentFile, startOnboardingJob, uploadDocument, getOnboardingJob, listPendingJobs, waitForExtraction,
-    confirmOnboardingJob, discardOnboardingJob,
+    confirmOnboardingJob, discardOnboardingJob, getDocumentLink,
 } from '../src/api/onboarding.js';
 
 let calls;
@@ -139,4 +139,13 @@ test('discarding PUTs the reason', async () => {
     assert.equal(calls[0].url, `http://localhost:3000/api/onboarding/jobs/${JOB_ID}/discard`);
     assert.equal(calls[0].method, 'PUT');
     assert.deepEqual(JSON.parse(calls[0].body), { reason: 'Wrong document' });
+});
+
+test('the document link is requested for the job with the agent session', async () => {
+    await signIn();
+    stubFetch({ url: 'https://s3.example.test/onboarding/x/document?sig', expiresAt: '2026-10-20T00:05:00Z' });
+    const link = await getDocumentLink(JOB_ID);
+    assert.equal(link.url, 'https://s3.example.test/onboarding/x/document?sig');
+    assert.equal(calls[0].url, `http://localhost:3000/api/onboarding/jobs/${JOB_ID}/document`);
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
 });

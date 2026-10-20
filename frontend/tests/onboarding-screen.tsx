@@ -1,11 +1,14 @@
 // Manual browser checks of automated onboarding (Feature 6) with synthetic fixtures.
 // No login, no real tokens and no network requests; no production entry point imports this.
 // Pick a scenario with ?scenario=capture | processing | review | manual-review | rejected | list
+// manual-review shows Retry with another photo (the retried job then comes back ready) and Enter manually instead.
 import React, { useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AutomatedOnboarding, OnboardingJobsSection } from '../src/AutomatedOnboarding'
 import * as realApi from '../src/api/onboarding.js'
 import styles from '../src/index.css?inline'
+// A specimen (not a real ID), shown as the job's uploaded document.
+import specimenUrl from '../../documents-service/lambdas/extraction/fixtures/images/nric-specimen-front.png?url'
 
 // Keep preview checks independent of external font/CDN availability.
 const offlineStyles = styles.replace(/@import\s+url\([^)]*\);/g, '')
@@ -40,22 +43,24 @@ function Fixture() {
   const log = (call: string) => setCalls(previous => [...previous, call])
   const api = useMemo(() => {
     let polls = 0
+    let retried = false
     return {
       ...realApi,
-      async startOnboardingJob(input: any) { entered = input.manualFields; log(`START ${input.docType} manual=${Object.keys(input.manualFields).length}`); await delay(300); return { jobId: JOB_ID, uploadUrl: 'about:blank' } },
+      async startOnboardingJob(input: any) { entered = input.manualFields; log(`START ${input.docType} manual=${Object.keys(input.manualFields).length}`); await delay(300); return { jobId: crypto.randomUUID(), uploadUrl: 'about:blank' } },
       async uploadDocument() { log('PUT document'); await delay(500) },
       async getOnboardingJob() {
         log('GET job')
         if (scenario === 'capture') return job(++polls < 3 ? 'ExtractionPending' : 'ExtractionReady')
         if (scenario === 'processing') return job('ExtractionPending')
-        return job(scenario === 'manual-review' ? 'ManualReview' : 'ExtractionReady')
+        return job(scenario === 'manual-review' && !retried ? 'ManualReview' : 'ExtractionReady')
       },
       async confirmOnboardingJob(_jobId: string, fields: any) {
         log(`CONFIRM ${Object.keys(fields).length} fields`); await delay(400)
         if (scenario === 'rejected') throw Object.assign(new Error('A client already uses this email address or phone number.'), { status: 409, code: 'DUPLICATE', details: [] })
         return { ...job('Confirmed'), status: 'Confirmed', clientId: 'cccccccc-cccc-4ccc-8ccc-000000000001' }
       },
-      async discardOnboardingJob(_jobId: string, reason: string) { log(`DISCARD ${reason}`); await delay(300); return { ...job('Discarded'), status: 'Discarded' } },
+      async discardOnboardingJob(_jobId: string, reason: string) { log(`DISCARD ${reason}`); await delay(300); retried = true; return { ...job('Discarded'), status: 'Discarded' } },
+      async getDocumentLink() { log('GET document link'); await delay(200); return { url: specimenUrl, expiresAt: new Date(Date.now() + 300000).toISOString() } },
       async listPendingJobs() {
         return { items: [
           { jobId: 'j1', docType: 'Passport', status: 'ManualReview', clientName: 'Arjun Nair', overallConfidence: 74.0 },
@@ -72,8 +77,9 @@ function Fixture() {
         <div>Synthetic fixture · scenario: {scenario} · calls: {calls.join(' → ') || 'none'}</div>
         <div>Extraction is simulated: the uploaded file is not read, and the identity fields are always the sample person TAN WEI MING. The details you type are kept. For real extraction run: bash ~/idt-onboarding.sh smoke</div>
       </div>
-      {!open && <div className="border border-line bg-panel-2 px-3 py-3"><OnboardingJobsSection api={api} onStart={() => setOpen(true)} onReview={() => setOpen(true)} /></div>}
-      {open && <AutomatedOnboarding agent={{ id: 'agent-1', name: 'Example Agent' }} jobId={resumed} api={api} onBack={() => setOpen(false)} onConfirmed={id => { log(`DONE ${id}`); setOpen(false) }} />}
+      {!open && <div className="border border-line bg-panel"><OnboardingJobsSection api={api} onReview={() => setOpen(true)} /></div>}
+      {open && <AutomatedOnboarding agent={{ id: 'agent-1', name: 'Example Agent' }} jobId={resumed} api={api} onBack={() => setOpen(false)}
+        onConfirmed={id => { log(`DONE ${id}`); setOpen(false) }} onManual={() => log('MANUAL ENTRY')} />}
     </div>
   </>
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Checkbox, Field, Input, Panel } from './ui'
+import { Button, Checkbox, Panel } from './ui'
 import { ClientFields, clientSections } from './ClientFields'
+import { DocumentFileField } from './DocumentFileField'
 import { clearCreation, pendingCreation, prepareCreation } from './api/client-creation.js'
 import * as clientApi from './api/clients.js'
 
@@ -8,9 +9,11 @@ function readPending(agentId: string) {
   try { return pendingCreation(agentId) } catch { return { key: '', fingerprint: '' } }
 }
 
-export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
+export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onBackToAutomated }: {
   agent: { id: string; name: string }; api?: typeof clientApi
   onCreated: (clientId: string) => void; onCancel: () => void
+  // Set when manual entry was opened from automated onboarding ("Enter details manually instead").
+  onBackToAutomated?: () => void
 }) {
   const [values, setValues] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(clientSections.flatMap(section => section.fields.map(([key]) => [key, '']))),
@@ -65,6 +68,7 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
 
   return <Panel title="New client · Manual entry" right={<Button size="sm" disabled={busy} onClick={onCancel}>Back to clients</Button>}>
     <form onSubmit={submit} className="p-4 sm:p-6 space-y-6">
+      {onBackToAutomated && <button type="button" disabled={busy} onClick={onBackToAutomated} className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← Back to automated onboarding</button>}
       <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Enter the client’s details. Upload an identity document and review it against the client’s details. Fields marked * are required.</p>
       {pending && <div className="border border-amber/40 p-3 text-sm space-y-2" role="status">
         <p>A submission is saved for retry. Use the same details and attachment if the result was uncertain. Closing this tab loses its retry reference.</p>
@@ -77,16 +81,9 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={details}
           onChange={(key, value) => { setValues(previous => ({ ...previous, [key]: value })); setReviewed(false) }}
-          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 space-y-2">
-            <Field label="Document file *" hint="JPEG, PNG or PDF · up to 5 MB">
-              <Input type="file" name="document" required accept="image/jpeg,image/png,application/pdf" onChange={event => {
-                const selected = event.target.files?.[0] || null
-                setFile(selected)
-                setReviewed(false)
-              }} />
-            </Field>
-            {file && <p className="text-xs text-fg-dim">Selected: {file.name}</p>}
-            {details.filter(detail => detail.field === 'document').map(detail => <p key={detail.issue} className="text-xs text-danger">{detail.issue}</p>)}
+          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2">
+            <DocumentFileField file={file} issue={details.find(detail => detail.field === 'document')?.issue}
+              onFile={selected => { setFile(selected); setReviewed(false) }} />
           </div>} />
         <label className="flex gap-3 items-start text-sm"><Checkbox required checked={reviewed} onChange={event => setReviewed(event.target.checked)} />I have reviewed the client details against the identity document and confirm they are correct. This will mark the client as Verified.</label>
       </fieldset>
