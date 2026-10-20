@@ -97,17 +97,22 @@ function isValidNric(id) {
     return table[sum % 11] === check;
 }
 
-/** The value printed under a label (same column, next line down), or after it on the same line. */
+/**
+ * The value printed under a label (the next line down in the same column), or after
+ * it on the same line. There is no fixed distance: on a tightly cropped photo the
+ * value can sit well below its label. Reaching another label in that column first
+ * means this one has no value, so a missing name never picks up the race line.
+ */
 function valueFor(lines, labelRe) {
     const label = lines.find((l) => labelRe.test(l.text));
     if (!label) return null;
     const sameLine = label.text.replace(labelRe, "").replace(/^[\s:.-]+/, "");
-    if (sameLine) return { ...label, text: sameLine };
+    // Textract sometimes merges side-by-side labels ("Date of birth Sex"): the rest is a label, not a value.
+    if (sameLine && !isLabel(sameLine)) return { ...label, text: sameLine };
     const below = lines
-        .filter((l) => l.top > label.top && l.top - label.top < 0.15)
-        .filter((l) => Math.abs(l.left - label.left) < 0.05 && !isLabel(l.text))
+        .filter((l) => l.top > label.top && Math.abs(l.left - label.left) < 0.05)
         .sort((a, b) => a.top - b.top);
-    return below[0] || null;
+    return below[0] && !isLabel(below[0].text) ? below[0] : null;
 }
 
 function parseNric(lines) {
@@ -124,13 +129,20 @@ function parseNric(lines) {
         fields.fullName = field(collapse(name.text).toUpperCase(), name);
     }
 
+    // The date may share its line with the sex ("13-05-1990 M") when Textract merges them.
     const dob = valueFor(lines, NRIC_LABELS.dateOfBirth);
-    const dobMatch = dob && /^(\d{2})[-/. ](\d{2})[-/. ](\d{4})$/.exec(dob.text);
+    const dobMatch = dob && /(?:^|\s)(\d{2})[-/. ](\d{2})[-/. ](\d{4})(?=\s|$)/.exec(dob.text);
     const dobIso = dobMatch && isoDate(Number(dobMatch[3]), Number(dobMatch[2]), Number(dobMatch[1]));
     if (dobIso) fields.dateOfBirth = field(dobIso, dob);
 
-    const sex = valueFor(lines, NRIC_LABELS.gender);
-    const gender = sex && GENDERS[sex.text.toUpperCase()];
+    let sex = valueFor(lines, NRIC_LABELS.gender);
+    let gender = sex && GENDERS[sex.text.toUpperCase()];
+    if (!gender && dobMatch) {
+        // Merged line: the sex is the word after the date.
+        const after = /\d{4}\s+([A-Z]+)\s*$/i.exec(dob.text);
+        gender = after && GENDERS[after[1].toUpperCase()];
+        sex = dob;
+    }
     if (gender) fields.gender = field(gender, sex);
 
     const country = valueFor(lines, NRIC_LABELS.countryOfBirth);

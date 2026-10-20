@@ -113,6 +113,79 @@ test("NRIC: values are matched to the label in the same column", () => {
     assert.equal(result.fields.gender.confidence, 97);
 });
 
+// A tightly cropped phone photo of an NRIC front, as Textract returned it for one
+// (positions kept, details made up): the name sits 0.16 below its label, the date of
+// birth and sex come back as one line, and the NRIC number isn't in the picture.
+const croppedPhoto = [
+    ["Name", 99.99, 0.01, 0.34],
+    ["LIM MEI LING", 100, 0.17, 0.35],
+    ["3 july", 48.95, 0.41, 0.5],
+    ["Race", 100, 0.51, 0.34],
+    ["CHINESE", 99.54, 0.59, 0.35],
+    ["Date of birth", 99.99, 0.67, 0.34],
+    ["Sex", 100, 0.67, 0.61],
+    ["21-03-1995 F", 99.45, 0.74, 0.35],
+    ["Country of birth", 99.98, 0.83, 0.34],
+    ["SINGAPORE", 99.97, 0.91, 0.35],
+];
+
+test("NRIC photo: a name far below its label, and a merged date + sex line, are read", () => {
+    const result = parseDocument("NRIC", responseOf(croppedPhoto));
+    assert.deepEqual(values(result.fields), {
+        fullName: "LIM MEI LING",
+        idNumber: null,
+        dateOfBirth: "1995-03-21",
+        gender: "Female",
+        countryOfBirth: "SINGAPORE",
+        firstName: "MEI LING",
+        lastName: "LIM",
+    });
+    assert.equal(result.fields.dateOfBirth.confidence, 99.45);
+    assert.equal(result.fields.gender.confidence, 99.45);
+    // No readable NRIC number: never auto-trusted, the agent types it in.
+    assert.deepEqual(result.missing, ["idNumber"]);
+    assert.equal(result.overallConfidence, 0);
+    assert.equal(decideStatus(result.overallConfidence, 90), "ManualReview");
+});
+
+test("NRIC photo: with the number visible, the same photo is ExtractionReady", () => {
+    const result = parseDocument("NRIC", responseOf([["S1234567D", 99.8, 0.0, 0.05], ...croppedPhoto]));
+    assert.deepEqual(result.missing, []);
+    assert.equal(result.overallConfidence, 99.45);
+    assert.equal(decideStatus(result.overallConfidence, 90), "ExtractionReady");
+});
+
+test("NRIC: side-by-side labels merged into one line still find the values under them", () => {
+    const result = parseDocument(
+        "NRIC",
+        responseOf([
+            ["Date of birth Sex", 99, 0.6, 0.3],
+            ["01-01-1990 M", 98, 0.66, 0.3],
+        ]),
+    );
+    assert.equal(result.fields.dateOfBirth.value, "1990-01-01");
+    assert.equal(result.fields.gender.value, "Male");
+});
+
+test("NRIC: a label with no value under it doesn't take the next label's value", () => {
+    // The name line is unreadable: the next line in the column is the Race label.
+    const result = parseDocument(
+        "NRIC",
+        responseOf([
+            ["Name", 99, 0.05, 0.3],
+            ["Race", 99, 0.3, 0.3],
+            ["CHINESE", 99, 0.36, 0.3],
+        ]),
+    );
+    assert.equal(result.fields.fullName.value, null);
+    assert.ok(result.missing.includes("fullName"));
+});
+
+test("NRIC: a date-like number inside other text is not taken as the date of birth", () => {
+    const result = parseDocument("NRIC", responseOf([["Date of birth"], ["ref 1234-05-1990x"]]));
+    assert.equal(result.fields.dateOfBirth.value, null);
+});
+
 test("NRIC check letters: valid S, T, F and G numbers pass, wrong letters fail", () => {
     assert.equal(isValidNric("S1234567D"), true);
     assert.equal(isValidNric("T1234567J"), true);
