@@ -7,6 +7,8 @@ const { createImporter } = require('./cloudtrail');
 const { createRecoveryAudit } = require('./recovery-audit');
 const { createIdentityQueue } = require('./identity-queue');
 const { createWorker } = require('./worker');
+const { createAuditQueue } = require('./audit-queue');
+const { createMaintenanceQueue } = require('./maintenance-queue');
 async function main() {
   const config = settings();
   await db.query('SELECT 1 FROM "user" LIMIT 1'); // fail startup when migrations are missing
@@ -14,9 +16,12 @@ async function main() {
   const {app,users,jobs} = createApp({db,identity:createIdentity(config),config,notifyIdentityJob:identityQueue.notify});
   const importer = createImporter(db,config,users);
   const recoveryAudit = createRecoveryAudit(db,config);
+  const auditQueue = createAuditQueue(db,config);
+  const maintenanceQueue = config.maintenanceQueueUrl ? createMaintenanceQueue(db,config) : null;
   if (!config.recoveryQueueUrl) db.logger.warn('Confirmed hosted recovery auditing is not configured');
-  const worker = createWorker({db,jobs,identityQueue,recoveryAudit,importer,
+  const worker = createWorker({db,jobs,identityQueue,recoveryAudit,auditQueue,maintenanceQueue,importer,
     cloudtrailEnabled:process.env.CLOUDTRAIL_AUDIT_ENABLED !== 'false'});
+  if (process.env.WORKER_ENABLED !== 'false' && maintenanceQueue) maintenanceQueue.requestStartup();
   let stopped=false;
   const server = app.listen(config.port,config.host,() => db.logger.info('User service started',{port:config.port}));
   const timer = process.env.WORKER_ENABLED === 'false' ? null : setInterval(worker.tick,5000);

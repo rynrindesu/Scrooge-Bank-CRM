@@ -4,7 +4,7 @@ const v = require('./validation');
 const { canCreate, canRead, requireManagement, publicUser } = require('./policy');
 function createUsers(db, { notifyJob = async () => {} } = {}) {
   // identity_job is the durable record. Notify only after its transaction commits;
-  // hourly reconciliation recovers a crash or failed queue send in this gap.
+  // daily reconciliation recovers a crash or failed queue send in this gap.
   async function commitJob(fn) {
     let jobId;
     const result = await db.withTransaction(tx => fn(tx, id => { jobId = id; }));

@@ -1,7 +1,9 @@
 # Deploy user-service
 
 `user-service.yaml` creates the log group, bounded task role, task definition,
-ECS service, and an encrypted identity-job queue with a dead-letter queue. It
+ECS service, encrypted identity/audit/maintenance queues and dead-letter queues,
+a filtering Lambda, an active regional CloudTrail trail with private S3 logs,
+and one shared daily EventBridge maintenance rule. It
 imports the existing compute, database and security resources.
 Bridge networking uses port 3000 in the container and a dynamic host port. Two tasks
 run on distinct hosts with 512 MiB limits and 384 MiB reservations. The cluster's
@@ -9,7 +11,7 @@ default capacity provider is inherited. The shared host security group already
 allows the ALB dynamic ports and database access; do not add task networking or a
 second database ingress rule.
 
-For the queue worker, hourly maintenance, coordinated wake-up timeouts and
+For the event queues, shared daily maintenance, coordinated wake-up timeouts and
 deployment/verification order, see [Aurora auto-pause](../../user-service/AURORA-AUTO-PAUSE.md).
 
 ## Live prerequisites checked on 17 October 2026 (Singapore)
@@ -131,7 +133,13 @@ SHA instead of trying to overwrite its immutable tag.
 
 It deploys `crm-user-service` through the imported `crm-iam-DeployRoleArn`, passing
 `ImageTag`, `CpuArchitecture`, `TrustedProxyCidrs`, `FrontendOrigin` and the optional
-`RecoveryAuditStackName`. All other production settings and application permissions
+`RecoveryAuditStackName`. The new `MaintenanceSchedule` defaults to
+`cron(0 19 * * ? *)` (03:00 Singapore daily). Pass `--maintenance-schedule` to
+change it; omitting the option preserves the current parameter on updates.
+Deploy the template and image together so both new queue URLs are present.
+Review the newly created active trail, private 90-day S3 archive, Lambda, rules,
+queues and alarms along with IAM changes. There is no database migration for
+this release. All other production settings and application permissions
 are declared in the template. No local `.env` is loaded into the container.
 
 For manual builds, the existing Dockerfile must be built from the repository root,
@@ -148,7 +156,10 @@ python3 infrastructure/services/user-service-deploy.py verify --profile cs301
 This waits for service stability and checks exactly two RUNNING tasks on different
 container instances, healthy target registrations for those **current task ports**,
 anonymous `GET /api/users` returning `401 UNAUTHENTICATED`, and recent JSON logs in
-both current task streams under `/ecs/user-service`. The container health endpoint
+both current task streams under `/ecs/user-service`. It also checks the active
+trail, both API/hosted-login event types, the shared schedule and the current task
+queue configuration. It does not prove live Cognito event delivery; use the
+[Aurora acceptance checks](../../user-service/AURORA-AUTO-PAUSE.md). The container health endpoint
 is `/health`; it need not be routed publicly by the ALB.
 
 Finally run the team's `/tests/auth-suite` against the imported `crm-compute-ApiUrl`.

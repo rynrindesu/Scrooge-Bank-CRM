@@ -4,59 +4,84 @@ const {createWorker}=require('../src/worker');
 const HOUR=3600000;
 function fixture(overrides={}) {
   let time=Date.parse('2026-10-20T00:00:00Z');
-  const calls={sql:0,reconcile:0,imports:0,identity:0,recovery:0,warnings:0};
+  const pending=[],continuations=[];
+  const calls={sql:0,reconcile:0,imports:0,identity:0,recovery:0,audit:0,warnings:0};
   const dependencies={
-    db:{query:async () => {calls.sql++;},logger:{warn:() => {calls.warnings++;}}},
-    jobs:{drain:async () => {calls.reconcile++;return 0;}},
-    identityQueue:{drain:async () => {calls.identity++;}},
-    recoveryAudit:async () => {calls.recovery++;},
-    importer:async () => {calls.imports++;return {end:new Date(time-300000).toISOString()};},
-    now:() => time,...overrides
+    db:{query:async()=>{calls.sql++;},logger:{warn:()=>{calls.warnings++;}}},
+    jobs:{drain:async()=>{calls.reconcile++;return 0;}},
+    identityQueue:{drain:async()=>{calls.identity++;}},
+    recoveryAudit:async()=>{calls.recovery++;},
+    auditQueue:async()=>{calls.audit++;},
+    maintenanceQueue:{drain:async run=>{
+      if (!pending.length) return;
+      const next=await run(pending.shift());
+      if (next) {pending.push(next);continuations.push(next);}
+    }},
+    importer:async()=>{calls.imports++;return {end:new Date(time-300000).toISOString()};},
+    now:()=>time,...overrides
   };
-  return {worker:createWorker(dependencies),calls,advance:ms => {time+=ms;}};
+  return {worker:createWorker(dependencies),calls,pending,continuations,advance:ms=>{time+=ms;}};
 }
-test('empty queues cause no DB polling between scheduled passes, including the 15-minute pause window',async () => {
+test('empty queues cause no DB work over two days, with no hourly or per-task daily timers',async()=>{
   const f=fixture();
-  await f.worker.tick();
-  for (let seconds=5;seconds<3600;seconds+=5) {f.advance(5000);await f.worker.tick();}
-  assert.equal(f.calls.identity,720);
-  assert.equal(f.calls.recovery,720);
-  assert.equal(f.calls.reconcile,1);
-  assert.equal(f.calls.imports,1);
-  assert.equal(f.calls.sql,1);
-  f.advance(5000);await f.worker.tick();
-  assert.equal(f.calls.reconcile,2);
-  assert.equal(f.calls.imports,2);
-  assert.equal(f.calls.sql,1,'cleanup runs daily, not hourly');
-  f.advance(24*HOUR);await f.worker.tick();
-  assert.equal(f.calls.sql,2);
+  for (let seconds=0;seconds<48*3600;seconds+=5) {await f.worker.tick();f.advance(5000);}
+  assert.equal(f.calls.identity,34560);assert.equal(f.calls.recovery,34560);assert.equal(f.calls.audit,34560);
+  assert.equal(f.calls.reconcile,0);assert.equal(f.calls.imports,0);assert.equal(f.calls.sql,0);
 });
-test('hourly import catches up multiple cursor windows and reconciles more than ten lost jobs',async () => {
+test('one shared maintenance delivery performs reconciliation, catch-up and cleanup',async()=>{
+  const f=fixture();f.pending.push('maintenance');await f.worker.tick();
+  assert.equal(f.calls.reconcile,1);assert.equal(f.calls.imports,1);assert.equal(f.calls.sql,1);
+  f.advance(HOUR);await f.worker.tick();assert.equal(f.calls.imports,1);
+  f.advance(24*HOUR);await f.worker.tick();assert.equal(f.calls.imports,1,'no message means no scheduled SQL');
+  f.pending.push('maintenance');await f.worker.tick();assert.equal(f.calls.imports,2);
+});
+test('daily catch-up drains a >24-hour backlog through bounded continuations',async()=>{
   let imports=0,batches=0;
-  const f=fixture({jobs:{drain:async () => ++batches<3 ? 10 : 2},importer:async () => {
-    imports++;
-    return {end:imports<7?'2026-10-19T23:00:00Z':'2026-10-19T23:55:00Z'};
+  const f=fixture({jobs:{drain:async()=>++batches<3?10:2},importer:async()=>{
+    imports++;return {end:imports<290?'2026-10-19T00:00:00Z':'2026-10-19T23:55:00Z'};
   }});
-  await f.worker.tick();
-  assert.equal(imports,7);assert.equal(batches,3);
+  f.pending.push('maintenance');
+  for (let tick=0;tick<60 && f.pending.length;tick++) await f.worker.tick();
+  assert.equal(imports,290);assert.equal(batches,3);assert.equal(f.calls.sql,1);
+  assert.ok(f.continuations.length>24);assert.equal(f.pending.length,0);
 });
-test('queue failures do not stop recovery, reconciliation, import or cleanup',async () => {
-  const f=fixture({identityQueue:{drain:async () => {throw new Error('offline');}}});
-  await f.worker.tick();
-  assert.equal(f.calls.recovery,1);assert.equal(f.calls.reconcile,1);
+test('reconciliation continues when more than 1000 jobs need recovery',async()=>{
+  let batches=0;
+  const f=fixture({jobs:{drain:async()=>++batches<=100?10:0}});
+  f.pending.push('maintenance');await f.worker.tick();
+  assert.deepEqual(f.pending,['maintenance']);await f.worker.tick();
+  assert.equal(batches,101);assert.equal(f.pending.length,0);
+});
+test('busy or failed importer rejects maintenance so its queue delivery can retry',async()=>{
+  for (const importer of [async()=>({busy:true}),async()=>{throw new Error('offline');}]) {
+    let rejected=false;
+    const f=fixture({importer,maintenanceQueue:{drain:async run=>{
+      await assert.rejects(run('maintenance'));rejected=true;
+    }}});
+    await f.worker.tick();assert.ok(rejected);
+  }
+});
+test('a queue outage does not stop the other queues',async()=>{
+  const f=fixture({identityQueue:{drain:async()=>{throw new Error('offline');}}});
+  f.pending.push('maintenance');await f.worker.tick();
+  assert.equal(f.calls.recovery,1);assert.equal(f.calls.audit,1);assert.equal(f.calls.reconcile,1);
   assert.equal(f.calls.imports,1);assert.equal(f.calls.sql,1);assert.equal(f.calls.warnings,1);
 });
-test('ticks cannot overlap and shutdown prevents further work',async () => {
-  let release, recoveryCalls=0;
-  const f=fixture({recoveryAudit:() => {recoveryCalls++;return new Promise(resolve => {release=resolve;});}});
-  const running=f.worker.tick();
-  assert.equal(f.worker.isBusy(),true);
+test('ticks cannot overlap and shutdown prevents further work',async()=>{
+  let release,recoveryCalls=0;
+  const f=fixture({recoveryAudit:()=>{recoveryCalls++;return new Promise(resolve=>{release=resolve;});}});
+  const running=f.worker.tick();assert.equal(f.worker.isBusy(),true);
   await f.worker.tick();assert.equal(recoveryCalls,1);
-  f.worker.stop();release();await running;
-  assert.equal(f.worker.isBusy(),false);
+  f.worker.stop();release();await running;assert.equal(f.worker.isBusy(),false);
   await f.worker.tick();assert.equal(recoveryCalls,1);
 });
-test('CloudTrail can stay disabled without disabling identity or recovery processing',async () => {
-  const f=fixture({cloudtrailEnabled:false});await f.worker.tick();
-  assert.equal(f.calls.imports,0);assert.equal(f.calls.identity,1);assert.equal(f.calls.recovery,1);
+test('CloudTrail can be disabled independently of identity, recovery and cleanup',async()=>{
+  const f=fixture({cloudtrailEnabled:false});f.pending.push('maintenance');await f.worker.tick();
+  assert.equal(f.calls.imports,0);assert.equal(f.calls.audit,0);assert.equal(f.calls.identity,1);
+  assert.equal(f.calls.recovery,1);assert.equal(f.calls.reconcile,1);assert.equal(f.calls.sql,1);
+});
+test('local mode without queues keeps startup/daily fallback',async()=>{
+  const f=fixture({maintenanceQueue:null});await f.worker.tick();
+  f.advance(24*HOUR-1);await f.worker.tick();assert.equal(f.calls.reconcile,1);
+  f.advance(1);await f.worker.tick();assert.equal(f.calls.reconcile,2);assert.equal(f.calls.imports,2);
 });

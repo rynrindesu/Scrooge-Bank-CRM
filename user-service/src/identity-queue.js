@@ -5,7 +5,7 @@ const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function createIdentityQueue(db, config, { client, now = Date.now } = {}) {
   const sqs = client || new SQSClient({ region:config.region, maxAttempts:2 });
   // Local development and failed sends retry known work without querying for jobs.
-  // The DB record also survives task loss and is reconciled on startup/hourly.
+  // The DB record also survives task loss and is reconciled on startup/daily.
   const pending = new Map();
   async function notify(jobId) {
     try {
