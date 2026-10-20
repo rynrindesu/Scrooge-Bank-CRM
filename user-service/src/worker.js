@@ -9,6 +9,10 @@ function createWorker({db,jobs,identityQueue,recoveryAudit,auditQueue,maintenanc
     catch (e) {db.logger.warn(name,{errorName:e.name});}
   }
   async function maintenance(kind='maintenance') {
+    // Freeze the target for this pass. Importer transactions finish after their
+    // own now()-5m horizon; comparing to a fresh clock would keep a quiet queue
+    // publishing catch-up continuations forever.
+    const targetThrough=now()-5*60*1000;
     let reconcileMore=false;
     if (kind==='maintenance') {
       for (let batch=0;batch<100;batch++) {
@@ -23,7 +27,7 @@ function createWorker({db,jobs,identityQueue,recoveryAudit,auditQueue,maintenanc
       for (let window=0;window<6;window++) {
         const result=await importer();
         if (result.busy) throw new Error('CloudTrailImporterBusy');
-        if (!result.end || Date.parse(result.end)>=now()-5*60*1000)
+        if (!result.end || Date.parse(result.end)>=targetThrough)
           return reconcileMore ? 'maintenance' : null;
       }
       return reconcileMore ? 'maintenance' : 'audit-catchup';

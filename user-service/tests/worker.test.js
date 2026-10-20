@@ -45,6 +45,18 @@ test('daily catch-up drains a >24-hour backlog through bounded continuations',as
   assert.equal(imports,290);assert.equal(batches,3);assert.equal(f.calls.sql,1);
   assert.ok(f.continuations.length>24);assert.equal(f.pending.length,0);
 });
+test('a moving real clock does not keep a caught-up maintenance queue alive',async()=>{
+  let time=Date.parse('2026-10-20T00:00:00Z'),imports=0;
+  const f=fixture({now:()=>time,importer:async()=>{
+    imports++;
+    const end=new Date(time-300000).toISOString();
+    time+=150; // Network/transaction duration after choosing the import horizon.
+    return {end};
+  }});
+  f.pending.push('maintenance');await f.worker.tick();
+  assert.equal(imports,1);assert.deepEqual(f.pending,[]);assert.deepEqual(f.continuations,[]);
+  time+=3600000;await f.worker.tick();assert.equal(imports,1,'idle queues must stay idle');
+});
 test('reconciliation continues when more than 1000 jobs need recovery',async()=>{
   let batches=0;
   const f=fixture({jobs:{drain:async()=>++batches<=100?10:0}});
