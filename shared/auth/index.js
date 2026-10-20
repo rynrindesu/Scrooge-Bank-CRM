@@ -113,6 +113,8 @@ function remoteUserStatusCheck({ baseUrl } = {}) {
         try {
             const { data } = await callService(
                 `${url.replace(/\/+$/, "")}/api/users/${encodeURIComponent(userId)}`,
+                // The status lookup can be the request that wakes Aurora.
+                { timeoutMs: 75000, retries: 0 },
             );
             const cutoff = Number(data?.tokensValidAfter || 0);
             const issuedAt = ctx?.payload?.iat;

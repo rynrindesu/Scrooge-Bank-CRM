@@ -52,6 +52,7 @@ function createJobs(db,identity) {
     const jobs = await db.query(`SELECT job_id FROM identity_job WHERE state='Pending'
       AND (attempts=0 OR updated_at < now()-interval '30 seconds') ORDER BY updated_at LIMIT 10`);
     for (const job of jobs.rows) await processJob(job.job_id);
+    return jobs.rows.length;
   }
   return { processJob,status,drain };
 }

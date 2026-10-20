@@ -29,6 +29,22 @@ Conditions:
   HasRecoveryAudit: !Not [!Equals [!Ref RecoveryAuditStackName, '']]
 
 Resources:
+  IdentityJobDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  IdentityJobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+      VisibilityTimeout: 180
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt IdentityJobDeadLetterQueue.Arn
+        maxReceiveCount: 10
+
   LogGroup:
     Type: AWS::Logs::LogGroup
     DeletionPolicy: Retain
@@ -86,6 +102,10 @@ Resources:
                 Condition:
                   StringEquals:
                     aws:RequestedRegion: !Ref AWS::Region
+              - Sid: DeliverIdentityJobs
+                Effect: Allow
+                Action: [sqs:SendMessage, sqs:ReceiveMessage, sqs:DeleteMessage]
+                Resource: !GetAtt IdentityJobQueue.Arn
               - !If
                 - HasRecoveryAudit
                 - Sid: ConsumeRecoveryConfirmations
@@ -150,6 +170,7 @@ Resources:
             - {Name: TRUST_PROXY_CIDRS, Value: !Ref TrustedProxyCidrs}
             - {Name: WORKER_ENABLED, Value: 'true'}
             - {Name: CLOUDTRAIL_AUDIT_ENABLED, Value: 'true'}
+            - {Name: IDENTITY_JOB_QUEUE_URL, Value: !Ref IdentityJobQueue}
             - Name: RECOVERY_AUDIT_QUEUE_URL
               Value: !If
                 - HasRecoveryAudit
@@ -186,6 +207,10 @@ Resources:
           ContainerPort: 3000
 
 Outputs:
+  IdentityJobQueueUrl:
+    Value: !Ref IdentityJobQueue
+  IdentityJobDeadLetterQueueUrl:
+    Value: !Ref IdentityJobDeadLetterQueue
   ServiceName:
     Value: !GetAtt Service.Name
   TaskDefinitionArn:

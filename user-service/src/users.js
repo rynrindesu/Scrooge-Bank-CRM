@@ -2,7 +2,15 @@
 const { AppError } = require('@crm/shared');
 const v = require('./validation');
 const { canCreate, canRead, requireManagement, publicUser } = require('./policy');
-function createUsers(db) {
+function createUsers(db, { notifyJob = async () => {} } = {}) {
+  // identity_job is the durable record. Notify only after its transaction commits;
+  // hourly reconciliation recovers a crash or failed queue send in this gap.
+  async function commitJob(fn) {
+    let jobId;
+    const result = await db.withTransaction(tx => fn(tx, id => { jobId = id; }));
+    if (jobId) await notifyJob(jobId);
+    return result;
+  }
   async function row(tx, id, lock = false) {
     const { rows } = await tx.query(`SELECT * FROM "user" WHERE user_id=$1${lock ? ' FOR UPDATE' : ''}`, [id]);
     if (!rows[0]) throw new AppError('NOT_FOUND', 'User not found');
@@ -16,7 +24,7 @@ function createUsers(db) {
   }
   async function queueCreate(actor, input, key, bootstrap = false) {
     try {
-      return await db.withTransaction(async tx => {
+      return await commitJob(async (tx, queued) => {
         // Serializes provisioning reservations so email/root checks are deterministic.
         await tx.query('SELECT pg_advisory_xact_lock(301002)');
         if (!bootstrap) {
@@ -30,6 +38,7 @@ function createUsers(db) {
               Object.keys(job.payload).length !== Object.keys(input).length ||
               Object.keys(input).some(k => job.payload[k] !== input[k]))
             throw new AppError('IDEMPOTENCY_CONFLICT');
+          if (job.state === 'Pending') queued(job.job_id);
           return job;
         }
         if (bootstrap && (await tx.query('SELECT 1 FROM "user" WHERE is_root_admin')).rowCount)
@@ -38,12 +47,13 @@ function createUsers(db) {
           throw new AppError('DUPLICATE', 'Email is already registered');
         const { rows } = await tx.query(`INSERT INTO identity_job(kind,actor_id,payload,idempotency_key)
           VALUES('CREATE',$1,$2,$3) RETURNING *`, [actor?.userId || null,input,key]);
+        queued(rows[0].job_id);
         return rows[0];
       });
     } catch (e) { if (db.isUniqueViolation(e)) throw new AppError('DUPLICATE', 'Email or Root Admin provisioning is already reserved'); throw e; }
   }
   return {
-    row, current, queueCreate,
+    row, current, queueCreate, notifyJob,
     async get(actor, id) {
       return db.withTransaction(async tx => {
         const target = await row(tx,id);
@@ -86,7 +96,7 @@ function createUsers(db) {
     },
     async disable(actor,id,body) {
       v.object(body,['reason']); const reason = v.text(body.reason,'reason',1000);
-      return db.withTransaction(async tx => {
+      return commitJob(async (tx, queued) => {
         await current(tx,actor);
         const before = await row(tx,id,true);
         if (before.is_root_admin) throw new AppError('FORBIDDEN','Root Admin cannot be disabled');
@@ -96,15 +106,17 @@ function createUsers(db) {
           tokens_valid_after=GREATEST(tokens_valid_after,floor(extract(epoch FROM clock_timestamp()))::bigint)
           WHERE user_id=$1 RETURNING *`,[id,reason])).rows[0];
         await db.auditChanges(tx,{entityId:id,agentId:actor.userId,before:publicUser(before),after:publicUser(after),fields:['status','disabledReason']});
-        await tx.query(`INSERT INTO identity_job(kind,actor_id,user_id) VALUES('DISABLE',$1,$2)`,[actor.userId,id]);
+        const job = await tx.query(`INSERT INTO identity_job(kind,actor_id,user_id) VALUES('DISABLE',$1,$2) RETURNING job_id`,[actor.userId,id]);
+        queued(job.rows[0]?.job_id);
         return publicUser(after);
       });
     },
     async revoke(tx,id,actorId,event) {
       await tx.query(`UPDATE "user" SET tokens_valid_after=GREATEST(tokens_valid_after,
         floor(extract(epoch FROM clock_timestamp()))::bigint) WHERE user_id=$1`,[id]);
-      await tx.query(`INSERT INTO identity_job(kind,actor_id,user_id) VALUES('SIGN_OUT',$1,$2)`,[actorId,id]);
+      const job = await tx.query(`INSERT INTO identity_job(kind,actor_id,user_id) VALUES('SIGN_OUT',$1,$2) RETURNING job_id`,[actorId,id]);
       await db.writeAudit(tx,{crudAction:'Create',entityId:id,agentId:actorId || 'system:auth',afterValue:{event}});
+      return job.rows[0]?.job_id;
     }
   };
 }

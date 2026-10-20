@@ -70,7 +70,7 @@ async function createPool() {
         password: creds.password,
         max: cfg.poolMax,
         idleTimeoutMillis: 30000,
-        connectionTimeoutMillis: 5000,
+        connectionTimeoutMillis: 30000,
         ssl: buildSsl(cfg),
         ...(schema && { options: `-c search_path=${schema}` }),
     });
@@ -99,23 +99,55 @@ function isTransient(err) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Get a client from the pool, retrying transient connection errors for up to 60 s. */
-async function connectWithRetry(pool) {
-    const deadline = Date.now() + RETRY_WINDOW_MS;
+function acquisitionTimeout() {
+    return Object.assign(new Error("Database connection acquisition timed out"), { code: "ETIMEDOUT" });
+}
+
+// pg has a per-attempt timeout, but a final attempt can outlive the retry budget.
+// Dispose of a client delivered after the caller has stopped waiting.
+function connectBefore(pool, deadline, now) {
+    return new Promise((resolve, reject) => {
+        let finished = false;
+        const timer = setTimeout(() => {
+            finished = true;
+            reject(acquisitionTimeout());
+        }, Math.max(0, deadline - now()));
+        Promise.resolve().then(() => pool.connect()).then(client => {
+            clearTimeout(timer);
+            if (finished || now() >= deadline) {
+                client.release(true);
+                if (!finished) reject(acquisitionTimeout());
+            } else {
+                finished = true;
+                resolve(client);
+            }
+        }, err => {
+            clearTimeout(timer);
+            if (!finished) { finished = true; reject(err); }
+        });
+    });
+}
+
+/** Retry only connection acquisition; never replay SQL or transaction callbacks. */
+async function connectWithRetry(pool, { timeoutMs = RETRY_WINDOW_MS, now = () => performance.now(), wait = sleep } = {}) {
+    const deadline = now() + timeoutMs;
     for (let attempt = 0; ; attempt += 1) {
+        if (now() >= deadline) throw acquisitionTimeout();
         try {
-            return await pool.connect();
+            return await connectBefore(pool, deadline, now);
         } catch (err) {
-            if (!isTransient(err) || Date.now() >= deadline) throw err;
-            const delay =
+            if (!isTransient(err)) throw err;
+            const remaining = deadline - now();
+            if (remaining <= 0) throw acquisitionTimeout();
+            const delay = Math.min(remaining,
                 Math.min(200 * 2 ** attempt, 5000) +
-                Math.floor(Math.random() * 100);
+                Math.floor(Math.random() * 100));
             logger.warn("Database connection failed, retrying", {
                 attempt: attempt + 1,
                 delayMs: delay,
                 code: err.code,
             });
-            await sleep(delay);
+            await wait(delay);
         }
     }
 }

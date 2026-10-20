@@ -1,12 +1,16 @@
 # Deploy user-service
 
-`user-service.yaml` creates only the log group, bounded task role, task definition
-and ECS service. It imports the existing compute, database and security resources.
+`user-service.yaml` creates the log group, bounded task role, task definition,
+ECS service, and an encrypted identity-job queue with a dead-letter queue. It
+imports the existing compute, database and security resources.
 Bridge networking uses port 3000 in the container and a dynamic host port. Two tasks
 run on distinct hosts with 512 MiB limits and 384 MiB reservations. The cluster's
 default capacity provider is inherited. The shared host security group already
 allows the ALB dynamic ports and database access; do not add task networking or a
 second database ingress rule.
+
+For the queue worker, hourly maintenance, coordinated wake-up timeouts and
+deployment/verification order, see [Aurora auto-pause](../../user-service/AURORA-AUTO-PAUSE.md).
 
 ## Live prerequisites checked on 17 October 2026 (Singapore)
 

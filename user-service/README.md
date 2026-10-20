@@ -17,6 +17,9 @@ cannot migrate or modify audit history. Migration credentials live separately in
 
 ## Read the code in this order
 
+See [Aurora auto-pause](AURORA-AUTO-PAUSE.md) for queue-driven background work,
+maintenance frequency, connection deadlines and deployment verification.
+
 1. `src/server.js`: starts the service and background jobs.
 2. `src/app.js`: connects URL routes, authentication and handlers.
 3. `src/users.js`: user-management rules and database changes.
