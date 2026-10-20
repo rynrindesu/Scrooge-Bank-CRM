@@ -93,6 +93,20 @@ Resources:
                 Action: kms:GenerateDataKey
                 Resource:
                   Fn::ImportValue: !Sub '${ExtractionStackName}-ClientDocumentsKeyArn'
+              # View links for the review page sign a GET of the uploaded ID; S3 then
+              # decrypts it with the bucket key on the caller's behalf.
+              - Sid: ViewOnboardingUploads
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub
+                  - '${BucketArn}/onboarding/*'
+                  - BucketArn:
+                      Fn::ImportValue: !Sub '${ExtractionStackName}-ClientDocumentsBucketArn'
+              - Sid: DecryptOnboardingUploads
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::ImportValue: !Sub '${ExtractionStackName}-ClientDocumentsKeyArn'
       Tags:
         - { Key: project, Value: crm }
 

@@ -161,6 +161,28 @@ function createJobs({
     });
   }
 
+  /**
+   * GET /api/onboarding/jobs/{jobId}/document: a short-lived link to view the
+   * uploaded ID next to the review form. Viewing an ID document is a client-data
+   * read, so it is audited in the same transaction.
+   */
+  async function document(actor, jobId) {
+    return db.withTransaction(async (tx) => {
+      const { rows } = await tx.query('SELECT * FROM onboarding_job WHERE job_id = $1', [jobId]);
+      if (!rows[0]) throw new AppError('NOT_FOUND', 'Onboarding job not found');
+      assertCanSee(actor, rows[0]);
+      if (rows[0].status === 'Open') throw new AppError('INVALID_STATE', 'No document has been uploaded for this job yet');
+      const view = await storage.presignView(rows[0].s3_object_key);
+      await db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: jobId,
+        afterValue: { document: 'viewed' },
+        agentId: actor.userId,
+      });
+      return view;
+    });
+  }
+
   /** Locks the job row for a status change, and checks who may change it. */
   async function lockOwnJob(tx, actor, jobId) {
     const { rows } = await tx.query('SELECT * FROM onboarding_job WHERE job_id = $1 FOR UPDATE', [jobId]);
@@ -295,7 +317,7 @@ function createJobs({
     });
   }
 
-  return { create, get, list, confirm, discard };
+  return { create, get, list, document, confirm, discard };
 }
 
 module.exports = { createJobs, toJob, toSummary };
