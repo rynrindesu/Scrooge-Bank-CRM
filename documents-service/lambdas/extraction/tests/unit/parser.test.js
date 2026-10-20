@@ -8,7 +8,7 @@ const {
     isValidNric,
     mrzCheckDigit,
 } = require("../../src/parser");
-const { savedResponse, responseOf } = require("./helpers");
+const { savedResponse, responseOf, turned } = require("./helpers");
 
 const values = (fields) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value]));
 
@@ -184,6 +184,44 @@ test("NRIC: a label with no value under it doesn't take the next label's value",
 test("NRIC: a date-like number inside other text is not taken as the date of birth", () => {
     const result = parseDocument("NRIC", responseOf([["Date of birth"], ["ref 1234-05-1990x"]]));
     assert.equal(result.fields.dateOfBirth.value, null);
+});
+
+// ---------- Sideways and upside-down photos ----------
+// Textract ignores the camera's EXIF rotation tag, so a phone photo can arrive
+// turned 90, 180 or 270 degrees. Each must read exactly like the upright page.
+
+for (const degrees of [90, 180, 270]) {
+    test(`NRIC specimen turned ${degrees}°: same fields and confidence as upright`, () => {
+        const upright = parseDocument("NRIC", savedResponse("nric-specimen-front.png"));
+        for (const reverse of [false, true]) {
+            const result = parseDocument("NRIC", turned(savedResponse("nric-specimen-front.png"), degrees, { reverse }));
+            assert.deepEqual(result, upright, `reverse=${reverse}`);
+        }
+    });
+
+    test(`Passport specimen turned ${degrees}°: the MRZ lines are still read in order`, () => {
+        const now = new Date("2026-10-09T00:00:00Z");
+        const upright = parseDocument("Passport", savedResponse("passport-specimen.png"), { now });
+        for (const reverse of [false, true]) {
+            const result = parseDocument("Passport", turned(savedResponse("passport-specimen.png"), degrees, { reverse }), { now });
+            assert.deepEqual(result, upright, `reverse=${reverse}`);
+        }
+    });
+
+    test(`NRIC phone photo turned ${degrees}°: every field is still matched to its label`, () => {
+        const photo = responseOf([["S1234567D", 99.8, 0.0, 0.05], ...croppedPhoto]);
+        const upright = parseDocument("NRIC", photo);
+        assert.deepEqual(upright.missing, []);
+        assert.deepEqual(parseDocument("NRIC", turned(photo, degrees, { reverse: true })), upright);
+    });
+}
+
+test("page rotation follows most lines, so one odd line doesn't turn the page", () => {
+    const photo = responseOf([["S1234567D", 99.8, 0.0, 0.05], ...croppedPhoto]);
+    const page = turned(photo, 90);
+    // A stray line (e.g. vertical text on the card's edge) running the other way.
+    page.Blocks.push(turned(responseOf([["SINGAPORE", 40, 0.5, 0.9]]), 270).Blocks[0]);
+    assert.deepEqual(parseDocument("NRIC", page).missing, []);
 });
 
 test("NRIC check letters: valid S, T, F and G numbers pass, wrong letters fail", () => {

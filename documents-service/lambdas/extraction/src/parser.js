@@ -24,18 +24,48 @@ const GENDERS = Object.freeze({ M: "Male", MALE: "Male", F: "Female", FEMALE: "F
 
 // ---------- Textract lines ----------
 
+// Phone photos often reach Textract sideways or upside down: cameras save the
+// sensor's orientation plus an EXIF "rotate when shown" tag, which Textract ignores.
+// Positions are turned upright (in 90° steps) before labels are matched to values.
+// [left, top] on the upright page, from (x, y) on a page whose text runs at that angle.
+const UPRIGHT = {
+    0: (x, y) => [x, y],
+    90: (x, y) => [y, 1 - x],
+    180: (x, y) => [1 - x, 1 - y],
+    270: (x, y) => [1 - y, x],
+};
+
+/** Direction of a line's text, snapped to 0/90/180/270. Polygons start where the text begins. */
+function textRotation(polygon) {
+    if (!Array.isArray(polygon) || polygon.length < 2) return 0;
+    const [a, b] = polygon;
+    const degrees = (Math.atan2(b.Y - a.Y, b.X - a.X) * 180) / Math.PI;
+    return ((Math.round(degrees / 90) * 90) % 360 + 360) % 360;
+}
+
+/** The page's rotation: the direction most of its lines run in. */
+function pageRotation(blocks) {
+    const counts = { 0: 0, 90: 0, 180: 0, 270: 0 };
+    for (const b of blocks) counts[textRotation(b.Geometry && b.Geometry.Polygon)] += 1;
+    return Number(Object.keys(counts).reduce((best, r) => (counts[r] > counts[best] ? r : best), "0"));
+}
+
+/** Textract LINE blocks as upright { text, confidence, top, left }, top to bottom. */
 function linesOf(response) {
-    return ((response && response.Blocks) || [])
-        .filter((b) => b.BlockType === "LINE" && typeof b.Text === "string")
+    const blocks = ((response && response.Blocks) || []).filter(
+        (b) => b.BlockType === "LINE" && typeof b.Text === "string",
+    );
+    const upright = UPRIGHT[pageRotation(blocks)];
+    return blocks
         .map((b) => {
-            const box = (b.Geometry && b.Geometry.BoundingBox) || {};
-            return {
-                text: b.Text.trim(),
-                confidence: Number(b.Confidence) || 0,
-                top: Number(box.Top) || 0,
-                left: Number(box.Left) || 0,
-            };
-        });
+            const geometry = b.Geometry || {};
+            const box = geometry.BoundingBox || {};
+            // Where the text begins: the polygon's first corner, else the box's top-left.
+            const start = (geometry.Polygon && geometry.Polygon[0]) || { X: box.Left, Y: box.Top };
+            const [left, top] = upright(Number(start.X) || 0, Number(start.Y) || 0);
+            return { text: b.Text.trim(), confidence: Number(b.Confidence) || 0, top, left };
+        })
+        .sort((a, b) => a.top - b.top || a.left - b.left);
 }
 
 const field = (value, line) => ({ value, confidence: round2(line.confidence) });
