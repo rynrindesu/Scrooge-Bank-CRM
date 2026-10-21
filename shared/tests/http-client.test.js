@@ -70,14 +70,14 @@ test('connection-only retries stop after the second failed connection',async () 
   await assert.rejects(callService('http://svc/api/users/test',{...connectionOnly,fetchImpl:f}),{code:'DEPENDENCY_UNAVAILABLE'});
   assert.equal(f.calls.length,2);
 });
-test('connection-only mode does not retry HTTP errors or generic timeouts/parsing errors',async () => {
+test('connection-only mode without service auth does not retry HTTP errors or generic timeouts/parsing errors',async () => {
   for (const failure of [401,403,404,500,502,503,504,new DOMException('timeout','TimeoutError'),new TypeError('bad URL')]) {
     const f=fakeFetch([typeof failure==='number'?response(failure):failure,response(200,{})]);
     await assert.rejects(callService('http://svc/api/users/test',{...connectionOnly,fetchImpl:f}),AppError);
     assert.equal(f.calls.length,1,String(failure));
   }
 });
-test('connection-only mode never replays a write without an idempotency key',async () => {
+test('connection-only mode does not retry a failed connection for a write without an idempotency key',async () => {
   const f=fakeFetch([Object.assign(new Error('reset'),{code:'ECONNRESET'}),response(200,{})]);
   await assert.rejects(callService('http://svc/api/users/test',{...connectionOnly,method:'POST',body:{},fetchImpl:f}),AppError);
   assert.equal(f.calls.length,1);
@@ -102,7 +102,7 @@ test('retry delay shares the overall deadline and cannot issue a request after e
   assert.equal(f.calls.length,1);
 });
 
-test('connection-only auth does not refresh/replay HTTP 401; token acquisition shares the overall deadline',async () => {
+test('authenticated requests allow one token refresh within the overall deadline',async (t) => {
   const config=require('../config'),http=require('../http-client');
   const keys=['COGNITO_TOKEN_URL','SERVICE_CLIENT_SECRET_ARN','CRM_HTTP_TEST_SECRET'];
   const previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
@@ -112,15 +112,94 @@ test('connection-only auth does not refresh/replay HTTP 401; token acquisition s
   config.resetConfigForTests();http.clearServiceToken();
   try {
     const token={ok:true,json:async()=>({access_token:'fixture-token',expires_in:3600})};
-    const f=fakeFetch([token,response(401),response(200,{})]);
-    await assert.rejects(callService('http://svc/api/users/test',{...connectionOnly,auth:true,fetchImpl:f}),{code:'INTERNAL_ERROR'});
-    assert.equal(f.calls.length,2,'one token request and one rejected lookup only');
-    http.clearServiceToken();
-    let deliver,calls=0;
-    const stalled=async()=>{calls++;return new Promise(resolve=>{deliver=resolve;});};
-    await assert.rejects(callService('http://svc/api/users/test',{...connectionOnly,auth:true,totalTimeoutMs:40,fetchImpl:stalled}),{code:'DEPENDENCY_UNAVAILABLE'});
-    deliver(token);await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(calls,1,'a late token must not start a lookup after expiry');
+    const refreshed={ok:true,json:async()=>({access_token:'fresh-fixture-token',expires_in:3600})};
+    const reset=()=>Object.assign(new TypeError('fetch failed'),{cause:{code:'ECONNRESET'}});
+    const url='http://svc/api/users/test';
+    const options={...connectionOnly,auth:true};
+
+    await t.test('a 401 refreshes the token in both retry modes and resends with the new token',async () => {
+      for(const retryConnectionErrorsOnly of [true,false]) {
+        http.clearServiceToken();
+        const f=fakeFetch([token,response(401),refreshed,response(200,{status:'Active'})]);
+        const result=await callService(url,{...options,retryConnectionErrorsOnly,fetchImpl:f});
+        assert.equal(result.data.status,'Active');
+        assert.deepEqual(f.calls.map(call=>call.url),[process.env.COGNITO_TOKEN_URL,url,process.env.COGNITO_TOKEN_URL,url]);
+        assert.equal(f.calls[1].init.headers.Authorization,'Bearer fixture-token');
+        assert.equal(f.calls[3].init.headers.Authorization,'Bearer fresh-fixture-token');
+      }
+    });
+
+    await t.test('a second 401 never refreshes again, even after a connection retry',async () => {
+      for(const connectionRetry of [false,true]) {
+        http.clearServiceToken();
+        const f=fakeFetch([token,response(401),refreshed,...(connectionRetry?[reset()]:[]),response(401)]);
+        await assert.rejects(callService(url,{...options,fetchImpl:f}),{code:'INTERNAL_ERROR'});
+        assert.equal(f.calls.length,connectionRetry?5:4);
+        assert.equal(f.calls.filter(call=>call.url===process.env.COGNITO_TOKEN_URL).length,2);
+      }
+    });
+
+    await t.test('other HTTP errors neither refresh the token nor retry the lookup',async () => {
+      for(const status of [403,404,500,502,503,504]) {
+        http.clearServiceToken();
+        const f=fakeFetch([token,response(status)]);
+        await assert.rejects(callService(url,{...options,fetchImpl:f}),AppError);
+        assert.equal(f.calls.length,2,String(status));
+      }
+    });
+
+    await t.test('one connection retry and one token refresh can succeed in either order',async () => {
+      for(const connectionFirst of [true,false]) {
+        http.clearServiceToken();
+        const f=fakeFetch(connectionFirst
+          ?[token,reset(),response(401),refreshed,response(200,{status:'Active'})]
+          :[token,response(401),refreshed,reset(),response(200,{status:'Active'})]);
+        const result=await callService(url,{...options,fetchImpl:f});
+        assert.equal(result.data.status,'Active');
+        assert.equal(f.calls.length,5,'two token requests and three lookup attempts');
+        assert.equal(f.calls[4].init.headers.Authorization,'Bearer fresh-fixture-token');
+      }
+    });
+
+    await t.test('initial token acquisition cannot start a lookup after the deadline',async () => {
+      http.clearServiceToken();
+      let deliver,calls=0;
+      const stalled=async()=>{calls++;return new Promise(resolve=>{deliver=resolve;});};
+      try {
+        await assert.rejects(callService(url,{...options,totalTimeoutMs:40,fetchImpl:stalled}),{code:'DEPENDENCY_UNAVAILABLE'});
+      } finally {
+        deliver?.(token);await new Promise(resolve=>setImmediate(resolve));
+      }
+      assert.equal(calls,1,'a late token must not start a lookup after expiry');
+    });
+
+    await t.test('a late refreshed token cannot resend the lookup after the deadline',async () => {
+      http.clearServiceToken();
+      const calls=[];
+      let deliver;
+      const stalled=async (requestUrl,init)=>{
+        calls.push({url:requestUrl,init});
+        if(calls.length===1)return token;
+        if(calls.length===2)return response(401);
+        if(calls.length===3)return new Promise(resolve=>{deliver=resolve;});
+        return response(200,{status:'Active'});
+      };
+      try {
+        await assert.rejects(callService(url,{...options,totalTimeoutMs:40,fetchImpl:stalled}),{code:'DEPENDENCY_UNAVAILABLE'});
+      } finally {
+        deliver?.(refreshed);await new Promise(resolve=>setImmediate(resolve));
+      }
+      assert.deepEqual(calls.map(call=>call.url),[process.env.COGNITO_TOKEN_URL,url,process.env.COGNITO_TOKEN_URL]);
+      assert.ok(calls[1].init.signal.aborted);
+    });
+
+    await t.test('a connection retry after token refresh cannot outlive the original deadline',async () => {
+      http.clearServiceToken();
+      const f=fakeFetch([token,response(401),refreshed,reset(),response(200,{status:'Active'})]);
+      await assert.rejects(callService(url,{...options,totalTimeoutMs:40,fetchImpl:f}),{code:'DEPENDENCY_UNAVAILABLE'});
+      await new Promise(resolve=>setTimeout(resolve,220));
+      assert.equal(f.calls.length,4,'no lookup is sent after the expired retry delay');
+    });
   } finally {
     for(const key of keys)if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];
     config.resetConfigForTests();http.clearServiceToken();

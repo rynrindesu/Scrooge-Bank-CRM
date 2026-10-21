@@ -183,10 +183,12 @@ If a driver returns a client after the
 acquisition deadline, it is destroyed rather than leaked or used. The login UI
 keeps its busy state and explains that connecting can take a moment.
 The read-only cross-service status lookup can retry one recognized transport
-connection failure after 200 ms. Token acquisition, delays, fetch and body reads
-share its 50-second budget. It does not refresh/replay HTTP 401 or retry other
-HTTP errors, generic timeouts or application writes. Other HTTP-client callers
-retain their default retry behavior unless they opt into these new options.
+connection failure after 200 ms. A rejected service token can be refreshed once
+after a 401, followed by one resend. Token acquisition, refresh, retry delays,
+requests and response-body reads share the same 50-second budget. Other HTTP
+errors and generic timeouts are not retried in this mode. Connection failures do
+not replay application writes without an idempotency key. Other HTTP-client
+callers retain their default retry behavior unless they opt into these new options.
 These limits allow wake-up; they are not end-to-end execution deadlines for all
 SQL or external Cognito operations. Extended dependency outages can still fail.
 

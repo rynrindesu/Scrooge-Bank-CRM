@@ -220,7 +220,7 @@ async function callServiceAttempts(url, options, overallSignal) {
             };
 
             let res = await send();
-            if (res.status === 401 && auth && !refreshedToken && !retryConnectionErrorsOnly) {
+            if (res.status === 401 && auth && !refreshedToken) {
                 // Token may have expired or been rotated: refresh once. The request was
                 // rejected before processing, so resending is safe for any method.
                 refreshedToken = true;
