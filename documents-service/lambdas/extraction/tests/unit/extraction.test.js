@@ -9,12 +9,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { auditChanges } = require("@crm/shared");
+const { auditChanges, writeAudit } = require("@crm/shared");
 const { runExtraction } = require("../../src/extraction");
 const { detectDocumentText } = require("../../src/textract");
 
 const IMAGES = path.join(__dirname, "..", "..", "fixtures", "images");
 const JOB_ID = "0a7c2f10-5d3e-4b8a-9c61-2e4f7a9b1c3d";
+const AGENT = "11111111-1111-4111-8111-111111111111";
 const NRIC_PERSONAL_DATA = ["TAN", "KOW", "S1234567D", "1990-01-01", "01-01-1990"];
 
 function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front.png", bytes, textract, threshold = 90 } = {}) {
@@ -25,6 +26,7 @@ function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front
             doc_type: docType,
             s3_object_key: key,
             status,
+            created_by: AGENT,
             extracted_fields: null,
             overall_confidence: null,
             extraction_error: null,
@@ -71,6 +73,7 @@ function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front
             }
         },
         auditChanges,
+        writeAudit,
         getObjectBytes: async () => bytes ?? fs.readFileSync(path.join(IMAGES, image)),
         detectDocumentText: textract ?? ((b) => detectDocumentText(b, { mode: "fixture" })),
         settings: { confidenceThreshold: threshold },
@@ -80,7 +83,13 @@ function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front
 
 const run = (w, receiveCount) =>
     runExtraction("crm-client-documents-local", w.key, { deps: w.deps, receiveCount });
-const auditSummary = (db) => db.audit.map((a) => `${a.attribute_name}: ${a.before_value} -> ${a.after_value}`);
+// The 'extraction' entry carries a timestamp, so it's checked on its own (extractionEntry).
+const auditSummary = (db) =>
+    db.audit
+        .filter((a) => a.attribute_name !== "extraction")
+        .map((a) => `${a.attribute_name}: ${a.before_value} -> ${a.after_value}`);
+const extractionEntries = (db) =>
+    db.audit.filter((a) => a.attribute_name === "extraction").map((a) => JSON.parse(a.after_value));
 const awsError = (name) => Object.assign(new Error(`${name} (simulated)`), { name });
 
 // ---------- Happy paths ----------
@@ -99,6 +108,11 @@ test("NRIC: Open -> ExtractionPending -> ExtractionReady, with the draft and aud
         "status: ExtractionPending -> ExtractionReady",
         "overall_confidence: null -> 94.03",
     ]);
+    const [entry, ...more] = extractionEntries(w.db);
+    assert.equal(more.length, 0);
+    const { extractedAt, ...rest } = entry;
+    assert.deepEqual(rest, { uploadedBy: AGENT, confidenceScore: 94.03, status: "ExtractionReady" });
+    assert.ok(!Number.isNaN(Date.parse(extractedAt)) && extractedAt.endsWith("Z"));
     for (const a of w.db.audit) {
         assert.equal(a.crud_action, "Update");
         assert.equal(a.entity_id, JOB_ID);
@@ -114,6 +128,10 @@ test("Passport: below the threshold ends in ManualReview with the draft kept", a
     assert.equal(w.db.job.overall_confidence, 82.55);
     assert.equal(w.db.job.extracted_fields.passportNumber.value, "L898902C3");
     assert.equal(w.db.job.extraction_error, null);
+    assert.deepEqual(
+        extractionEntries(w.db).map(({ extractedAt, ...rest }) => rest),
+        [{ uploadedBy: AGENT, confidenceScore: 82.55, status: "ManualReview" }],
+    );
 });
 
 test("the threshold comes from settings (EXTRACTION_CONFIDENCE_THRESHOLD)", async () => {
@@ -256,6 +274,20 @@ test("draft, status and audit entries commit together: a failed audit write roll
     assert.equal(w.db.job.status, "ExtractionPending");
     assert.equal(w.db.job.extracted_fields, null);
     assert.equal(w.db.job.overall_confidence, null);
+    assert.deepEqual(auditSummary(w.db), ["status: Open -> ExtractionPending"]);
+    assert.deepEqual(extractionEntries(w.db), []);
+});
+
+test("a failed 'extraction' audit entry rolls back the draft too", async () => {
+    const w = world();
+    w.deps.writeAudit = async () => {
+        throw new Error("audit insert failed");
+    };
+
+    await assert.rejects(run(w, 1), /audit insert failed/);
+
+    assert.equal(w.db.job.status, "ExtractionPending");
+    assert.equal(w.db.job.extracted_fields, null);
     assert.deepEqual(auditSummary(w.db), ["status: Open -> ExtractionPending"]);
 });
 

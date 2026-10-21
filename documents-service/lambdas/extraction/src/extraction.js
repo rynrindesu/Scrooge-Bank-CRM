@@ -9,7 +9,8 @@
  *  4. download; over 5 MB or not JPEG / PNG / single-page PDF is an extraction error
  *  5. Textract DetectDocumentText
  *  6. parse into fields + overall confidence
- *  7. one transaction: draft + status (ExtractionReady | ManualReview) + audit
+ *  7. one transaction: draft + status (ExtractionReady | ManualReview) + audit,
+ *     including one 'extraction' entry: uploadedBy, confidenceScore, status, extractedAt
  *  8. unreadable file -> ManualReview with extraction_error; temporary error -> throw
  *     so SQS retries, and on the final attempt fall back to ManualReview instead
  *
@@ -40,11 +41,12 @@ class UnreadableFileError extends Error {}
 function defaultDeps() {
     // Sub-path imports (not the @crm/shared index) so esbuild can bundle them.
     const { query, withTransaction } = require("@crm/shared/db");
-    const { auditChanges } = require("@crm/shared/audit");
+    const { auditChanges, writeAudit } = require("@crm/shared/audit");
     return {
         query,
         withTransaction,
         auditChanges,
+        writeAudit,
         getObjectBytes: (...args) => require("./s3").getObjectBytes(...args),
         detectDocumentText: (...args) => require("./textract").detectDocumentText(...args),
         jobs: require("./jobs"),
@@ -170,6 +172,20 @@ async function runExtraction(bucket, key, { receiveCount = 1, deps = defaultDeps
                 agentId: AGENT_ID,
                 before: { status: "ExtractionPending", overall_confidence: null },
                 after: { status, overall_confidence: overallConfidence },
+            });
+            // Extraction result (Feature 6): jobId, uploadedBy (the agent who
+            // started the job), confidence score and extraction time.
+            await deps.writeAudit(tx, {
+                crudAction: "Update",
+                entityId: jobId,
+                attributeName: "extraction",
+                afterValue: {
+                    uploadedBy: job.created_by,
+                    confidenceScore: overallConfidence,
+                    status,
+                    extractedAt: new Date().toISOString(),
+                },
+                agentId: AGENT_ID,
             });
             return true;
         });

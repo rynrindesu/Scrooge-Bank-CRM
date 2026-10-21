@@ -69,8 +69,16 @@ test("happy path: Open job + image in S3 -> ExtractionPending -> ExtractionReady
     assert.ok(job.updated_at > job.created_at);
 
     const audit = await auditRows(jobId);
+    const extraction = audit.filter((a) => a.attribute_name === "extraction");
+    assert.equal(extraction.length, 1);
+    const { extractedAt, ...rest } = JSON.parse(extraction[0].after_value);
+    assert.deepEqual(rest, { uploadedBy: AGENT, confidenceScore: 94.03, status: "ExtractionReady" });
+    assert.ok(!Number.isNaN(Date.parse(extractedAt)));
     assert.deepEqual(
-        audit.map((a) => `${a.attribute_name}: ${a.before_value} -> ${a.after_value}`).sort(),
+        audit
+            .filter((a) => a.attribute_name !== "extraction")
+            .map((a) => `${a.attribute_name}: ${a.before_value} -> ${a.after_value}`)
+            .sort(),
         [
             "overall_confidence: null -> 94.03",
             "status: ExtractionPending -> ExtractionReady",

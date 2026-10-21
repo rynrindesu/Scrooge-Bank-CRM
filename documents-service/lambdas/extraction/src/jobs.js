@@ -8,7 +8,7 @@
 
 async function findJob(db, jobId) {
     const { rows } = await db.query(
-        "SELECT job_id, doc_type, s3_object_key, status FROM onboarding_job WHERE job_id = $1",
+        "SELECT job_id, doc_type, s3_object_key, status, created_by FROM onboarding_job WHERE job_id = $1",
         [jobId],
     );
     return rows[0] || null;
