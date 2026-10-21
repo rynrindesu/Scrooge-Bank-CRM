@@ -145,11 +145,10 @@ and preserves their identities. There is no database migration for
 this release. All other production settings and application permissions
 are declared in the template. No local `.env` is loaded into the container.
 
-No `crm-compute` deploy is required. Its local template returns to a 60-second
-ALB timeout, but the live ALB is still 120 seconds. Reapplying compute can refresh
-the SSM AMI and replace ECS hosts. After the changed shared-library consumers and
-frontend are rebuilt and accepted, use a separately reviewed ALB-only attribute
-update; record the temporary stack drift. See the [safe ALB procedure](../../user-service/AURORA-AUTO-PAUSE.md#separate-alb-only-procedure-future-approval-required).
+No `crm-compute` deploy is required: the live ALB is already at 120 seconds, and
+the repository template matches. Any future compute deployment must go through
+Jaslyn, the stack owner, using CloudFormation. Reapplying compute can refresh the
+SSM AMI and replace ECS hosts, so the stack owner must review the change set.
 The user-service helper does not roll out other services or the frontend.
 
 For manual builds, the existing Dockerfile must be built from the repository root,

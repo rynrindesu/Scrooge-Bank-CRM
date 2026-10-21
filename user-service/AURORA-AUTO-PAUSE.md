@@ -173,7 +173,7 @@ the architecture solely to avoid these empty polls; they do not open DB connecti
 | Connection acquisition, including retries and delays | 40 seconds overall |
 | Other services checking status with user-service | 50 seconds overall, at most one connection-error retry |
 | Frontend API requests using the session helpers, including uploads | 55 seconds |
-| Shared ALB idle connection | 60 seconds in template; live value still 120 until separately changed |
+| Shared ALB idle connection | 120 seconds |
 
 Database retries cover only connection acquisition. SQL, transaction callbacks
 and full authentication actions are not replayed. Exhausted transient acquisition
@@ -192,11 +192,11 @@ SQL or external Cognito operations. Extended dependency outages can still fail.
 
 ## Deployment and verification
 
-1. **No `crm-compute` deployment is required for these fixes.** The template
-   returns to 60 seconds, but that does not change the already-deployed 120-second
-   value. Do not reapply the shared compute stack just for this attribute: its
-   SSM AMI lookup can refresh the launch template and replace ECS hosts. See the
-   separate ALB-only procedure below.
+1. **No `crm-compute` deployment is required for these fixes.** The live ALB is
+   already at 120 seconds, and the repository template now matches. Any future
+   `crm-compute` deployment must go through Jaslyn, the stack owner, using
+   CloudFormation. Its SSM AMI lookup can refresh the launch template and replace
+   ECS hosts, so the stack owner must review the change set before execution.
 2. Deploy the updated user-service stack/image together through
    `infrastructure/services/user-service-deploy.py`. In addition to the existing
    identity queue it creates the trail/log bucket, filtering Lambda, event rule,
@@ -213,8 +213,7 @@ SQL or external Cognito operations. Extended dependency outages can still fail.
    Rebuild/deploy the frontend for 55 seconds and coordinate rebuilding every
    service/Lambda image that bundles `@crm/shared` for the 20/40/50-second behavior
    and DB 503 mapping. Existing running images do not pick up workspace edits.
-   Review the shared effects with the team. Roll out these callers before a
-   separately approved ALB reduction; leave shared compute/AMI changes out.
+   Review the shared effects with the team; leave shared compute/AMI changes out.
 4. Exercise creation, disable, logout, password change/reset, duplicate queue
    delivery and transient Cognito failure. Verify failed jobs retry and completed
    jobs are acknowledged. Monitor the identity dead-letter queue; inspect/redrive
@@ -244,24 +243,6 @@ Local automated tests cover idle intervals, bounded acquisition and late-client
 cleanup, queue acknowledgment/retry, post-commit notifications, rollback,
 maintenance catch-up and existing authorization/audit behavior. They cannot
 prove that the deployed Aurora cluster pauses; that requires steps 6 and 7.
-
-### Separate ALB-only procedure (future approval required)
-
-After the revised images/frontend are accepted, obtain `crm-compute-AlbArn` from
-CloudFormation exports and read its current attributes. A separately approved
-`aws elbv2 modify-load-balancer-attributes` call targeting **only**
-`idle_timeout.timeout_seconds=60`, followed by `describe-load-balancer-attributes`,
-changes no SSM parameter, launch template or ECS host. Record before/after values
-and the ARN in the change record. Rollback is the same single-attribute operation
-back to the recorded value (currently 120).
-
-This direct adjustment intentionally leaves drift against the deployed compute
-template until its next reviewed update; the repository template already says 60.
-Record that drift rather than running an unreviewed stack deploy to clear it.
-At the next shared-compute maintenance window, reconcile the deployed template,
-pin/verify the intended existing AMI and inspect a change set for launch-template,
-Auto Scaling or host changes before execution. No ALB or stack mutation was made
-while preparing these review fixes.
 
 References: [CloudTrail events in EventBridge](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-service-event-cloudtrail.html),
 [Cognito event delivery](https://docs.aws.amazon.com/eventbridge/latest/ref/events-ref-cognito-idp.html),
