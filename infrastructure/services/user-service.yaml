@@ -90,6 +90,8 @@ Resources:
 
   AuditLogBucket:
     Type: AWS::S3::Bucket
+    # Already deployed with a generated name. Preserve it: adding BucketName
+    # would replace the bucket. See AURORA-AUTO-PAUSE.md for the naming exception.
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -152,6 +154,7 @@ Resources:
       IncludeGlobalServiceEvents: false
       EnableLogFileValidation: true
       S3BucketName: !Ref AuditLogBucket
+      # Team must confirm service-vs-platform ownership; preserve the live trail.
       # Trails cannot select only Cognito management events. Capture regional
       # management events; EventBridge and the forwarder narrow DB deliveries.
       EventSelectors:
@@ -189,6 +192,10 @@ Resources:
       LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-auth-audit'
       RetentionInDays: 30
 
+  # Deliberate organization/invocation exception: this infrastructure adapter
+  # sanitizes before SQS, without DB/VPC access. Keep the deployed resource and
+  # EventBridge invocation; rationale and filtering parity checks are documented
+  # in user-service/AURORA-AUTO-PAUSE.md (Forwarder exception).
   AuthAuditForwarder:
     Type: AWS::Lambda::Function
     DependsOn: AuthAuditForwarderLog
@@ -330,6 +337,20 @@ Resources:
             Condition:
               ArnEquals:
                 aws:SourceArn: [!GetAtt AuthenticationEvents.Arn, !GetAtt DailyMaintenance.Arn]
+
+  IdentityJobFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Identity jobs exhausted processing retries; inspect and redrive.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{Name: QueueName, Value: !GetAtt IdentityJobDeadLetterQueue.QueueName}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
 
   AuthAuditFailureAlarm:
     Type: AWS::CloudWatch::Alarm

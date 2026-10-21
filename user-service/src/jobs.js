@@ -2,10 +2,16 @@
 const { AppError } = require('@crm/shared');
 const { publicUser, canCreate } = require('./policy');
 function createJobs(db,identity) {
-  async function processJob(id) {
+  async function processJob(id,{before}={}) {
     try {
       return await db.withTransaction(async tx => {
-        const job = (await tx.query('SELECT * FROM identity_job WHERE job_id=$1 FOR UPDATE SKIP LOCKED',[id])).rows[0];
+        // Recheck the scan's eligibility under the lock: another worker may have
+        // completed or attempted this job after the batch selected its ID.
+        const job = (await tx.query(before
+          ? `SELECT * FROM identity_job WHERE job_id=$1 AND created_at < $2::timestamptz
+            AND (attempts=0 OR updated_at < $2::timestamptz-interval '30 seconds')
+            FOR UPDATE SKIP LOCKED`
+          : 'SELECT * FROM identity_job WHERE job_id=$1 FOR UPDATE SKIP LOCKED',before?[id,before]:[id])).rows[0];
         if (!job) return null;
         if (job.state === 'Complete') return job;
         if (job.kind === 'CREATE') {
@@ -48,11 +54,15 @@ function createJobs(db,identity) {
     const user = job.user_id ? (await db.query('SELECT * FROM "user" WHERE user_id=$1',[job.user_id])).rows[0] : null;
     return { jobId:id,status:job.state,attempts:job.attempts,...(user && {user:publicUser(user)}) };
   }
-  async function drain() {
+  async function drain({before,after=null}) {
     const jobs = await db.query(`SELECT job_id FROM identity_job WHERE state='Pending'
-      AND (attempts=0 OR updated_at < now()-interval '30 seconds') ORDER BY updated_at LIMIT 10`);
-    for (const job of jobs.rows) await processJob(job.job_id);
-    return jobs.rows.length;
+      AND created_at < $1::timestamptz
+      AND (attempts=0 OR updated_at < $1::timestamptz-interval '30 seconds')
+      AND ($2::uuid IS NULL OR job_id > $2::uuid) ORDER BY job_id LIMIT 10`,[before,after]);
+    for (const job of jobs.rows) await processJob(job.job_id,{before});
+    // Advance even past failures or locked rows. Reusing the same cutoff/cursor
+    // across deliveries makes a finite scan, rather than cycling failed jobs.
+    return {count:jobs.rows.length,after:jobs.rows.at(-1)?.job_id || after};
   }
   return { processJob,status,drain };
 }

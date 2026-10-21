@@ -136,11 +136,21 @@ It deploys `crm-user-service` through the imported `crm-iam-DeployRoleArn`, pass
 `RecoveryAuditStackName`. The new `MaintenanceSchedule` defaults to
 `cron(0 19 * * ? *)` (03:00 Singapore daily). Pass `--maintenance-schedule` to
 change it; omitting the option preserves the current parameter on updates.
-Deploy the template and image together so both new queue URLs are present.
-Review the newly created active trail, private 90-day S3 archive, Lambda, rules,
-queues and alarms along with IAM changes. There is no database migration for
+Deploy the template and image together and verify all three queue URLs:
+`IDENTITY_JOB_QUEUE_URL`, `AUTH_AUDIT_QUEUE_URL` and `MAINTENANCE_QUEUE_URL` must
+match this stack's outputs. Review the active trail, private 90-day S3 archive,
+sanitizing Lambda, rules, queues and alarms along with IAM changes. These
+resources are already deployed; the review update adds the identity DLQ alarm
+and preserves their identities. There is no database migration for
 this release. All other production settings and application permissions
 are declared in the template. No local `.env` is loaded into the container.
+
+No `crm-compute` deploy is required. Its local template returns to a 60-second
+ALB timeout, but the live ALB is still 120 seconds. Reapplying compute can refresh
+the SSM AMI and replace ECS hosts. After the changed shared-library consumers and
+frontend are rebuilt and accepted, use a separately reviewed ALB-only attribute
+update; record the temporary stack drift. See the [safe ALB procedure](../../user-service/AURORA-AUTO-PAUSE.md#separate-alb-only-procedure-future-approval-required).
+The user-service helper does not roll out other services or the frontend.
 
 For manual builds, the existing Dockerfile must be built from the repository root,
 and `certs/global-bundle.pem` must exist. The Docker build now fails immediately if

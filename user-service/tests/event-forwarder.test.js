@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const {normalized,AUTH_EVENTS}=require('../src/cloudtrail-event');
 // Exercise the actual inline Lambda source, rather than a second implementation.
-const template=fs.readFileSync(path.join(__dirname,'../../infrastructure/services/user-service.yaml'),'utf8');
+const template=fs.readFileSync(path.join(__dirname,'../../infrastructure/services/user-service.yaml'),'utf8').replace(/\r\n/g,'\n');
 const code=template.split('        ZipFile: |\n')[1].split('\n  AuthAuditInvokeConfig:')[0]
   .split('\n').map(line=>line.replace(/^          /,'')).join('\n');
 const cfg={region:'ap-southeast-1',poolId:'ap-southeast-1_test',clientId:'web',

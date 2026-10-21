@@ -183,9 +183,10 @@ class Deployment:
         definition = self.aws('ecs', 'describe-task-definition', '--task-definition', outputs['TaskDefinitionArn'])['taskDefinition']
         container = next(c for c in definition['containerDefinitions'] if c['name'] == 'user-service')
         environment = {e['name']: e['value'] for e in container['environment']}
-        require(environment.get('AUTH_AUDIT_QUEUE_URL') == outputs['AuthAuditQueueUrl'] and
+        require(environment.get('IDENTITY_JOB_QUEUE_URL') == outputs['IdentityJobQueueUrl'] and
+                environment.get('AUTH_AUDIT_QUEUE_URL') == outputs['AuthAuditQueueUrl'] and
                 environment.get('MAINTENANCE_QUEUE_URL') == outputs['MaintenanceQueueUrl'],
-                'Current user-service task definition must use the stack audit and maintenance queues.')
+                'Current user-service task definition must use the stack identity, audit and maintenance queues.')
         service = outputs['ServiceName']
         command(self.cli + ['ecs', 'wait', 'services-stable', '--cluster', cluster, '--services', service])
         ids = self.aws('ecs', 'list-tasks', '--cluster', cluster, '--service-name', service)['taskArns']

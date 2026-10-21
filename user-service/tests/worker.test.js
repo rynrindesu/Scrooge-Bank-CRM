@@ -2,19 +2,21 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {createWorker}=require('../src/worker');
 const HOUR=3600000;
+const jobId=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 function fixture(overrides={}) {
   let time=Date.parse('2026-10-20T00:00:00Z');
   const pending=[],continuations=[];
   const calls={sql:0,reconcile:0,imports:0,identity:0,recovery:0,audit:0,warnings:0};
   const dependencies={
     db:{query:async()=>{calls.sql++;},logger:{warn:()=>{calls.warnings++;}}},
-    jobs:{drain:async()=>{calls.reconcile++;return 0;}},
+    jobs:{drain:async state=>{calls.reconcile++;return {count:0,after:state.after};}},
     identityQueue:{drain:async()=>{calls.identity++;}},
     recoveryAudit:async()=>{calls.recovery++;},
     auditQueue:async()=>{calls.audit++;},
     maintenanceQueue:{drain:async run=>{
       if (!pending.length) return;
-      const next=await run(pending.shift());
+      const work=pending.shift();
+      const next=await run(typeof work==='string'?work:work.kind,work.reconciliation);
       if (next) {pending.push(next);continuations.push(next);}
     }},
     importer:async()=>{calls.imports++;return {end:new Date(time-300000).toISOString()};},
@@ -37,7 +39,7 @@ test('one shared maintenance delivery performs reconciliation, catch-up and clea
 });
 test('daily catch-up drains a >24-hour backlog through bounded continuations',async()=>{
   let imports=0,batches=0;
-  const f=fixture({jobs:{drain:async()=>++batches<3?10:2},importer:async()=>{
+  const f=fixture({jobs:{drain:async()=>({count:++batches<3?10:2,after:jobId(batches*10)})},importer:async()=>{
     imports++;return {end:imports<290?'2026-10-19T00:00:00Z':'2026-10-19T23:55:00Z'};
   }});
   f.pending.push('maintenance');
@@ -58,11 +60,16 @@ test('a moving real clock does not keep a caught-up maintenance queue alive',asy
   time+=3600000;await f.worker.tick();assert.equal(imports,1,'idle queues must stay idle');
 });
 test('reconciliation continues when more than 1000 jobs need recovery',async()=>{
-  let batches=0;
-  const f=fixture({jobs:{drain:async()=>++batches<=100?10:0}});
+  let batches=0;const scans=[];
+  const f=fixture({jobs:{drain:async state=>{
+    scans.push(state);return {count:++batches<=100?10:0,after:jobId(batches*10)};
+  }}});
   f.pending.push('maintenance');await f.worker.tick();
-  assert.deepEqual(f.pending,['maintenance']);await f.worker.tick();
+  assert.deepEqual(f.pending,[{kind:'maintenance',reconciliation:{before:scans[0].before,after:jobId(1000)}}]);
+  f.advance(HOUR);await f.worker.tick();
   assert.equal(batches,101);assert.equal(f.pending.length,0);
+  assert.equal(scans[100].before,scans[0].before,'continuations keep the original cutoff');
+  assert.equal(scans[100].after,jobId(1000));
 });
 test('busy or failed importer rejects maintenance so its queue delivery can retry',async()=>{
   for (const importer of [async()=>({busy:true}),async()=>{throw new Error('offline');}]) {
@@ -96,4 +103,17 @@ test('local mode without queues keeps startup/daily fallback',async()=>{
   const f=fixture({maintenanceQueue:null});await f.worker.tick();
   f.advance(24*HOUR-1);await f.worker.tick();assert.equal(f.calls.reconcile,1);
   f.advance(1);await f.worker.tick();assert.equal(f.calls.reconcile,2);assert.equal(f.calls.imports,2);
+});
+
+test('local continuations retain their scan and a later daily run starts a fresh scan',async()=>{
+  let batches=0;const scans=[];
+  const f=fixture({maintenanceQueue:null,jobs:{drain:async state=>{
+    scans.push(state);return {count:++batches<=100?10:0,after:jobId(batches*10)};
+  }}});
+  await f.worker.tick();f.advance(5000);await f.worker.tick();
+  assert.equal(scans.length,101);
+  assert.deepEqual(scans[100],{before:scans[0].before,after:jobId(1000)});
+  f.advance(24*HOUR);await f.worker.tick();
+  assert.equal(scans[101].after,null);
+  assert.notEqual(scans[101].before,scans[0].before);
 });

@@ -10,16 +10,22 @@ const { getConfig, getSecret } = require("../config");
 const { getContext } = require("../context");
 const { logger } = require("../logging");
 const { AppError, ERROR_STATUS } = require("../errors");
+const { setTimeout: sleep } = require("node:timers/promises");
 
 const RETRYABLE_STATUS = new Set([502, 503, 504]);
+const CONNECTION_ERRORS = new Set([
+    "ECONNREFUSED", "ECONNRESET", "EPIPE", "ENOTFOUND", "EAI_AGAIN",
+    "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT",
+]);
 const TOKEN_REFRESH_MARGIN_MS = 60 * 1000;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let tokenCache = null;
 let tokenPromise = null;
 
-async function fetchWithTimeout(url, init, timeoutMs, fetchImpl) {
-    return fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+async function fetchWithTimeout(url, init, timeoutMs, fetchImpl, overallSignal) {
+    const attemptSignal = AbortSignal.timeout(timeoutMs);
+    const signal = overallSignal ? AbortSignal.any([attemptSignal, overallSignal]) : attemptSignal;
+    return fetchImpl(url, { ...init, signal });
 }
 
 async function fetchServiceToken(fetchImpl) {
@@ -129,12 +135,32 @@ function safeUrl(url) {
 }
 
 /**
- * callService(url, { method, body, headers, idempotencyKey, timeoutMs, retries, auth, fetchImpl })
+ * callService(url, { method, body, headers, idempotencyKey, timeoutMs, retries, auth, fetchImpl,
+ *                    totalTimeoutMs, retryConnectionErrorsOnly })
  * Returns { status, data, headers } for 2xx/3xx. Throws AppError otherwise:
  *  - upstream error codes are passed through (e.g. DUPLICATE from client-service)
  *  - unreachable after retries → DEPENDENCY_UNAVAILABLE
  */
 async function callService(url, options = {}) {
+    if (options.totalTimeoutMs === undefined) return callServiceAttempts(url, options);
+    // Optional end-to-end budget includes token acquisition, retry delay and body reads.
+    // Race even a stalled token/body implementation; abort fetches and prevent later sends.
+    const controller = new AbortController();
+    let timer;
+    const timeout = new Promise((resolve, reject) => {
+        timer = setTimeout(() => {
+            controller.abort();
+            reject(new AppError("DEPENDENCY_UNAVAILABLE"));
+        }, options.totalTimeoutMs);
+    });
+    try {
+        return await Promise.race([callServiceAttempts(url, options, controller.signal), timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function callServiceAttempts(url, options, overallSignal) {
     const {
         method = "GET",
         body,
@@ -142,6 +168,7 @@ async function callService(url, options = {}) {
         idempotencyKey,
         timeoutMs = 5000,
         retries = 3,
+        retryConnectionErrorsOnly = false,
         auth = true,
         fetchImpl = globalThis.fetch,
     } = options;
@@ -163,10 +190,12 @@ async function callService(url, options = {}) {
     const maxAttempts = canRetry ? retries + 1 : 1;
     let refreshedToken = false;
     let lastError;
+    let attempts = 0;
 
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-        if (attempt > 0) await sleep(200 * 2 ** (attempt - 1)); // 200, 400, 800 ms
         try {
+            overallSignal?.throwIfAborted();
+            if (attempt > 0) await sleep(200 * 2 ** (attempt - 1), undefined, { signal: overallSignal });
             const send = async () => {
                 const h = { Accept: "application/json", ...headers };
                 const { requestId } = getContext();
@@ -174,6 +203,8 @@ async function callService(url, options = {}) {
                 if (idempotencyKey) h["Idempotency-Key"] = idempotencyKey;
                 if (auth)
                     h.Authorization = `Bearer ${await getServiceToken(fetchImpl)}`;
+                overallSignal?.throwIfAborted();
+                attempts++;
                 let payload;
                 if (body !== undefined) {
                     h["Content-Type"] = "application/json";
@@ -184,18 +215,19 @@ async function callService(url, options = {}) {
                     { method: upperMethod, headers: h, body: payload },
                     timeoutMs,
                     fetchImpl,
+                    overallSignal,
                 );
             };
 
             let res = await send();
-            if (res.status === 401 && auth && !refreshedToken) {
+            if (res.status === 401 && auth && !refreshedToken && !retryConnectionErrorsOnly) {
                 // Token may have expired or been rotated: refresh once. The request was
                 // rejected before processing, so resending is safe for any method.
                 refreshedToken = true;
                 clearServiceToken();
                 res = await send();
             }
-            if (RETRYABLE_STATUS.has(res.status)) {
+            if (RETRYABLE_STATUS.has(res.status) && !retryConnectionErrorsOnly) {
                 lastError = new Error(`Upstream responded ${res.status}`);
                 continue;
             }
@@ -209,14 +241,16 @@ async function callService(url, options = {}) {
             throw upstreamError(res.status, data);
         } catch (err) {
             if (err instanceof AppError) throw err;
+            if (overallSignal?.aborted) throw new AppError("DEPENDENCY_UNAVAILABLE");
             lastError = err; // network error or timeout: retry if allowed
+            if (retryConnectionErrorsOnly && !CONNECTION_ERRORS.has(err.cause?.code || err.code)) break;
         }
     }
 
     logger.warn("Dependency call failed", {
         url: safeUrl(url),
         method: upperMethod,
-        attempts: maxAttempts,
+        attempts,
         reason: lastError ? lastError.message : "unknown",
     });
     throw new AppError("DEPENDENCY_UNAVAILABLE");

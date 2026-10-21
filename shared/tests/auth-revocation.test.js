@@ -14,7 +14,11 @@ test('verified iat reaches active checks and an older session cannot share a new
 test('remote active check enforces cutoff and pending identity synchronization',async()=>{
   const http=require('../http-client');const original=http.callService;
   let data={status:'Active',tokensValidAfter:150,authSyncPending:false};
-  http.callService=async()=>({data});
+  http.callService=async(url,options)=>{
+    assert.equal(url,'https://internal.example/api/users/user');
+    assert.deepEqual(options,{timeoutMs:50000,totalTimeoutMs:50000,retries:1,retryConnectionErrorsOnly:true});
+    return {data};
+  };
   try {
     const check=remoteUserStatusCheck({baseUrl:'https://internal.example'});
     assert.equal(await check('user',{payload:{iat:200}}),true);

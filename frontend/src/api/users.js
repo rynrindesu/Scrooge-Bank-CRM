@@ -1,8 +1,8 @@
 // Authentication, Admin Management and Agent Management use these real API calls.
 // Access/refresh tokens remain in memory; reload requires sign-in again.
 const base = (import.meta.env?.VITE_API_URL || 'http://localhost:3001').replace(/\/$/, '');
-// Allow Aurora to resume and the backend's bounded 60 s connection retries to finish.
-const REQUEST_TIMEOUT_MS = 90000;
+// Allow the 40 s DB acquisition and 50 s user-status lookup to finish before the 60 s ALB timeout.
+const REQUEST_TIMEOUT_MS = 55000;
 let accessToken = null;
 let refreshToken = null;
 let expiresAt = 0;
