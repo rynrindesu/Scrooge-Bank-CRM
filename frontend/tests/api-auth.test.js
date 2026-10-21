@@ -136,7 +136,7 @@ test('audit requests use the real session and preserve server filters and cursor
     callbackState(); await api.finishLogin();
     response = { items: [], pageSize: 25, nextCursor: null };
     assert.deepEqual(await api.listAudit('action=Update&cursor=abc'), response);
-    assert.equal(calls[1].url, 'http://localhost:3001/api/user-audit?action=Update&cursor=abc');
+    assert.equal(calls[1].url, 'http://localhost:3001/api/users/audit-logs?action=Update&cursor=abc');
     assert.equal(calls[1].headers.Authorization, 'Bearer access-test');
 });
 

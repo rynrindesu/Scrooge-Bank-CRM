@@ -1,7 +1,7 @@
 'use strict';
 /**
  * IDT-125: the Admin audit trail for this service's audit_log. Same query
- * parameters and response as user-service's GET /api/user-audit, so the
+ * parameters and response as user-service's GET /api/users/audit-logs, so the
  * frontend Audit page reads every service the same way:
  *
  *   ?pageSize=&cursor=&action=&actorId=&targetId=&from=&to=

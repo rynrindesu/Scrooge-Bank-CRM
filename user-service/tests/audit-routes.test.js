@@ -15,7 +15,7 @@ test('audit HTTP endpoint denies anonymous, Agent, disabled Admin and service ca
   }};
   const {app}=createApp({db,identity:{},config:{},verifier:{verify:async token=>{if(!claims[token])throw Error('bad token');return claims[token];}}});
   const server=await new Promise((resolve,reject)=>{const s=app.listen(0,'127.0.0.1',error=>error?reject(error):resolve(s));s.on('error',reject);});
-  const call=(token,method='GET')=>fetch(`http://127.0.0.1:${server.address().port}/api/user-audit`,{method,headers:token?{Authorization:`Bearer ${token}`}:{}});
+  const call=(token,method='GET')=>fetch(`http://127.0.0.1:${server.address().port}/api/users/audit-logs`,{method,headers:token?{Authorization:`Bearer ${token}`}:{}});
   try {
     assert.equal((await call()).status,401);assert.equal((await call('tampered')).status,401);
     activeRole='Agent';assert.equal((await call('agent')).status,403);
@@ -24,7 +24,9 @@ test('audit HTTP endpoint denies anonymous, Agent, disabled Admin and service ca
     assert.equal(reads,0);assert.equal(writes,0);
     disabled=false;assert.equal((await call('admin')).status,200);
     root=true;assert.equal((await call('root')).status,200);
-    for(const method of ['POST','PUT','DELETE'])assert.equal((await call('root',method)).status,404);
+    for(const method of ['POST','DELETE'])assert.equal((await call('root',method)).status,404);
+    // PUT reaches PUT /api/users/:userId, which rejects 'audit-logs' as a userId.
+    assert.equal((await call('root','PUT')).status,400);
     assert.equal(reads,2);assert.equal(writes,2);
   }finally{await new Promise(resolve=>server.close(resolve));}
 });

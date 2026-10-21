@@ -41,7 +41,8 @@ function createApp({db=shared,identity,config,verifier}={}) {
     }
   }));
   app.post('/api/auth/logout',shared.requireRole('Admin','Agent'),async (req,res) => res.json(await auth.logout(req.user)));
-  app.get('/api/user-audit',shared.requireRole('Admin'),async (req,res) =>
+  // Under /api/users* so the ALB routes it here; registered before /api/users/:userId.
+  app.get('/api/users/audit-logs',shared.requireRole('Admin'),async (req,res) =>
     res.json(await createAudit(db).list(req.user,req.query)));
   app.put('/api/users/me/password',shared.requireRole('Admin','Agent'),async (req,res) =>
     res.json(await auth.change(req.user,req.headers.authorization.trim().split(/\s+/)[1],req.body)));

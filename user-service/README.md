@@ -157,7 +157,7 @@ Leave `WORKER_ENABLED=true`. It runs the recoverable identity jobs. Leave `CLOUD
 
 | Method and path | Caller / body | Result |
 |---|---|---|
-| `GET /api/user-audit` | Root/Admin; optional filters described below | Authorized audit records with a continuation cursor |
+| `GET /api/users/audit-logs` | Root/Admin; optional filters described below | Authorized audit records with a continuation cursor |
 | `POST /api/auth/login` | Public; `{state, codeChallenge}` | Cognito authorization URL |
 | `POST /api/auth/token` | Public; `{code, codeVerifier}` | Verified session and profile after OAuth callback |
 | `POST /api/auth/refresh` | Public; `{refreshToken}` | Refreshed session if still authorized |
@@ -203,7 +203,7 @@ Sign-in, callbacks, session handling, the dedicated Admin/Agent Management pages
 
 ## Authorized audit viewing
 
-`GET /api/user-audit` is protected by the same token, active-status and revocation checks as user management, plus the Admin role check. Root Admin sees all user-service audit rows. Ordinary Admins see rows where they are the actor or target, or where the recorded actor or target maps to an Agent. This includes Agents created by other Admins, consistent with the current all-Agent read permission. It does not expose unrelated Admin activity or unattributed system events. Agent and service callers are denied; query parameters cannot override this scope. There are no audit update/delete routes.
+`GET /api/users/audit-logs` is protected by the same token, active-status and revocation checks as user management, plus the Admin role check. Root Admin sees all user-service audit rows. Ordinary Admins see rows where they are the actor or target, or where the recorded actor or target maps to an Agent. This includes Agents created by other Admins, consistent with the current all-Agent read permission. It does not expose unrelated Admin activity or unattributed system events. Agent and service callers are denied; query parameters cannot override this scope. There are no audit update/delete routes.
 
 Optional query parameters: `pageSize` (1–100; default 25), `action` (Create/Read/Update/Delete), `actorId`, `targetId` (exact IDs, including system identifiers), `from` (inclusive UTC timestamp), `to` (exclusive UTC timestamp), and `cursor` (the previous response's opaque `nextCursor`). Use the same filters while continuing. Rows are sorted newest first by event time and record ID. Microsecond precision is retained in cursors so entries are not skipped when event times share a millisecond. Each response contains `items`, `pageSize` and `nextCursor` (null at the end). Refresh starts a new traversal; events imported later may appear on refresh.
 

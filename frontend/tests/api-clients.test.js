@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
-import { listClients, listAdminClients, getClient, updateClient, deactivateClient, createClient, createAccount, listAccounts, closeAccount } from '../src/api/clients.js';
+import { listClients, listAdminClients, listClientAudit, getClient, updateClient, deactivateClient, createClient, createAccount, listAccounts, closeAccount } from '../src/api/clients.js';
 
 let calls;
 const tokens = { accessToken: 'agent-token', refreshToken: 'refresh-token', expiresIn: 900, user: { userId: 'agent-a' } };
@@ -260,4 +260,14 @@ test('the admin list sends page, pageSize and status only when a status is chose
     assert.equal(calls[1].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20');
     await listAdminClients({ status: '' });
     assert.equal(calls[2].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20', 'All sends no status');
+});
+
+test('the client audit trail is read from Client Service with the Admin session (IDT-125)', async () => {
+    await signIn();
+    const page = { items: [], pageSize: 25, nextCursor: null };
+    stubFetch(page);
+    assert.deepEqual(await listClientAudit('pageSize=25&action=Read'), page);
+    assert.equal(calls[0].url, 'http://localhost:3002/api/admin/clients/audit-logs?pageSize=25&action=Read');
+    assert.equal(calls[0].method, 'GET');
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
 });

@@ -37,3 +37,33 @@ export function auditQuery(filters, cursor) {
     if (cursor) query.set('cursor', cursor);
     return query.toString();
 }
+
+// IDT-125: every service keeps its own audit_log behind the same audit-logs contract,
+// so the Audit page reads one service's trail at a time.
+export const AUDIT_SOURCES = {
+    users: { label: 'User accounts and sign-in', description: 'User-account and authentication records.' },
+    clients: { label: 'Client profiles and accounts', description: 'Client profile and account records.' },
+    documents: { label: 'Document onboarding', description: 'Onboarding job and document extraction records.' },
+};
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function auditActorLabel(entry, source = 'users') {
+    if (entry.actorName) return entry.actorName;
+    if (entry.actorId.startsWith('system:')) return 'System';
+    if (source === 'users') return entry.actorId.startsWith('unknown:') ? 'Unknown actor' : 'Unmapped actor';
+    // Only user-service stores names; elsewhere the actor is a user ID or a service client ID.
+    return UUID.test(entry.actorId) ? 'CRM user' : 'Internal service';
+}
+const LIST_TARGETS = {
+    users: { 'users:list': 'User directory' },
+    clients: { 'clients:list': 'Client list' },
+    documents: { 'onboarding_jobs:list': 'Onboarding job list' },
+};
+const RECORD_TARGETS = { users: 'User record', clients: 'Client or account record', documents: 'Onboarding job' };
+export function auditTargetLabel(entry, source = 'users') {
+    if (entry.targetName) return entry.targetName;
+    if (entry.targetId === 'audit:list') return 'Audit trail';
+    const list = LIST_TARGETS[source]?.[entry.targetId];
+    if (list) return list;
+    if (source === 'users' && entry.targetId.startsWith('auth:')) return 'Authentication event';
+    return RECORD_TARGETS[source] || 'Record';
+}

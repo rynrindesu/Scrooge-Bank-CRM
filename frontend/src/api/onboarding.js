@@ -26,6 +26,11 @@ export function checkDocumentFile(file) {
  * Starts a job and returns it with its short-lived upload URL. manualFields may be
  * partial; the agent completes them when reviewing the draft.
  */
+/** IDT-125: documents.audit_log for the Admin Audit page (query built by auditQuery). */
+export function listOnboardingAudit(query = '', { signal } = {}) {
+    return authenticatedGet(base, `/api/onboarding/audit-logs${query ? `?${query}` : ''}`, { signal });
+}
+
 export async function startOnboardingJob({ docType, manualFields = {} }, { signal } = {}) {
     // The Documents API does not deduplicate job creation, so the key is only
     // there because the shared POST helper always sends one.

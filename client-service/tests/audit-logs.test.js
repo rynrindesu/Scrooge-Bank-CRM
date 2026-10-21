@@ -1,7 +1,7 @@
 'use strict';
 
 // IDT-125: GET /api/admin/clients/audit-logs, the clients.audit_log trail for the Admin Audit page.
-// Same contract as user-service's /api/user-audit; documents-service has the real-Postgres tests of the SQL.
+// Same contract as user-service's /api/users/audit-logs; documents-service has the real-Postgres tests of the SQL.
 process.env.COGNITO_SERVICE_CLIENT_IDS = 'test-internal';
 process.env.DB_SCHEMA = 'clients';
 const test = require('node:test');

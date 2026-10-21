@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
 import {
     checkDocumentFile, startOnboardingJob, uploadDocument, getOnboardingJob, listPendingJobs, waitForExtraction,
-    confirmOnboardingJob, discardOnboardingJob, getDocumentLink,
+    confirmOnboardingJob, discardOnboardingJob, getDocumentLink, listOnboardingAudit,
 } from '../src/api/onboarding.js';
 
 let calls;
@@ -147,5 +147,15 @@ test('the document link is requested for the job with the agent session', async 
     const link = await getDocumentLink(JOB_ID);
     assert.equal(link.url, 'https://s3.example.test/onboarding/x/document?sig');
     assert.equal(calls[0].url, `http://localhost:3000/api/onboarding/jobs/${JOB_ID}/document`);
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
+});
+
+test('the onboarding audit trail is read from the Documents API with the session (IDT-125)', async () => {
+    await signIn();
+    const page = { items: [], pageSize: 25, nextCursor: null };
+    stubFetch(page);
+    assert.deepEqual(await listOnboardingAudit('pageSize=25&cursor=abc'), page);
+    assert.equal(calls[0].url, 'http://localhost:3000/api/onboarding/audit-logs?pageSize=25&cursor=abc');
+    assert.equal(calls[0].method, 'GET');
     assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
 });

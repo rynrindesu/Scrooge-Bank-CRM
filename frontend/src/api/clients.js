@@ -29,6 +29,11 @@ export function listClients({
     );
 }
 
+/** IDT-125: clients.audit_log for the Admin Audit page (query built by auditQuery). */
+export function listClientAudit(query = '', { signal } = {}) {
+    return authenticatedGet(base, `/api/admin/clients/audit-logs${query ? `?${query}` : ''}`, { signal });
+}
+
 /**
  * Admin: every agent's clients. An empty status means All.
  * @param {{ page?: number, pageSize?: number, status?: string, signal?: AbortSignal }} options

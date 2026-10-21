@@ -18,10 +18,9 @@ second database ingress rule.
 - Cognito exports already exist in `crm-security`; no new pool or exports are
   needed. The latest deployment check confirms the production callback/logout
   URLs are now allowed by the existing frontend client.
-- The ALB routes `/api/users*` and `/api/auth/*` to user-service. Public audit
-  routing is deferred until the team standardises the path at the next meeting.
-  A missing `/api/user-audit` rule does not block this deployment; Audit Trail
-  remains unavailable through the public API until routing is agreed and deployed.
+- The ALB routes `/api/users*` and `/api/auth/*` to user-service. The audit
+  trail is `GET /api/users/audit-logs`, so the existing `/api/users*` rule
+  covers it (IDT-125: every service's audit list is an `audit-logs` path).
 - Aurora contains all eight expected users tables. Migration history confirms
   `001_users.sql`, `002_runtime_protection.sql` and `003_recovery_audit.sql` are applied.
   A read through the runtime secret authenticated as `users_svc` and found one active

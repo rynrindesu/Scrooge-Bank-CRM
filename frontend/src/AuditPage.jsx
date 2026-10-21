@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { useStore } from './store';
 import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui';
 import { listAudit } from './api/users.js';
-import { parsedValue, displayValue, auditSummary, auditOutcome, auditQuery } from './api/audit-view.js';
+import { listClientAudit } from './api/clients.js';
+import { listOnboardingAudit } from './api/onboarding.js';
+import { parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, AUDIT_SOURCES, auditActorLabel, auditTargetLabel } from './api/audit-view.js';
 
 const blankFilters = { action: '', actorId: '', targetId: '', from: '', to: '' };
 const time = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
-const actorLabel = entry => entry.actorName || (entry.actorId.startsWith('unknown:') ? 'Unknown actor' : entry.actorId.startsWith('system:') ? 'System' : 'Unmapped actor');
-const targetLabel = entry => entry.targetName || (entry.targetId === 'audit:list' ? 'Audit trail' : entry.targetId === 'users:list' ? 'User directory' : entry.targetId.startsWith('auth:') ? 'Authentication event' : 'User record');
+// One audit-logs endpoint per service (IDT-125), all with the same query and response.
+const LIST_AUDIT = { users: listAudit, clients: listClientAudit, documents: listOnboardingAudit };
 const errorMessage = error => error.status === 401 ? 'Your session ended. Sign in again to view audit records.' :
     error.status === 403 ? 'You do not have permission to view these audit records.' :
     error.details?.length ? error.details.map(item => `${item.field}: ${item.issue}`).join('. ') :
@@ -20,6 +22,7 @@ export function AuditPage() {
 }
 
 function AuditDirectory({ root }) {
+    const [source, setSource] = useState('users');
     const [draft, setDraft] = useState(blankFilters);
     const [filters, setFilters] = useState(blankFilters);
     const [cursors, setCursors] = useState([null]);
@@ -29,27 +32,34 @@ function AuditDirectory({ root }) {
     const [error, setError] = useState('');
     const [selected, setSelected] = useState(null);
     const query = auditQuery(filters, cursors[page]);
-    const requestKey = `${query}:${reload}`;
+    const requestKey = `${source}:${query}:${reload}`;
     const data = response?.key === requestKey ? response.data : null;
     const [finishedKey, setFinishedKey] = useState(null);
     const loading = finishedKey !== requestKey;
     useEffect(() => {
         let cancelled = false;
         setError(''); setSelected(null);
-        listAudit(query).then(data => { if (!cancelled) setResponse({ key: requestKey, data }); })
+        LIST_AUDIT[source](query).then(data => { if (!cancelled) setResponse({ key: requestKey, data }); })
             .catch(error => { if (!cancelled) { setResponse(null); setError(errorMessage(error)); } })
             .finally(() => { if (!cancelled) setFinishedKey(requestKey); });
         return () => { cancelled = true; };
-    }, [query, requestKey]);
+    }, [source, query, requestKey]);
     function restart(nextFilters = filters) {
         setFilters(nextFilters); setCursors([null]); setPage(0); setSelected(null);
         setReload(value => value + 1);
     }
     function change(field, value) { setDraft(previous => ({ ...previous, [field]: value })); }
+    // Cursors belong to one service's trail, so switching service starts again at page 1.
+    function switchSource(next) { setSource(next); setCursors([null]); setPage(0); setSelected(null); }
+    const actorLabel = entry => auditActorLabel(entry, source);
+    const targetLabel = entry => auditTargetLabel(entry, source);
     return <div className="enter space-y-4">
-        <p className="text-sm text-fg-dim">User-account and authentication records. {root ? 'You can view all user-service records.' : 'You can view your own activity and records involving Agents.'} Other services’ audit records are not connected here yet.</p>
+        <p className="text-sm text-fg-dim">{AUDIT_SOURCES[source].description} {source === 'users' ? (root ? 'You can view all user-service records.' : 'You can view your own activity and records involving Agents.') : 'All Admins can view these records.'}</p>
         <Panel title="Audit Trail" right={<Button size="sm" disabled={loading} onClick={() => restart()}>Refresh</Button>}>
             <form className="p-4 flex flex-wrap items-end gap-3 border-b border-line" onSubmit={event => { event.preventDefault(); restart({ ...draft }); }}>
+                <Field label="Records"><Select value={source} disabled={loading} onChange={event => switchSource(event.target.value)}>
+                    {Object.entries(AUDIT_SOURCES).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+                </Select></Field>
                 <Field label="Action"><Select value={draft.action} onChange={event => change('action', event.target.value)}>
                     <option value="">All actions</option>{['Create', 'Read', 'Update', 'Delete'].map(action => <option key={action}>{action}</option>)}
                 </Select></Field>
@@ -83,7 +93,7 @@ function AuditDirectory({ root }) {
                 </div>
             </>}
         </Panel>
-        <p className="text-xs text-fg-faint">Times use your local timezone. Names reflect current user details. Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>
+        <p className="text-xs text-fg-faint">Times use your local timezone. {source === 'users' ? 'Names reflect current user details. Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.' : 'Users are shown by their user ID.'}</p>
         {selected && <Modal title="Audit Record" onClose={() => setSelected(null)} wide centered>
             <div className="grid sm:grid-cols-2 gap-x-6">
                 <KeyVal k="Record ID" v={selected.logId} /><KeyVal k="Recorded time (UTC)" v={selected.timestamp} />
