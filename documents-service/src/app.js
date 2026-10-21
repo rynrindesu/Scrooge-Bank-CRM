@@ -3,6 +3,7 @@ const express = require('express');
 const shared = require('@crm/shared');
 const { createJobs } = require('./jobs');
 const { createStorage } = require('./storage');
+const { createAuditLogs, auditLogsQuery } = require('./audit-logs');
 const v = require('./validation');
 
 /**
@@ -12,9 +13,11 @@ const v = require('./validation');
  *
  * Options are for tests only: `verifier` replaces the Cognito token check,
  * `checkActive` replaces the user-service "is this user Active?" lookup and
- * `jobs` replaces the database and S3 layer.
+ * `jobs` replaces the database and S3 layer, and `auditLogs` the audit trail's.
  */
-function createApp({ verifier, checkActive, jobs = createJobs({ storage: createStorage() }) } = {}) {
+function createApp({
+  verifier, checkActive, jobs = createJobs({ storage: createStorage() }), auditLogs = createAuditLogs(shared),
+} = {}) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -48,6 +51,9 @@ function createApp({ verifier, checkActive, jobs = createJobs({ storage: createS
     res.json(await jobs.confirm(req.user, v.uuid(req.params.jobId, 'jobId'), v.confirmJobInput(req.body))));
   app.put('/api/onboarding/jobs/:jobId/discard', shared.requireRole('Agent'), async (req, res) =>
     res.json(await jobs.discard(req.user, v.uuid(req.params.jobId, 'jobId'), v.discardJobInput(req.body))));
+  // IDT-125: this service's audit trail, for the Admin Audit page.
+  app.get('/api/onboarding/audit-logs', shared.requireRole('Admin'), async (req, res) =>
+    res.json(await auditLogs.list(req.user, auditLogsQuery(req.query))));
 
   app.use(shared.notFoundHandler());
   app.use(shared.errorHandler());
