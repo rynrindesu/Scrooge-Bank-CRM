@@ -241,7 +241,7 @@ test("a future date on the wrong day reports both problems", () => {
 test("rejects a repeated transactionId within the file; the first occurrence is kept", () => {
     const result = validateRecords([row(1, { transactionId: ID1 }), row(2, { transactionId: ID2 }), row(3, { transactionId: ID1 })], CTX);
     assert.deepEqual(result.accepted.map((r) => r.transactionId), [ID1, ID2]);
-    assert.deepEqual(result.rejected, [{ row: 3, transactionId: ID1, reasons: ["transactionId: appears earlier in this file"] }]);
+    assert.deepEqual(result.rejected, [{ row: 3, transactionId: ID1, accountId: ACCOUNT, reasons: ["transactionId: appears earlier in this file"] }]);
 });
 
 test("repeated transactionIds are matched ignoring case", () => {
@@ -274,11 +274,26 @@ test("a rejected row records its row number and, if it is a valid UUID, its tran
     );
 });
 
+test("a rejected row records its accountId only when it is a valid UUID, lower-cased, otherwise null", () => {
+    const result = validateRecords(
+        [
+            row(1, { transactionId: ID1, accountId: ACCOUNT.toUpperCase(), amount: "bad" }),
+            row(2, { transactionId: ID2, accountId: "not-an-id", amount: "bad" }),
+            row(3, { transactionId: "00000000-0000-4000-8000-000000000003", accountId: "", amount: "bad" }),
+        ],
+        CTX,
+    );
+    assert.deepEqual(result.rejected.map(({ row: n, accountId }) => [n, accountId]), [[1, ACCOUNT], [2, null], [3, null]]);
+    // The rejection reason still tells the Admin what was wrong with the value.
+    assert.ok(result.rejected[1].reasons.includes("accountId: must be a valid UUID"));
+    assert.ok(result.rejected[2].reasons.includes("accountId: is required"));
+});
+
 test("a row with the wrong number of fields is rejected with a count, and counted as processed", () => {
     const result = validateRecords([row(1), { rowNumber: 2, fieldCount: 3, fields: null }], CTX);
     assert.equal(result.recordsProcessed, 2);
     assert.equal(result.accepted.length, 1);
-    assert.deepEqual(result.rejected, [{ row: 2, transactionId: null, reasons: ["row: expected 7 fields but found 3"] }]);
+    assert.deepEqual(result.rejected, [{ row: 2, transactionId: null, accountId: null, reasons: ["row: expected 7 fields but found 3"] }]);
 });
 
 test("processed = accepted + rejected for a mixed file", () => {

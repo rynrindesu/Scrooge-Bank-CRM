@@ -102,7 +102,7 @@ test('client GET endpoints against PostgreSQL as clients_svc', {
   });
 
   await t.test('deactivated clients are excluded from both items and totalItems', async () => {
-    await pool.query("UPDATE clients.client SET status='Deactivated' WHERE client_id = ANY($1)", [[ids[0], ids[2]]]);
+    await pool.query("UPDATE clients.client SET status='Deactivated', deactivation_reason='Test deactivation' WHERE client_id = ANY($1)", [[ids[0], ids[2]]]);
     try {
       const result = await call('/api/clients');
       assert.equal(result.status, 200);
@@ -407,9 +407,9 @@ test('account creation and listing against PostgreSQL', {
       verificationStatus: ['Pending', 'Rejected'].includes(state) ? state : 'Verified', source: 'ManualUpload'
     }));
   }
-  await pool.query("UPDATE clients.client SET status='Deactivated' WHERE client_id=$1", [ids.Deactivated]);
+  await pool.query("UPDATE clients.client SET status='Deactivated', deactivation_reason='Test deactivation' WHERE client_id=$1", [ids.Deactivated]);
   const call = await serve(t, createApp({ ...auth, db }));
-  const payload = { type: 'Savings', currency: 'SGD', branchId: 'BR-012' };
+  const payload = { type: 'Savings', currency: 'SGD', branchId: 'BR-012', initialDeposit: '1500' };
   const post = (clientId, key = randomUUID(), body = payload, token = 'agentA') => call(`/api/clients/${clientId}/accounts`, token, 'POST', {
     body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }
   });
@@ -442,6 +442,7 @@ test('account creation and listing against PostgreSQL', {
     assert.equal(result.body.status, 'Active');
     assert.equal(result.body.type, 'Savings');
     assert.equal(result.body.branchId, payload.branchId);
+    assert.equal(result.body.initialDeposit, '1500.00');
     assert.ok(Number.isFinite(Date.parse(result.body.openedAt)));
     const saved = (await pool.query('SELECT * FROM clients.account WHERE account_id=$1', [result.body.accountId])).rows[0];
     assert.equal(saved.created_by, AGENT_A);

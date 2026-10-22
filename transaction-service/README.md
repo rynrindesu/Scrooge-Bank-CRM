@@ -1,0 +1,107 @@
+# transaction-service
+
+Feature 3 (Transactions). Read APIs over the `transactions` schema, which the `crm-ingestion`
+Lambda (`lambdas/ingestion/`) fills from the daily core-banking files.
+
+Status: the Express app, auth, health check and error handling are wired with `@crm/shared`.
+Feature routes are added one at a time.
+
+## Routes
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | `/health` | public | Health check |
+| GET | `/api/admin/ingestion-batches?status=&from=&to=&page=&pageSize=` | Admin | Ingestion batch history (one batch = one ingested file), newest first |
+| GET | `/api/admin/ingestion-batches/{batchId}` | Admin | One batch with its checksum and per-record rejection reasons |
+| GET | `/api/transactions/{transactionId}` | Agent (client assigned to them) | One transaction, with its ingestion source file and ingestion time |
+| GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date |
+| GET | `/api/accounts/{accountId}/transactions?status=&transactionType=&from=&to=&page=&pageSize=` | Agent (client assigned to them) | One account's transactions, newest first by transaction date |
+| GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), or an internal service | One client's transactions across all their accounts, newest first by transaction date |
+| GET | `/api/clients/{clientId}/transactions/summary?days=&accountId=` | Agent (client assigned to them) | One client's money in and out over the last `days` Singapore days (default 30, at most 90): `totalDeposits`, `totalWithdrawals`, `netFlow` and a `daily` list with every day of the window. Completed transactions only. Service tokens are refused |
+
+Each successful read writes a `Read` entry to the audit log (who looked, and the batch ID,
+`ingestion-batches:list`, `transactions:list`, the transaction ID, the client ID or the account ID), in the same transaction as the read. Refused or failed requests write none.
+
+`/api/clients/{clientId}/transactions` is the only route that accepts service tokens (the
+interaction-service client snapshot). A service caller skips the assigned-Agent check, because the
+caller has already made it, and its read is audited under the service's client ID. Admins are refused.
+
+List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults to 20 (max 100).
+`from` and `to` take a UTC date or timestamp; a date alone covers the whole day.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/app.js` | Express app. `createApp()` wires shared middleware in the required order. Register routes here. |
+| `src/server.js` | Entry point: settings, startup table check, listen, graceful shutdown on SIGTERM |
+| `src/settings.js` | Service settings; requires `DB_SCHEMA=transactions`, and SSL with a CA bundle in production |
+| `src/routes/` | One file per feature: the handlers for its endpoints (`ingestion-batches.js`) |
+| `src/lib/pagination.js` | Validates a list request's `page`, `pageSize`, filters and `from`/`to` |
+| `src/lib/mappers.js` | Turns database rows into the API's JSON (camelCase, ISO UTC dates) |
+| `tests/*.test.js` | Unit and route tests with a fake database. No Docker, database or AWS needed. |
+| `tests/integration/` | Integration test against a throwaway local PostgreSQL in Docker (see Testing) |
+| `migrations/` | `001_create_ingestion_batch.sql`, `002_create_transaction.sql` (applied by hand as `transactions_svc`) |
+| `lambdas/ingestion/` | The ingestion Lambda (own package, own README) |
+| `Dockerfile` | Build from the **repo root**: `docker build -f transaction-service/Dockerfile -t transaction-service .` |
+
+## Run locally
+
+From the repo root, once:
+
+```bash
+npm install
+```
+
+Then:
+
+```bash
+cd transaction-service
+cp .env.example .env
+npm test
+node --env-file=.env src/server.js
+```
+
+Local Postgres needs the two migrations applied to a `transactions` schema, as the
+`transactions_svc` user (not the admin), or the startup check fails.
+
+To call the Admin endpoints you need an Admin access token (the service verifies real Cognito
+tokens). Without a token every route except `/health` returns 401. Your `.env` is never committed.
+
+## Testing
+
+From the repo root. Neither command touches AWS or costs anything.
+
+**Unit and route tests** (26 tests, under a second, no Docker):
+
+```bash
+npm test --workspace transaction-service
+```
+
+**Integration test** against a real PostgreSQL, with the real migrations and the real app:
+
+```bash
+npm run test:integration --workspace transaction-service
+```
+
+It needs Docker running. It starts its own throwaway PostgreSQL 16 container (random port on
+`127.0.0.1`, data in memory, never port 5432, no connection to any database you already run) and
+removes it afterwards. The first run downloads the `postgres:16-alpine` image. If a run is killed,
+clean up leftovers with `npm run db:clean-test --workspace @crm/ingestion`.
+
+| File | What it checks |
+|---|---|
+| `tests/pagination.test.js` | Query-string checks: defaults, limits, filters, dates |
+| `tests/ingestion-batches.test.js` | The two batch-history handlers against a fake database |
+| `tests/transactions.test.js` | The all-transactions, single-transaction, client-transactions and account-transactions handlers: shape, order, filters as parameters, access, audit |
+| `tests/client-access.test.js` | The "is this client assigned to this Agent" check, with a fake client-service |
+| `tests/app.test.js` | Access rules over HTTP: 401, 403, 404, Admin allowed |
+| `tests/integration/ingestion-batches.integration.test.js` | The real SQL: order, paging, filters, details, injection attempts, and the audit entries for reads |
+
+## Adding a route
+
+1. Put the handlers in a new file under `src/routes/` and register them in `src/app.js` before `notFoundHandler()`.
+2. Validate the query string with `parseListQuery()` and shape rows in `src/lib/mappers.js`. Pass values to SQL as parameters, never inside the SQL text.
+3. Wrap the handler in `asyncHandler()`, use `requireRole(...)`, and write an audit row with `writeAudit(tx, ...)` for reads of client data.
+4. If another service calls it with a service token, add `{ method, path }` to `serviceRoutes` in `createApp()`.
+5. Add unit tests, a case in `tests/app.test.js` for the access rules, and a line to the Routes table.

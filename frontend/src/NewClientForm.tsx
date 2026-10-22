@@ -1,47 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Checkbox, Field, Input, Panel, Select } from './ui'
+import { Button, Checkbox, Field, Input, Panel } from './ui'
+import { ClientFields, clientSections } from './ClientFields'
 import { clearCreation, pendingCreation, prepareCreation } from './api/client-creation.js'
 import * as clientApi from './api/clients.js'
 
-const options: Record<string, string[]> = {
-  identityType: ['NRIC', 'Passport'],
-  gender: ['Male', 'Female', 'Non-binary', 'Prefer not to say'],
-  employmentStatus: ['Employed', 'Self-Employed', 'Unemployed', 'Retired', 'Student'],
-  sourceOfIncome: ['Salary', 'Business Income', 'Investments', 'Pension', 'Family Support'],
-  annualIncomeBracket: ['Below SGD 30,000', 'SGD 30,000–49,999', 'SGD 50,000–74,999', 'SGD 75,000–99,999', 'SGD 100,000–149,999', 'SGD 150,000 and above']
-}
-type FieldSpec = [string, string, number, boolean?, string?]
 function readPending(agentId: string) {
   try { return pendingCreation(agentId) } catch { return { key: '', fingerprint: '' } }
 }
-const sections: { title: string; fields: FieldSpec[] }[] = [
-  { title: 'Personal information', fields: [
-    ['fullName', 'Full name', 200], ['firstName', 'First name', 50, true], ['lastName', 'Last name', 50, true],
-    ['dateOfBirth', 'Date of birth', 10, false, 'date'], ['gender', 'Gender', 30],
-    ['countryOfBirth', 'Country of birth', 100, true], ['nationality', 'Nationality', 50, true]
-  ] },
-  { title: 'Contact and address', fields: [
-    ['email', 'Email', 254, false, 'email'], ['phoneNumber', 'Phone number', 30, false, 'tel'],
-    ['address', 'Address', 100], ['city', 'City', 50], ['state', 'State', 50],
-    ['country', 'Country', 50], ['postalCode', 'Postal code', 10]
-  ] },
-  { title: 'Employment and income', fields: [
-    ['employmentStatus', 'Employment status', 30], ['occupation', 'Occupation', 50, true],
-    ['employerName', 'Employer name', 100, true], ['sourceOfIncome', 'Source of income', 30],
-    ['annualIncomeBracket', 'Annual income bracket', 50]
-  ] },
-  { title: 'Identity document', fields: [
-    ['identityType', 'Document type', 20], ['identityNumber', 'Identity number', 32],
-    ['expiryDate', 'Expiry date', 10, true, 'date']
-  ] }
-]
 
 export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
   agent: { id: string; name: string }; api?: typeof clientApi
   onCreated: (clientId: string) => void; onCancel: () => void
 }) {
   const [values, setValues] = useState<Record<string, string>>(() => ({
-    ...Object.fromEntries(sections.flatMap(section => section.fields.map(([key]) => [key, '']))),
+    ...Object.fromEntries(clientSections.flatMap(section => section.fields.map(([key]) => [key, '']))),
     identityType: 'NRIC', country: 'Singapore', city: 'Singapore', state: 'Singapore'
   }))
   const [file, setFile] = useState<File | null>(null)
@@ -54,14 +26,6 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
   const active = useRef(false)
   const sending = useRef(false)
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
-  const employed = ['Employed', 'Self-Employed'].includes(values.employmentStatus)
-
-  function required(key: string, optional = false) {
-    if (key === 'nationality') return values.identityType === 'Passport'
-    if (key === 'expiryDate') return values.identityType === 'Passport'
-    if (key === 'occupation' || key === 'employerName') return employed
-    return !optional
-  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
@@ -111,31 +75,19 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel }: {
         }}>Clear saved submission</Button>
       </div>}
       <fieldset disabled={busy} className="space-y-6">
-        {sections.map(section => <section key={section.title} className="border border-line">
-          <h2 className="font-mono text-xs uppercase tracking-wider bg-panel-2 border-b border-line px-4 py-3">{section.title}</h2>
-          <div className="grid sm:grid-cols-2 gap-4 p-4">
-            {section.fields.map(([key, label, max, optional, type]) => <div key={key}>
-              <Field label={`${label}${required(key, optional) ? ' *' : ''}`} hint={key === 'phoneNumber' ? 'Include +country code' : key === 'dateOfBirth' ? 'Age 18–100' : undefined}>
-                {options[key] ? <Select name={key} value={values[key]} required={required(key, optional)} onChange={event => { setValues(previous => ({ ...previous, [key]: event.target.value })); setReviewed(false) }}>
-                  <option value="">Select…</option>{options[key].map(value => <option key={value}>{value}</option>)}
-                </Select> : <Input name={key} type={type || 'text'} value={values[key]} maxLength={max} required={required(key, optional)} aria-invalid={details.some(detail => detail.field === key)}
-                  onChange={event => { setValues(previous => ({ ...previous, [key]: event.target.value })); setReviewed(false) }} />}
-              </Field>
-              {details.filter(detail => detail.field === key).map(detail => <p key={detail.issue} className="text-xs text-danger mt-1">{detail.issue}</p>)}
-            </div>)}
-            {section.title === 'Identity document' && <div className="sm:col-span-2 space-y-2">
-              <Field label="Document file *" hint="JPEG, PNG or PDF · up to 5 MB">
-                <Input type="file" name="document" required accept="image/jpeg,image/png,application/pdf" onChange={event => {
-                  const selected = event.target.files?.[0] || null
-                  setFile(selected)
-                  setReviewed(false)
-                }} />
-              </Field>
-              {file && <p className="text-xs text-fg-dim">Selected: {file.name}</p>}
-              {details.filter(detail => detail.field === 'document').map(detail => <p key={detail.issue} className="text-xs text-danger">{detail.issue}</p>)}
-            </div>}
-          </div>
-        </section>)}
+        <ClientFields values={values} details={details}
+          onChange={(key, value) => { setValues(previous => ({ ...previous, [key]: value })); setReviewed(false) }}
+          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 space-y-2">
+            <Field label="Document file *" hint="JPEG, PNG or PDF · up to 5 MB">
+              <Input type="file" name="document" required accept="image/jpeg,image/png,application/pdf" onChange={event => {
+                const selected = event.target.files?.[0] || null
+                setFile(selected)
+                setReviewed(false)
+              }} />
+            </Field>
+            {file && <p className="text-xs text-fg-dim">Selected: {file.name}</p>}
+            {details.filter(detail => detail.field === 'document').map(detail => <p key={detail.issue} className="text-xs text-danger">{detail.issue}</p>)}
+          </div>} />
         <label className="flex gap-3 items-start text-sm"><Checkbox required checked={reviewed} onChange={event => setReviewed(event.target.checked)} />I have reviewed the client details against the identity document and confirm they are correct. This will mark the client as Verified.</label>
       </fieldset>
       {error && <div role="alert" className="text-sm text-danger border border-danger/40 p-3">{error}</div>}
