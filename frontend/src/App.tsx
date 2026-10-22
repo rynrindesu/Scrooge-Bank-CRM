@@ -82,6 +82,7 @@ function Login({ theme, toggle, pending = false, error = '', notice = '' }: { th
           <Button variant="primary" className="w-full" disabled={pending || busy} onClick={startLogin}>
             {pending ? 'Verifying…' : busy ? 'Opening sign-in…' : 'Sign in with Cognito'}
           </Button>
+          {(pending || busy) && <p role="status" className="mt-4 text-sm text-fg-dim flex items-center gap-2"><span aria-hidden="true" className="inline-block h-3 w-3 border-2 border-current border-r-transparent rounded-full animate-spin" />Connecting—this may take a moment.</p>}
           {!pending && <p className="mt-4 text-xs text-fg-dim">Forgot your password? Open sign-in, then choose “Forgot your password?” to receive an email recovery code.</p>}
           <div className="mt-6 lg:hidden flex justify-end">
             <ThemeToggle theme={theme} toggle={toggle} />

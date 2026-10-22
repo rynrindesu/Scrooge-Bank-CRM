@@ -17,6 +17,9 @@ cannot migrate or modify audit history. Migration credentials live separately in
 
 ## Read the code in this order
 
+See [Aurora auto-pause](AURORA-AUTO-PAUSE.md) for queue-driven background work,
+maintenance frequency, connection deadlines and deployment verification.
+
 1. `src/server.js`: starts the service and background jobs.
 2. `src/app.js`: connects URL routes, authentication and handlers.
 3. `src/users.js`: user-management rules and database changes.
@@ -151,7 +154,7 @@ npm test --workspace user-service
 
 Expect 200 with `{"status":"ok"}` for health and 401 for unauthenticated users. Health is a process check, as specified; it is not proof that Cognito or audit import is healthy.
 
-Leave `WORKER_ENABLED=true`. It runs the recoverable identity jobs. Leave `CLOUDTRAIL_AUDIT_ENABLED=true` for authentication audit collection. If temporarily disabling the importer locally because your profile lacks CloudTrail permission, hosted-login failure auditing is not complete.
+Leave `WORKER_ENABLED=true`. It runs recoverable identity jobs and the event/maintenance queues; see [Aurora auto-pause](AURORA-AUTO-PAUSE.md). Leave `CLOUDTRAIL_AUDIT_ENABLED=true` for authentication audit collection. If temporarily disabling the importer locally because your profile lacks CloudTrail permission, hosted-login failure auditing is not complete.
 
 ## API contract
 
@@ -254,7 +257,7 @@ Continue acceptance against local PostgreSQL plus the development Cognito pool:
 5. Name updates produce before/after audit rows in the same transaction. Own role/status updates fail.
 6. Missing disable reason fails; disabling Root fails; disabling an owned Agent retains the user and rejects their existing token. Check the other services' 30-second cache behavior.
 7. Password change/reset succeeds without any password/code/token in SQL audit rows or application logs. Reuse and expiry of reset codes fail. Test logout against an already-issued token.
-8. Generate a failed password attempt and failed TOTP attempt in hosted login. Confirm the source CloudTrail event and its imported `users.audit_log` row. Verify eventual success and recovery events too. The importer polls every minute and leaves a five-minute delivery buffer.
+8. Generate a failed password attempt and failed TOTP attempt in hosted login. Confirm the source CloudTrail event and its imported `users.audit_log` row. Verify eventual success and recovery events too. The event queue handles delivered observations; shared daily history catch-up leaves a five-minute delivery buffer. Verify both routes using [the Aurora acceptance checks](AURORA-AUTO-PAUSE.md).
 9. Force a Cognito permission/network failure after job reservation; confirm the pending job survives restart and does not create duplicate accounts on retry. Check `identity_job.last_error` for pending jobs; an actor disabled before provisioning completes must not have their job silently authorized by another user.
 10. Run the shared authentication matrix with real expired, altered, wrong-client and ID tokens; fake-verifier unit tests are not a substitute for that integration check.
 
