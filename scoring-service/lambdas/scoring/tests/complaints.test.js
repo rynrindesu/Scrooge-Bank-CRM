@@ -114,29 +114,29 @@ test("api: missing or invalid settings fail at start-up", () => {
     assert.throws(() => createComplaintSource({ mode: "api", logger: silent, api: { env, logger: silent } }), isKind("config"));
 });
 
-test("api: one POST with the client IDs and the same 90-day Singapore window as the features", async () => {
-    const { get, calls } = apiWith(() => ({ counts: [{ clientId: C1, complaintCount: 2 }] }));
+test("api: one POST with the client IDs and the start of the features' 90-day Singapore window", async () => {
+    const { get, calls } = apiWith(() => ({ items: [{ clientId: C1, complaintCount: 2 }] }));
     const counts = await get([C1, C2, C2], { asOfDate: "2026-10-15" });
     assert.deepEqual(counts, { [C1]: 2, [C2]: 0 });
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, "https://api.example.test/interaction/api/complaints/counts");
+    assert.equal(calls[0].url, "https://api.example.test/interaction/api/interactions/complaint-counts");
     assert.equal(calls[0].options.method, "POST");
     assert.deepEqual(calls[0].options.body, {
+        since: "2026-07-16T16:00:00.000Z",
         clientIds: [C1, C2],
-        from: "2026-07-16T16:00:00.000Z",
-        to: "2026-10-14T16:00:00.000Z",
     });
 });
 
 test("api: no clients, no request", async () => {
-    const { get, calls } = apiWith(() => ({ counts: [] }));
+    const { get, calls } = apiWith(() => ({ items: [] }));
     assert.deepEqual(await get([], { asOfDate: "2026-10-15" }), {});
     assert.equal(calls.length, 0);
 });
 
-test("api: large lists are sent in batches", async () => {
+test("api: lists are sent in batches of at most 100, the endpoint's limit", async () => {
+    assert.equal(BATCH_SIZE, 100);
     const ids = Array.from({ length: BATCH_SIZE + 3 }, (_, i) => `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`);
-    const { get, calls } = apiWith((body) => ({ counts: body.clientIds.map((clientId) => ({ clientId, complaintCount: 1 })) }));
+    const { get, calls } = apiWith((body) => ({ items: body.clientIds.map((clientId) => ({ clientId, complaintCount: 1 })) }));
     const counts = await get(ids, { asOfDate: "2026-10-15" });
     assert.equal(calls.length, 2);
     assert.deepEqual(calls.map((c) => c.options.body.clientIds.length), [BATCH_SIZE, 3]);
@@ -145,12 +145,12 @@ test("api: large lists are sent in batches", async () => {
 });
 
 test("api: counts for clients that weren't asked about are ignored", async () => {
-    const { get } = apiWith(() => ({ counts: [{ clientId: C3, complaintCount: 9 }] }));
+    const { get } = apiWith(() => ({ items: [{ clientId: C3, complaintCount: 9 }] }));
     assert.deepEqual(await get([C1], { asOfDate: "2026-10-15" }), { [C1]: 0 });
 });
 
 test("api: asOfDate is required", async () => {
-    const { get } = apiWith(() => ({ counts: [] }));
+    const { get } = apiWith(() => ({ items: [] }));
     await assert.rejects(() => get([C1]), isKind("invalid_request"));
     await assert.rejects(() => get([C1], { asOfDate: "15/10/2026" }), isKind("invalid_request"));
 });
@@ -165,9 +165,15 @@ test("api: an unreachable service is 'unavailable'", async () => {
 });
 
 test("api: a malformed response is rejected", async () => {
-    for (const body of [null, {}, { counts: "x" }, { counts: [{ clientId: C1, complaintCount: -2 }] }, { counts: [{ clientId: "x", complaintCount: 1 }] }]) {
+    for (const body of [null, {}, { items: "x" }, { counts: [] }, { items: [{ clientId: C1, complaintCount: -2 }] }, { items: [{ clientId: "x", complaintCount: 1 }] }]) {
         assert.throws(() => parseCountsResponse(body), isKind("invalid_response"), JSON.stringify(body));
         const { get } = apiWith(() => body);
         await assert.rejects(() => get([C1], { asOfDate: "2026-10-15" }), isKind("invalid_response"));
     }
+});
+
+test("api: client IDs must be UUIDs, since interaction-service casts them to uuid[]", async () => {
+    const { get, calls } = apiWith(() => ({ items: [] }));
+    await assert.rejects(() => get([C1, "not-a-uuid"], { asOfDate: "2026-10-15" }), isKind("invalid_request"));
+    assert.equal(calls.length, 0);
 });

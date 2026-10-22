@@ -3,15 +3,18 @@
 /**
  * Complaint counts from interaction-service (COMPLAINT_SOURCE=api).
  *
- * Request (one per batch of up to BATCH_SIZE clients):
- *   POST {INTERACTION_SERVICE_URL}/api/complaints/counts
- *   Body: { clientIds: [...], from: "<ISO>", to: "<ISO>" }
+ * Request (one per batch of up to BATCH_SIZE clients; interaction-service rejects more than 100):
+ *   POST {INTERACTION_SERVICE_URL}/api/interactions/complaint-counts
+ *   Body: { since: "<ISO>", clientIds: [...] }
+ * Response:
+ *   { items: [{ clientId, complaintCount }] }   (clients with no complaints are left out)
  *
- * from/to are the same 90-day window computeFeatures() uses: 00:00 Singapore time 90 days before
- * asOfDate, up to but not including 00:00 on asOfDate.
+ * since is the start of the same 90-day window computeFeatures() uses: 00:00 Singapore time 90 days
+ * before asOfDate. The endpoint has no end date, so complaints logged after 00:00 on asOfDate are
+ * counted too. For the nightly run (asOfDate = today) that is at most a couple of hours.
  *
- * Interaction-service doesn't exist yet, so this contract is a proposal. If it ends up different,
- * change buildRequest() and parseCountsResponse() only.
+ * Contract: interaction-service app.js, POST /api/interactions/complaint-counts (IDT-82/85). If it
+ * changes, change BATCH_SIZE, buildRequest() and parseCountsResponse() only.
  */
 
 const { callService: sharedCallService } = require("@crm/shared/http-client");
@@ -22,21 +25,20 @@ const { normaliseClientIds } = require("./validate");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_REPORTED_PROBLEMS = 20;
-const BATCH_SIZE = 500;
+const BATCH_SIZE = 100; // interaction-service returns 400 for more than 100 clientIds
 const REQUIRED_SETTINGS = ["INTERACTION_SERVICE_URL", "COGNITO_TOKEN_URL", "SERVICE_CLIENT_SECRET_ARN"];
 
 /** The request body for one batch. */
 function buildRequest(clientIds, asOfDate) {
     return {
+        since: new Date(sgtMidnight(asOfDate, -WINDOW_DAYS)).toISOString(),
         clientIds,
-        from: new Date(sgtMidnight(asOfDate, -WINDOW_DAYS)).toISOString(),
-        to: new Date(sgtMidnight(asOfDate)).toISOString(),
     };
 }
 
 /**
- * Expected response: { counts: [{ clientId, complaintCount }] }. Clients with no complaints may be
- * left out. Returns Map clientId -> count.
+ * Expected response: { items: [{ clientId, complaintCount }] }. Clients with no complaints are left
+ * out. Returns Map clientId -> count.
  */
 function parseCountsResponse(body) {
     const problems = [];
@@ -52,13 +54,13 @@ function parseCountsResponse(body) {
         );
     };
 
-    if (body === null || typeof body !== "object" || !Array.isArray(body.counts)) {
-        report(null, "counts", "must be a list in the response body");
+    if (body === null || typeof body !== "object" || !Array.isArray(body.items)) {
+        report(null, "items", "must be a list in the response body");
         fail();
     }
 
     const counts = new Map();
-    body.counts.forEach((entry, index) => {
+    body.items.forEach((entry, index) => {
         if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
             report(index, "(entry)", "must be an object");
             return;
@@ -114,6 +116,13 @@ function createApiSource({ env = process.env, callService = sharedCallService, l
 
     return async function getComplaintCounts(clientIds, { asOfDate } = {}) {
         const requested = normaliseClientIds(clientIds);
+        // interaction-service casts clientIds to uuid[], so a non-UUID would fail the whole batch there.
+        const notUuid = requested.findIndex((id) => !UUID.test(id));
+        if (notUuid !== -1) {
+            throw new ComplaintSourceError("invalid_request", "Every client ID must be a UUID", undefined, [
+                { index: notUuid, field: "clientIds", issue: "must be a UUID" },
+            ]);
+        }
         if (typeof asOfDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(asOfDate)) {
             throw new ComplaintSourceError("invalid_request", 'asOfDate must be a "YYYY-MM-DD" date', undefined, [
                 { index: null, field: "asOfDate", issue: "must be YYYY-MM-DD" },
@@ -126,7 +135,7 @@ function createApiSource({ env = process.env, callService = sharedCallService, l
 
             let response;
             try {
-                response = await callService(`${baseUrl}/api/complaints/counts`, {
+                response = await callService(`${baseUrl}/api/interactions/complaint-counts`, {
                     method: "POST",
                     body: buildRequest(batch, asOfDate),
                 });

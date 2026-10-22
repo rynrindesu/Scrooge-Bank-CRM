@@ -58,7 +58,7 @@ What is in place:
 - `computeFeatures(transactions, activeAccountIds, complaintCount, asOfDate)` takes the count and returns it as `complaint_count_90d`. Scoring ignores it, because it isn't in the model's `features`.
 - `getComplaintCounts(clientIds, { asOfDate })` in `../lambdas/scoring/src/complaints/` returns `{ clientId: count }`, with 0 for clients with no complaints. `COMPLAINT_SOURCE` picks the source:
   - `stub` reads `../lambdas/scoring/fixtures/complaint-counts.json` (or `COMPLAINTS_FIXTURE_PATH`): synthetic counts for the mock bank's 20 clients.
-  - `api` calls interaction-service with `callService()`: `POST {INTERACTION_SERVICE_URL}/api/complaints/counts` with `{ clientIds, from, to }`, the same 90-day window as the other features. This contract is a proposal until interaction-service exists; only `buildRequest()` and `parseCountsResponse()` change if it differs.
+  - `api` calls interaction-service with `callService()`: `POST {INTERACTION_SERVICE_URL}/api/interactions/complaint-counts` with `{ since, clientIds }` (up to 100 per request), where `since` is the start of the same 90-day window as the other features. It returns `{ items: [{ clientId, complaintCount }] }`. The endpoint has no end date, so complaints after 00:00 on the scoring date are counted too (at most a couple of hours for the nightly run).
 - `build-dataset.js` passes 0, since the simulation has no complaints.
 
 To start using complaints: give `simulate.py` complaint histories (or use real ones), pass them in `build-dataset.js`, add `COMPLAINT_FEATURE` to `FEATURES` in `features.js` and in `train.py`, retrain, and bump to `churn-lr-v2`. `score.js` already has the label "Recent complaints".
