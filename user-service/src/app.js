@@ -12,6 +12,9 @@ function createApp({db=shared,identity,config,verifier}={}) {
   const users = createUsers(db), jobs = createJobs(db,identity), auth = createAuth(db,identity,users,config);
   const app = express();
   app.disable('x-powered-by');
+  // Only trust the configured ALB subnets; walk X-Forwarded-For from the right.
+  // Empty locally means client-supplied forwarding headers remain untrusted.
+  app.set('trust proxy', config.trustedProxyCidrs || []);
   app.use(shared.cors());
   app.use(shared.requestId());
   app.use((req,res,next) => { res.set('Cache-Control','no-store'); next(); });
@@ -38,7 +41,7 @@ function createApp({db=shared,identity,config,verifier}={}) {
     }
   }));
   app.post('/api/auth/logout',shared.requireRole('Admin','Agent'),async (req,res) => res.json(await auth.logout(req.user)));
-  app.get('/api/audit',shared.requireRole('Admin'),async (req,res) =>
+  app.get('/api/user-audit',shared.requireRole('Admin'),async (req,res) =>
     res.json(await createAudit(db).list(req.user,req.query)));
   app.put('/api/users/me/password',shared.requireRole('Admin','Agent'),async (req,res) =>
     res.json(await auth.change(req.user,req.headers.authorization.trim().split(/\s+/)[1],req.body)));

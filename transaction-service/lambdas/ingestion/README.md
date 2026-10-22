@@ -113,7 +113,7 @@ transaction-service/
     │   ├── logger.js                the shared JSON logger, set up for this Lambda
     │   ├── sftp/
     │   │   ├── index.js             credentials, connect, list and download files
-    │   │   └── files.js             keeps transactions_YYYYMMDD.csv names and sorts them oldest first
+    │   │   └── files.js             keeps transactions_YYYYMMDD.csv names oldest first, and picks out the unsupported ones
     │   ├── transaction-file/
     │   │   ├── index.js             reads one downloaded file: checksum, parse, row checks
     │   │   ├── csv.js               parses the CSV and checks the header

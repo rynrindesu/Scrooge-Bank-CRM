@@ -1,0 +1,193 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  crm-mock-core-banking (IDT-105): the mock core-banking system, external to the CRM. One t3.micro
+  (Amazon Linux 2023) in a public subnet with a fixed Elastic IP serves a daily transaction file over
+  SFTP to the crm-ingestion Lambda, which connects through the two NAT Gateways using the crm/sftp
+  secret. Admin access is Session Manager only (no key pair). Needs crm-network and crm-iam, and the
+  scripts uploaded to s3://crm-deploy-<accountId>/mock-core-banking/. Deploy steps: mock-core-banking/README.md.
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Default: crm-network
+    Description: Section 1 stack. Reads <NetworkStackName>-VpcId, -PublicSubnetA, -NatEipA and -NatEipB.
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: Amazon Linux 2023 (resolved at deploy time).
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small]
+
+Resources:
+  # ---------- Fixed public address ----------
+  MockBankEip:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - { Key: Name, Value: crm-mock-core-banking }
+        - { Key: project, Value: crm }
+
+  # ---------- SFTP credentials the ingestion Lambda reads ----------
+  # Alphanumeric only: the password goes through chpasswd (which splits on ':') in setup.sh.
+  SftpSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: crm/sftp
+      Description: Mock core-banking SFTP login for the crm-ingestion Lambda (host, port, username, password).
+      GenerateSecretString:
+        SecretStringTemplate: !Sub '{"host":"${MockBankEip}","port":22,"username":"crmfeed"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+      Tags:
+        - { Key: project, Value: crm }
+
+  # ---------- Network access: SFTP from the CRM's NAT Gateways only ----------
+  MockBankSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: crm-mock-core-banking
+      GroupDescription: Mock core-banking server. Port 22 only from the CRM NAT Gateways.
+      VpcId:
+        Fn::ImportValue: !Sub '${NetworkStackName}-VpcId'
+      SecurityGroupIngress:
+        - Description: SFTP from NAT Gateway A (crm-ingestion Lambda)
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Join ['', [{ 'Fn::ImportValue': !Sub '${NetworkStackName}-NatEipA' }, '/32']]
+        - Description: SFTP from NAT Gateway B (crm-ingestion Lambda)
+          IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Join ['', [{ 'Fn::ImportValue': !Sub '${NetworkStackName}-NatEipB' }, '/32']]
+      SecurityGroupEgress:
+        - Description: HTTPS for dnf, S3, Secrets Manager and Session Manager
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - { Key: project, Value: crm }
+
+  # ---------- Instance role ----------
+  # No RoleName (CloudFormation names it crm-mock-core-banking-...) and the team's permissions
+  # boundary: both are required for crm-cfn-deploy to create it.
+  MockBankRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: mock-bank-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadSftpSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref SftpSecret
+              - Sid: ReadScripts
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::crm-deploy-${AWS::AccountId}/mock-core-banking/*'
+              - Sid: ListScripts
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::crm-deploy-${AWS::AccountId}'
+                Condition:
+                  StringLike:
+                    s3:prefix: ['mock-core-banking/*']
+      Tags:
+        - { Key: project, Value: crm }
+
+  MockBankInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref MockBankRole]
+
+  # ---------- Server ----------
+  # A launch template, because IMDSv2 (HttpTokens: required) is set there.
+  MockBankLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpTokens: required
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 1
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeType: gp3
+              VolumeSize: 8
+              Encrypted: true
+              DeleteOnTermination: true
+
+  # The Elastic IP goes on the network interface before the instance exists, so the server has its
+  # final address from first boot (no address change while UserData is downloading).
+  MockBankNetworkInterface:
+    Type: AWS::EC2::NetworkInterface
+    Properties:
+      Description: crm-mock-core-banking
+      SubnetId:
+        Fn::ImportValue: !Sub '${NetworkStackName}-PublicSubnetA'
+      GroupSet: [!Ref MockBankSecurityGroup]
+      Tags:
+        - { Key: Name, Value: crm-mock-core-banking }
+        - { Key: project, Value: crm }
+
+  MockBankEipAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt MockBankEip.AllocationId
+      NetworkInterfaceId: !Ref MockBankNetworkInterface
+
+  MockBankInstance:
+    Type: AWS::EC2::Instance
+    DependsOn: MockBankEipAssociation
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          NetworkInterfaceId: !Ref MockBankNetworkInterface
+      IamInstanceProfile: !Ref MockBankInstanceProfile
+      LaunchTemplate:
+        LaunchTemplateId: !Ref MockBankLaunchTemplate
+        Version: !GetAtt MockBankLaunchTemplate.LatestVersionNumber
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Output: /var/log/cloud-init-output.log
+          set -euo pipefail
+          aws s3 cp --recursive --only-show-errors --region ${AWS::Region} \
+            s3://crm-deploy-${AWS::AccountId}/mock-core-banking/ /opt/mock-core-banking/ \
+            --exclude "*" --include "setup/*" --include "generate-transactions/*" --include "fixtures/accounts.json"
+          bash /opt/mock-core-banking/setup/setup.sh '${SftpSecret}' '${AWS::Region}'
+      Tags:
+        - { Key: Name, Value: crm-mock-core-banking }
+        - { Key: project, Value: crm }
+
+Outputs:
+  PublicIp:
+    Description: The SFTP host (also the "host" field of crm/sftp).
+    Value: !Ref MockBankEip
+    Export: { Name: !Sub '${AWS::StackName}-PublicIp' }
+  SftpSecretArn:
+    Description: For the crm-ingestion stack (SFTP_SECRET_ARN, and its secretsmanager:GetSecretValue policy).
+    Value: !Ref SftpSecret
+    Export: { Name: !Sub '${AWS::StackName}-SftpSecretArn' }
+  InstanceId:
+    Description: For Session Manager (aws ssm start-session --target <InstanceId>).
+    Value: !Ref MockBankInstance

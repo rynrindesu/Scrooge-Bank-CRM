@@ -58,11 +58,18 @@ const {
     findIngestedBatch,
     buildBatchSummary,
     buildFailedSummary,
+    buildUnsupportedFileSummary,
+    findFailedBatchByMessage,
+    databaseFailureMessage,
     safeFailureMessage,
 } = require("./db/ingestion-batch");
 const { logger: defaultLogger } = require("./logger");
 
 const MAX_LOGGED_FILE_NAMES = 20;
+
+// At most this many new unsupported files are recorded in one run, so a folder full of stray files cannot
+// flood the batch history. The rest are recorded by later runs.
+const MAX_UNSUPPORTED_PER_RUN = 50;
 
 /**
  * Dependencies are passed in so tests can replace the SFTP connection, the account lookup, the
@@ -74,6 +81,7 @@ const MAX_LOGGED_FILE_NAMES = 20;
  *           lookupAccounts?: (accountIds: string[]) => Promise<object>,
  *           findExistingIds?: (transactionIds: string[]) => Promise<Set<string>>,
  *           findBatchByChecksum?: (checksum: string) => Promise<{ batchId: string }|null>,
+ *           findBatchByMessage?: (message: string) => Promise<{ batchId: string }|null>,
  *           rawStore?: { putRawFile: (file: { fileName: string, content: Buffer }) => Promise<{ key: string }> },
  *           saveBatch?: Function,
  *           now?: () => Date, logger?: object }} deps
@@ -84,6 +92,7 @@ function createProcessMessage({
     lookupAccounts,
     findExistingIds = findExistingTransactionIds,
     findBatchByChecksum = findIngestedBatch,
+    findBatchByMessage = findFailedBatchByMessage,
     rawStore,
     saveBatch = saveIngestionBatch,
     now = () => new Date(),
@@ -167,6 +176,57 @@ function createProcessMessage({
             }
         }
 
+        /**
+         * Records each file in /outbound/ that is not a transaction file (wrong name or format) as a Failed batch,
+         * once: a file recorded by an earlier run is recognised by its message and skipped. Nothing is downloaded.
+         *
+         * This never stops the run and never throws. An unsupported file is not a system failure, and it must not
+         * keep the supported files from being ingested or make SQS retry the message.
+         */
+        async function recordUnsupportedFiles(sftp) {
+            let unsupported;
+            try {
+                unsupported = await sftp.listUnsupportedFiles();
+            } catch (err) {
+                logger.warn("Unsupported files could not be listed", {
+                    errorName: err && err.name,
+                    errorKind: err && err.kind,
+                });
+                return;
+            }
+            if (unsupported.length === 0) return;
+
+            let recorded = 0;
+            let deferred = 0;
+            for (const file of unsupported) {
+                const summary = buildUnsupportedFileSummary(file.name);
+                try {
+                    if (await findBatchByMessage(summary.errorMessage)) continue; // recorded by an earlier run
+                    if (recorded >= MAX_UNSUPPORTED_PER_RUN) {
+                        deferred += 1;
+                        continue;
+                    }
+                    const at = now();
+                    const saved = await saveBatch({
+                        summary,
+                        checksum: null,
+                        sourceFile: null,
+                        ...who,
+                        startTime: at,
+                        endTime: at,
+                    });
+                    recorded += 1;
+                    logger.warn("Unsupported file recorded", { batchId: saved.batchId, reason: summary.errorMessage });
+                } catch (err) {
+                    logger.warn("An unsupported file could not be recorded", {
+                        errorName: err && err.name,
+                        errorCode: err && err.code,
+                    });
+                }
+            }
+            if (deferred > 0) logger.warn("More unsupported files than one run records", { deferredCount: deferred });
+        }
+
         /** Process one file. Returns true to go on to the next file, false after a system failure. */
         async function processFile(file, sftp, lookup, store) {
             // The SFTP listing only returns valid transactions_YYYYMMDD.csv names, so this does not happen. If a
@@ -200,7 +260,11 @@ function createProcessMessage({
                     stage: "checksum",
                     startTime,
                     checksum,
-                    fallback: "The file could not be checked against earlier batches because of a system error",
+                    fallback: databaseFailureMessage(
+                        err,
+                        "checking whether the file was already ingested",
+                        "The file could not be checked against earlier batches because of a system error",
+                    ),
                 });
                 return false;
             }
@@ -249,7 +313,11 @@ function createProcessMessage({
                         startTime,
                         checksum,
                         sourceFile,
-                        fallback: "The file could not be checked because of a system error",
+                        fallback: databaseFailureMessage(
+                            err,
+                            "checking the file's transactions",
+                            "The file could not be checked because of a system error",
+                        ),
                     });
                     return false;
                 }
@@ -279,7 +347,11 @@ function createProcessMessage({
                     startTime,
                     checksum,
                     sourceFile,
-                    fallback: "The transactions could not be saved because of a system error",
+                    fallback: databaseFailureMessage(
+                        err,
+                        "saving the transactions",
+                        "The transactions could not be saved because of a system error",
+                    ),
                 });
                 return false;
             }
@@ -306,6 +378,9 @@ function createProcessMessage({
             }
 
             logger.info("Transaction files found", { fileCount: files.length });
+
+            // Before the supported files, so an unsupported file is on record even if a system failure stops the run.
+            await recordUnsupportedFiles(sftp);
 
             for (let index = 0; index < files.length; index += 1) {
                 const keepGoing = await processFile(files[index], sftp, lookup, store);

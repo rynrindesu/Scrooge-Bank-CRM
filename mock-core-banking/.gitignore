@@ -1,0 +1,4 @@
+# Files the generator writes locally (served by the sftp service in the root docker-compose.yml)
+local-outbound/*
+!local-outbound/.gitkeep
+__pycache__/
