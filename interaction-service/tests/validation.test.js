@@ -46,14 +46,17 @@ test('only a resolved complaint can resume investigation', () => {
 test('system task validation requires the assigned agent and due date', () => {
   assert.equal(validateTask({ clientId: 'client', assignedAgentId: 'agent', dueDate: '2030-01-01', priority: 'High' }).length, 0);
   assert.equal(validateTask({ clientId: 'client', priority: 'High' }).length, 2);
+  assert.equal(validateTask({ clientId: 'client', assignedAgentId: 'agent', dueDate: '2030-02-30', priority: 'High' }).some(issue => issue.field === 'dueDate'), true);
+  assert.equal(validateTask({ clientId: 'client', assignedAgentId: 'agent', dueDate: '2030-13-01', priority: 'High' }).some(issue => issue.field === 'dueDate'), true);
 });
 
 test('interaction follow-up task notes identify their source interaction', () => {
   assert.equal(interactionTaskNotes({ interaction_id: 'interaction-1', type: 'Complaint', notes: '  Fee   dispute  ' }), 'Complaint · interaction-1: Fee dispute');
 });
 
-test('completing a complaint task resolves its interaction outcome but leaves complaint stage separate', () => {
+test('task completion cascades to unresolved linked interactions, including complaint closure', () => {
   assert.equal(shouldResolveOnTaskCompletion({ type: 'Complaint', outcome: 'Follow-up Required', complaint_status: 'Investigating' }), true);
+  assert.equal(shouldResolveOnTaskCompletion({ type: 'Complaint', outcome: 'Resolved', complaint_status: 'Closed' }), false);
   assert.equal(shouldResolveOnTaskCompletion({ type: 'Call', outcome: 'Resolved' }), false);
   assert.equal(shouldResolveOnTaskCompletion(null), false);
 });

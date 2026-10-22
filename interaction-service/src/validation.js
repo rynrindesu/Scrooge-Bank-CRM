@@ -32,10 +32,14 @@ function validateInteraction(body) {
 }
 
 function validateTask(body) {
+  const parsedDate = typeof body.dueDate === 'string' ? new Date(`${body.dueDate}T00:00:00.000Z`) : null;
+  const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate || '')
+    && Number.isFinite(parsedDate?.getTime())
+    && parsedDate.toISOString().slice(0, 10) === body.dueDate;
   return issues(
     !body.clientId && { field: 'clientId', issue: 'is required' },
     !body.assignedAgentId && { field: 'assignedAgentId', issue: 'is required' },
-    !body.dueDate && { field: 'dueDate', issue: 'is required' },
+    !dueDate && { field: 'dueDate', issue: 'must be a valid YYYY-MM-DD date' },
     !PRIORITIES.has(body.priority) && { field: 'priority', issue: 'must be Low, Med or High' },
     body.status !== undefined && !TASK_STATUSES.has(body.status) && { field: 'status', issue: 'is invalid' },
   );
