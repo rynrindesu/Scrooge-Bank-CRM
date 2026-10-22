@@ -23,6 +23,10 @@ export function nextComplaintStatus(status) {
     return COMPLAINT_STATUSES[index + 1] ?? null;
 }
 
+export function resumeInvestigationStatus(status) {
+    return status === 'Resolved' ? 'Investigating' : null;
+}
+
 export function completeLinkedTasksOnComplaintClose(tasks, interactionId, nextStatus, completedAt) {
     if (nextStatus !== 'Closed') return { tasks, completedTaskIds: [] };
     const completedTaskIds = [];

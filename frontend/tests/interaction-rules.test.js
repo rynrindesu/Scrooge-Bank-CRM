@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask, nextComplaintStatus, shouldResolveLinkedInteraction } from '../src/interaction-rules.js';
+import { completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction } from '../src/interaction-rules.js';
 import { normalizeLegacyInteraction } from '../src/interaction-rules.js';
 
 test('follow-up tasks are created for required follow-ups and unresolved complaints', () => {
@@ -25,6 +25,12 @@ test('complaint lifecycle advances one valid stage and closes permanently', () =
     assert.equal(nextComplaintStatus('Resolved'), 'Closed');
     assert.equal(nextComplaintStatus('Closed'), null);
     assert.equal(nextComplaintStatus('Invalid'), null);
+});
+
+test('only a resolved complaint can resume investigation', () => {
+    assert.equal(resumeInvestigationStatus('Resolved'), 'Investigating');
+    assert.equal(resumeInvestigationStatus('Closed'), null);
+    assert.equal(resumeInvestigationStatus('Investigating'), null);
 });
 
 test('closing a complaint completes its linked open task only', () => {

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useMemo, useReducer } from 'react'
 import * as auth from './api/users.js'
 import { canViewClient, scopeClientState } from './client-access.js'
-import { COMPLAINT_STATUSES as INTERACTION_COMPLAINT_STATUSES, completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask as interactionNeedsFollowUpTask, nextComplaintStatus, shouldResolveLinkedInteraction } from './interaction-rules.js'
+import { COMPLAINT_STATUSES as INTERACTION_COMPLAINT_STATUSES, completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask as interactionNeedsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction } from './interaction-rules.js'
 import { normalizeLegacyInteraction } from './interaction-rules.js';
 
 /* ------------------------------------------------------------------ *
@@ -104,7 +104,7 @@ export interface Interaction {
   channel: 'Phone' | 'Email' | 'In-Person' | 'Video Call'
   notes: string
   outcome: 'Resolved' | 'Follow-up Required' | 'Escalated'
-  complaintStatus?: ComplaintStatus // only for type = Complaint; must be moved forward explicitly
+  complaintStatus?: ComplaintStatus // only for type = Complaint; reopen is allowed from Resolved
   goalId?: string | null // set when type = Goal Discussion
   createdAt: string
 }
@@ -766,8 +766,9 @@ interface Store {
   requestCaseSummary: (clientId: string, opts?: { force?: boolean; trigger?: string }) => void
 
   logInteraction: (i: Omit<Interaction, 'id' | 'createdAt' | 'agentId'>, goal?: GoalDiscussionInput) => void
-  // Complaint lifecycle: Open → Investigating → Resolved → Closed (one step forward at a time)
+  // Resolved complaints can resume investigation; Closed complaints require a new interaction
   advanceComplaintStatus: (interactionId: string) => ComplaintStatus | null
+  resumeInvestigation: (interactionId: string) => ComplaintStatus | null
   createTask: (task: { clientId: string; dueDate: string; priority: Task['priority']; notes: string }) => string | null
   setTaskStatus: (id: string, status: Task['status']) => void
   // Completes a task; when an interaction is supplied it is logged and linked to the task first
@@ -1565,6 +1566,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           const task = currentState.tasks.find((item) => item.id === taskId)
           if (task) log({ action: 'TASK_STATUS_CHANGED', category: 'TASK', target: taskId, before: `status=${task.status}`, after: 'status=Done', detail: `completed automatically when complaint ${interactionId} was closed` })
         }
+        return next
+      },
+      resumeInvestigation: (interactionId) => {
+        const currentState = stateRef.current
+        const interaction = currentState.interactions.find((x) => x.id === interactionId)
+        if (!interaction || interaction.type !== 'Complaint') return null
+        const current = interaction.complaintStatus ?? 'Open'
+        const next = resumeInvestigationStatus(current) as ComplaintStatus | null
+        if (!next) return null
+        dispatch({ t: 'mutate', fn: (s) => ({
+          interactions: s.interactions.map((x) => (x.id === interactionId ? { ...x, complaintStatus: next, outcome: 'Follow-up Required' as const } : x)),
+        }) })
+        log({
+          action: 'COMPLAINT_STATUS_CHANGED',
+          category: 'COMPLAINT',
+          target: interactionId,
+          before: `complaintStatus=${current}; outcome=${interaction.outcome}`,
+          after: `complaintStatus=${next}; outcome=Follow-up Required`,
+          detail: `client=${interaction.clientId} agent=${currentUser?.id ?? '—'} regulatorFacing=true investigationResumed=true`,
+        })
         return next
       },
       createTask: (task) => {

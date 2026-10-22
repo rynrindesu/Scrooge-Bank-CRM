@@ -1834,28 +1834,34 @@ function TaskRow({ task: t, readOnly = false, onViewClient }: { task: Task; read
 }
 
 function ComplaintTaskLifecycle({ interactionId, readOnly = false }: { interactionId: string; readOnly?: boolean }) {
-  const { state, advanceComplaintStatus } = useStore()
-  const [confirmStep, setConfirmStep] = useState(false)
+  const { state, advanceComplaintStatus, resumeInvestigation } = useStore()
+  const [confirmAction, setConfirmAction] = useState<'advance' | 'resume' | null>(null)
   const [toast, setToast] = useState('')
   const interaction = state.interactions.find((item) => item.id === interactionId)
   if (!interaction || interaction.type !== 'Complaint') return null
   const status = interaction.complaintStatus ?? 'Open'
   const nextStatus = COMPLAINT_STATUSES[COMPLAINT_STATUSES.indexOf(status) + 1]
   const nextAction = COMPLAINT_NEXT_ACTION[status]
+  const isResuming = confirmAction === 'resume'
+  const targetStatus = isResuming ? 'Investigating' : nextStatus
+  const actionLabel = isResuming ? 'Resume Investigation' : nextAction
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-fg-faint">Complaint stage</span>
         <Badge tone={complaintTone(status)} dot>{status}</Badge>
-        {!readOnly && nextStatus && nextAction && <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); setConfirmStep(true) }}>{nextAction} →</Button>}
+        {!readOnly && nextStatus && nextAction && <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); setConfirmAction('advance') }}>{nextAction} →</Button>}
+        {!readOnly && status === 'Resolved' && <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); setConfirmAction('resume') }}>Resume Investigation</Button>}
       </div>
-      {confirmStep && nextStatus && nextAction && (
+      {confirmAction && targetStatus && actionLabel && (
         <ConfirmDialog
-          title={`${nextAction} · ${interaction.id}`}
-          message={<>Advance the complaint from <strong>{status}</strong> to <strong>{nextStatus}</strong>? This change is regulator-facing and audited.</>}
-          confirmLabel={nextAction}
-          onClose={() => setConfirmStep(false)}
-          onConfirm={() => { const result = advanceComplaintStatus(interaction.id); setConfirmStep(false); if (result) setToast(`Complaint ${interaction.id} moved to ${result}.`) }}
+          title={`${actionLabel} · ${interaction.id}`}
+          message={isResuming
+            ? <>Resume investigation from <strong>Resolved</strong> to <strong>Investigating</strong>? Its outcome will return to Follow-up Required. This change is regulator-facing and audited.</>
+            : <>Advance the complaint from <strong>{status}</strong> to <strong>{targetStatus}</strong>? This change is regulator-facing and audited.</>}
+          confirmLabel={actionLabel}
+          onClose={() => setConfirmAction(null)}
+          onConfirm={() => { const result = isResuming ? resumeInvestigation(interaction.id) : advanceComplaintStatus(interaction.id); setConfirmAction(null); if (result) setToast(`Complaint ${interaction.id} moved to ${result}.`) }}
         />
       )}
       {toast && <Toast message={toast} onClose={() => setToast('')} />}
