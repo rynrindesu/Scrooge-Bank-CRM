@@ -79,6 +79,14 @@ async function request(
 
     // 5. Send the request and read the response.
     const response = await fetch(url, requestOptions);
+    const contentType = response.headers?.get?.('content-type') || '';
+    if (contentType && !contentType.toLowerCase().includes('application/json')) {
+        const error = new Error(response.ok
+            ? 'The API URL is not configured or returned the frontend page. Set VITE_API_URL to the backend URL and rebuild.'
+            : `The API returned an unexpected ${response.status} response.`);
+        error.status = response.status;
+        throw error;
+    }
     const result = await response.json();
 
     // 6. Throw an error if the backend rejected the request.
