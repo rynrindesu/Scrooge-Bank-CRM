@@ -577,6 +577,8 @@ Resources:
             Values:
               - /api/clients/*/interactions*
               - /api/clients/*/goals*
+              - /api/clients/*/tasks*
+              - /api/tasks/*/status
               - /api/clients/*/snapshot
               - /api/clients/*/case-summary
       Actions:
