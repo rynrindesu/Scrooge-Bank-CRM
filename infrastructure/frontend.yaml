@@ -23,7 +23,6 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Sub crm-frontend-${AWS::AccountId}
-      AccessControl: Private
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -48,7 +47,6 @@ Resources:
 
   FrontendDistribution:
     Type: AWS::CloudFront::Distribution
-    DependsOn: FrontendOriginAccessControl
     Properties:
       DistributionConfig:
         Enabled: true
