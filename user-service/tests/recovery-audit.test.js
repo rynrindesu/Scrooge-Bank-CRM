@@ -8,7 +8,7 @@ const id='11111111-1111-4111-8111-111111111111',userId='22222222-2222-4222-8222-
 const record={version:1,eventId:id,event:'PASSWORD_RESET',userPoolId:'pool',clientId:'web',userId,occurredAt:'2026-01-01T00:00:00.000Z'};
 function lambdaFixture({fail=false}={}) {
   // Test the exact inline JavaScript deployed by CloudFormation, not a copied handler.
-  const template=fs.readFileSync(require.resolve('../../infrastructure/recovery-audit.yaml'),'utf8');
+  const template=fs.readFileSync(require.resolve('../../infrastructure/recovery-audit.yaml'),'utf8').replace(/\r\n/g,'\n');
   const code=template.split('        ZipFile: |\n')[1].split('  CognitoInvokePermission:')[0]
     .split('\n').map(line=>line.startsWith('          ')?line.slice(10):line).join('\n');
   const sent=[],logs=[],exports={};

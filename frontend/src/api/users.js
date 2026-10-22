@@ -1,6 +1,8 @@
 // Authentication, Admin Management and Agent Management use these real API calls.
 // Access/refresh tokens remain in memory; reload requires sign-in again.
 const base = (import.meta.env?.VITE_API_URL || 'http://localhost:3001').replace(/\/$/, '');
+// Allow the 40 s DB acquisition and 50 s user-status lookup to finish before the 120 s ALB timeout.
+const REQUEST_TIMEOUT_MS = 55000;
 let accessToken = null;
 let refreshToken = null;
 let expiresAt = 0;
@@ -37,7 +39,7 @@ async function request(
     const url = `${baseUrl}${path}`;
 
     // 2. Set up cancellation.
-    const timeout = AbortSignal.timeout(20000);
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     let requestSignal = timeout;
 
     if (options.signal) {
@@ -185,7 +187,7 @@ export async function authenticatedUpload(baseUrl, path, form, key, { signal } =
     signal?.throwIfAborted();
     if (version !== sessionVersion) throw Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 });
 
-    const timeout = AbortSignal.timeout(20000);
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const response = await fetch(`${baseUrl}${path}`, {
         method: 'POST',
         // The browser supplies the multipart Content-Type and boundary.

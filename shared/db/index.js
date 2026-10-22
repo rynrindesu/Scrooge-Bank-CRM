@@ -2,7 +2,8 @@
 /**
  * Postgres access. One pool per process, credentials from the
  * service's DB secret, search_path set to the service's schema, and
- * connection retries for up to 60s so an Aurora failover (~30s) is survived
+ * 20s connection attempts within a 40s acquisition budget so an Aurora
+ * resume (~15s) or failover (~30s) can be survived
  * without a restart (STD-DB-08).
  *
  * Secret JSON shape: { "username": "...", "password": "..." }
@@ -11,8 +12,9 @@ const fs = require("node:fs");
 const { Pool } = require("pg");
 const { getConfig, getSecret } = require("../config");
 const { logger } = require("../logging");
+const { AppError } = require("../errors");
 
-const RETRY_WINDOW_MS = 60 * 1000;
+const RETRY_WINDOW_MS = 40 * 1000;
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]*$/;
 const TRANSIENT_CODES = new Set([
     "ECONNREFUSED",
@@ -24,6 +26,7 @@ const TRANSIENT_CODES = new Set([
     "57P01", // admin_shutdown
     "57P02", // crash_shutdown
     "57P03", // cannot_connect_now
+    "53300", // too_many_connections; acquisition can recover when capacity frees
     "08000",
     "08001",
     "08003",
@@ -70,7 +73,7 @@ async function createPool() {
         password: creds.password,
         max: cfg.poolMax,
         idleTimeoutMillis: 30000,
-        connectionTimeoutMillis: 5000,
+        connectionTimeoutMillis: 20000,
         ssl: buildSsl(cfg),
         ...(schema && { options: `-c search_path=${schema}` }),
     });
@@ -99,23 +102,63 @@ function isTransient(err) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Get a client from the pool, retrying transient connection errors for up to 60 s. */
-async function connectWithRetry(pool) {
-    const deadline = Date.now() + RETRY_WINDOW_MS;
+function acquisitionTimeout() {
+    return Object.assign(new Error("Database connection acquisition timed out"), { code: "ETIMEDOUT" });
+}
+
+function unavailable(cause) {
+    const error = new AppError("DEPENDENCY_UNAVAILABLE");
+    error.cause = cause;
+    return error;
+}
+
+// pg has a per-attempt timeout, but a final attempt can outlive the retry budget.
+// Dispose of a client delivered after the caller has stopped waiting.
+function connectBefore(pool, deadline, now) {
+    return new Promise((resolve, reject) => {
+        let finished = false;
+        const timer = setTimeout(() => {
+            finished = true;
+            reject(acquisitionTimeout());
+        // Round up: truncating a fractional millisecond can expire before the
+        // deadline and incorrectly start one more acquisition attempt.
+        }, Math.max(0, Math.ceil(deadline - now())));
+        Promise.resolve().then(() => pool.connect()).then(client => {
+            clearTimeout(timer);
+            if (finished || now() >= deadline) {
+                client.release(true);
+                if (!finished) reject(acquisitionTimeout());
+            } else {
+                finished = true;
+                resolve(client);
+            }
+        }, err => {
+            clearTimeout(timer);
+            if (!finished) { finished = true; reject(err); }
+        });
+    });
+}
+
+/** Retry only connection acquisition; never replay SQL or transaction callbacks. */
+async function connectWithRetry(pool, { timeoutMs = RETRY_WINDOW_MS, now = () => performance.now(), wait = sleep } = {}) {
+    const deadline = now() + timeoutMs;
     for (let attempt = 0; ; attempt += 1) {
+        if (now() >= deadline) throw unavailable(acquisitionTimeout());
         try {
-            return await pool.connect();
+            return await connectBefore(pool, deadline, now);
         } catch (err) {
-            if (!isTransient(err) || Date.now() >= deadline) throw err;
-            const delay =
+            if (!isTransient(err)) throw err;
+            const remaining = deadline - now();
+            if (remaining <= 0) throw unavailable(err);
+            const delay = Math.min(remaining,
                 Math.min(200 * 2 ** attempt, 5000) +
-                Math.floor(Math.random() * 100);
+                Math.floor(Math.random() * 100));
             logger.warn("Database connection failed, retrying", {
                 attempt: attempt + 1,
                 delayMs: delay,
                 code: err.code,
             });
-            await sleep(delay);
+            await wait(delay);
         }
     }
 }
