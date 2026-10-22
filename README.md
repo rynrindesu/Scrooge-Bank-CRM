@@ -3,7 +3,7 @@
 ## CI
 
 GitHub Actions runs CI on pull requests targeting `main` and pushes to `main`. It installs all npm workspaces, runs their tests, validates the CloudFormation templates, and builds the frontend. Changes to `shared/` run every package's
-tests. Packages without a test script are skipped.
+tests, including the frontend's Node.js tests. Packages without a test script are skipped.
 
 To run the same checks locally, install Node.js 22 and Python 3.12, then run these commands from the repository root:
 
