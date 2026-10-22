@@ -1,0 +1,229 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  crm-documents-service (Feature 6, IDT-93): the Documents API on the shared
+  crm-compute ECS cluster. Creates only its log group, task role, task definition
+  and ECS service. The cluster, ALB rule (/api/onboarding/*), target group and ECR
+  repository come from crm-compute; the documents bucket from crm-extraction.
+  Deploy commands are at the bottom of this file.
+
+Parameters:
+  ImageTag:
+    Type: String
+    AllowedPattern: '[a-f0-9]{40}'
+    Description: Full Git commit SHA of an image already pushed to the documents-service ECR repository.
+  CpuArchitecture:
+    Type: String
+    Default: X86_64
+    AllowedValues: [X86_64, ARM64]
+    Description: Must match the image and the shared ECS hosts (x86_64 t3.medium).
+  ExtractionStackName:
+    Type: String
+    Default: crm-extraction
+    Description: Owns the client documents bucket and its KMS key (<name>-ClientDocumentsBucketName, -ClientDocumentsBucketArn, -ClientDocumentsKeyArn).
+  FrontendStackName:
+    Type: String
+    Default: crm-frontend
+    Description: Its <name>-AppUrl (app domain) and -DistributionDomainName (CloudFront domain) exports are the browser origins allowed by CORS.
+  UploadUrlTtlSeconds:
+    Type: Number
+    Default: 300
+    MinValue: 60
+    MaxValue: 900
+    Description: How long a presigned ID upload URL stays valid.
+
+Resources:
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: /ecs/documents-service
+      RetentionInDays: 30
+
+  # No RoleName (CloudFormation names it crm-documents-service-...) and the team's
+  # permissions boundary: both are required for crm-cfn-deploy to create it.
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*'
+      Policies:
+        - PolicyName: documents-service-runtime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadDocumentsDbSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !ImportValue crm-database-DocumentsDbSecretArn
+              - Sid: DecryptDocumentsDbSecret
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !ImportValue crm-database-KmsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 'secretsmanager.${AWS::Region}.${AWS::URLSuffix}'
+                    kms:EncryptionContext:SecretARN: !ImportValue crm-database-DocumentsDbSecretArn
+              # Service token for the user-service active check and client-service's Path 2.
+              - Sid: ReadServiceClientSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !ImportValue crm-security-ServiceClientSecretArn
+              # Presigned upload URLs are signed with this role, so the browser's PUT
+              # is allowed only under onboarding/ (the prefix that triggers extraction).
+              - Sid: SignOnboardingUploads
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub
+                  - '${BucketArn}/onboarding/*'
+                  - BucketArn:
+                      Fn::ImportValue: !Sub '${ExtractionStackName}-ClientDocumentsBucketArn'
+              - Sid: EncryptOnboardingUploads
+                Effect: Allow
+                Action: kms:GenerateDataKey
+                Resource:
+                  Fn::ImportValue: !Sub '${ExtractionStackName}-ClientDocumentsKeyArn'
+      Tags:
+        - { Key: project, Value: crm }
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: crm-documents-service
+      RequiresCompatibilities: [EC2]
+      NetworkMode: bridge
+      RuntimePlatform:
+        CpuArchitecture: !Ref CpuArchitecture
+        OperatingSystemFamily: LINUX
+      ExecutionRoleArn: !ImportValue crm-compute-TaskExecutionRoleArn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: documents-service
+          Essential: true
+          Image: !Sub
+            - '${RepositoryUri}:${ImageTag}'
+            - RepositoryUri: !ImportValue crm-compute-DocumentsServiceRepositoryUri
+          Memory: 512
+          MemoryReservation: 256
+          StopTimeout: 30
+          PortMappings:
+            - ContainerPort: 3000
+              HostPort: 0
+              Protocol: tcp
+          Environment:
+            - { Name: NODE_ENV, Value: production }
+            - { Name: SERVICE_NAME, Value: documents-service }
+            - { Name: PORT, Value: '3000' }
+            - { Name: AWS_REGION, Value: !Ref 'AWS::Region' }
+            - { Name: LOG_LEVEL, Value: info }
+            - Name: DB_HOST
+              Value: !ImportValue crm-database-ClusterEndpoint
+            - Name: DB_PORT
+              Value: !ImportValue crm-database-Port
+            - Name: DB_NAME
+              Value: !ImportValue crm-database-DbName
+            - { Name: DB_SCHEMA, Value: documents }
+            - { Name: DB_SSL, Value: 'true' }
+            # Downloaded into certs/ before the image is built (see the Dockerfile).
+            - { Name: DB_SSL_CA, Value: /app/certs/global-bundle.pem }
+            - Name: DB_SECRET_ARN
+              Value: !ImportValue crm-database-DocumentsDbSecretArn
+            - Name: COGNITO_USER_POOL_ID
+              Value: !ImportValue crm-security-UserPoolId
+            - Name: COGNITO_CLIENT_ID
+              Value: !ImportValue crm-security-FrontendClientId
+            - Name: COGNITO_SERVICE_CLIENT_IDS
+              Value: !ImportValue crm-security-ServiceClientId
+            - Name: CORS_ALLOWED_ORIGINS
+              Value: !Join
+                - ','
+                - - Fn::ImportValue: !Sub '${FrontendStackName}-AppUrl'
+                  - !Sub
+                    - 'https://${Domain}'
+                    - Domain:
+                        Fn::ImportValue: !Sub '${FrontendStackName}-DistributionDomainName'
+            # Disabled-user check (STD-AUTH-06) goes through the ALB to user-service.
+            - Name: USER_SERVICE_URL
+              Value: !ImportValue crm-compute-ApiUrl
+            # Confirm (IDT-97) calls client-service's POST /api/clients through the ALB.
+            - Name: CLIENT_SERVICE_URL
+              Value: !ImportValue crm-compute-ApiUrl
+            - Name: COGNITO_TOKEN_URL
+              Value: !Sub
+                - '${Domain}/oauth2/token'
+                - Domain: !ImportValue crm-security-CognitoDomain
+            - { Name: COGNITO_SERVICE_SCOPE, Value: crm/internal }
+            - Name: SERVICE_CLIENT_SECRET_ARN
+              Value: !ImportValue crm-security-ServiceClientSecretArn
+            - Name: DOCUMENTS_BUCKET
+              Value:
+                Fn::ImportValue: !Sub '${ExtractionStackName}-ClientDocumentsBucketName'
+            - { Name: UPLOAD_URL_TTL_SECONDS, Value: !Ref UploadUrlTtlSeconds }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: ecs
+
+  Service:
+    Type: AWS::ECS::Service
+    Properties:
+      ServiceName: documents-service
+      Cluster: !ImportValue crm-compute-ClusterName
+      TaskDefinition: !Ref TaskDefinition
+      DesiredCount: 2
+      # No LaunchType: the cluster's default capacity provider places the tasks.
+      # No NetworkConfiguration: bridge tasks use the shared hosts' security group,
+      # which already allows the ALB's dynamic ports and the database.
+      PlacementConstraints:
+        - Type: distinctInstance
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 50
+        MaximumPercent: 100
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      HealthCheckGracePeriodSeconds: 60
+      LoadBalancers:
+        - TargetGroupArn: !ImportValue crm-compute-DocumentsServiceTargetGroupArn
+          ContainerName: documents-service
+          ContainerPort: 3000
+      Tags:
+        - { Key: project, Value: crm }
+
+Outputs:
+  ServiceName:
+    Value: !GetAtt Service.Name
+  TaskDefinitionArn:
+    Value: !Ref TaskDefinition
+  TaskRoleArn:
+    Value: !GetAtt TaskRole.Arn
+  LogGroupName:
+    Value: !Ref LogGroup
+
+# ---------------------------------------------------------------------------
+# Deploy (after crm-compute, crm-security and crm-extraction exist), from the
+# repo root, on a clean commit (the image tag is the commit SHA):
+#   SHA=$(git rev-parse HEAD)
+#   REPO=$(aws cloudformation list-exports --query \
+#     "Exports[?Name=='crm-compute-DocumentsServiceRepositoryUri'].Value" --output text)
+#   curl -fsSo certs/global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+#   aws ecr get-login-password | docker login --username AWS --password-stdin "${REPO%%/*}"
+#   docker build --platform linux/amd64 -f documents-service/Dockerfile -t "$REPO:$SHA" .
+#   docker push "$REPO:$SHA"
+#   aws cloudformation deploy --template-file infrastructure/documents-service.yaml \
+#     --stack-name crm-documents-service --capabilities CAPABILITY_IAM \
+#     --region ap-southeast-1 --parameter-overrides ImageTag=$SHA \
+#     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy
+# ---------------------------------------------------------------------------

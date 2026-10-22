@@ -26,7 +26,7 @@ Recovery stays on Cognito's sign-in page via “Forgot your password?”. See [t
 
 ## Audit Trail
 
-`src/AuditPage.jsx` reads real user-account and authentication records from `GET /api/audit`; it never falls back to browser audit data. Root Admin sees all user-service records. Ordinary Admins see their own activity, records about themselves, and records whose actor or target is an Agent. Unattributed system/authentication records are Root-only unless their target is in the Admin's permitted scope. Agents and service clients cannot access the endpoint.
+`src/AuditPage.jsx` reads real user-account and authentication records from `GET /api/user-audit`; it never falls back to browser audit data. Root Admin sees all user-service records. Ordinary Admins see their own activity, records about themselves, and records whose actor or target is an Agent. Unattributed system/authentication records are Root-only unless their target is in the Admin's permitted scope. Agents and service clients cannot access the endpoint.
 
 The page provides action, exact actor/target ID and local-date filters, cursor-based Previous/Next pagination, Refresh, and record details with before/after values. Names are current display names; IDs are the recorded identities. Cognito's `Observed` result appears as “Outcome unconfirmed”, never as successful authentication. SQL audit reads are themselves logged. Client/transaction/other-service audit records are not included until those backends are connected.
 
@@ -49,7 +49,18 @@ npm install
 npm run dev --workspace frontend
 ```
 
-Create a local `frontend/.env` from `.env.example` when connecting to backend services. Only public `VITE_` values belong in this file.
+Create `frontend/.env` from `.env.example`. The default User Service address is the deployed API:
+
+```dotenv
+VITE_API_URL=https://api.itsag3t1.com
+# VITE_API_URL=http://localhost:3001
+```
+
+To use a local User Service, comment out the deployed address and uncomment the
+localhost address. Keep only one `VITE_API_URL` active. Restart Vite after changing
+it, or rebuild and redeploy the frontend for a hosted website. When a local
+frontend calls AWS, its localhost origin also needs matching backend CORS and
+Cognito redirect settings. Only public `VITE_` values belong in this file.
 
 ## Production build
 
@@ -71,24 +82,26 @@ aws cloudformation deploy `
   --region ap-southeast-1
 ```
 
-Get the stack outputs, build the app, upload the files, and invalidate the CloudFront shell:
+Build and deploy the app using the stack outputs. Set the production API URL before building because Vite embeds this value in the static bundle:
 
 ```powershell
-aws cloudformation describe-stacks --stack-name crm-frontend --query "Stacks[0].Outputs"
-npm run build --workspace frontend
-aws s3 sync frontend/dist s3://<frontend-bucket-name> --delete
-aws cloudfront create-invalidation --distribution-id <distribution-id> --paths /index.html
+$env:VITE_API_URL = "https://api.itsag3t1.com"
+bash frontend/scripts/deploy.sh
 ```
 
-The S3 bucket is private. CloudFront reads it through Origin Access Control. The CloudFormation stack also maps 403 and 404 responses to `index.html` so client-side routes survive a browser refresh.
+The script reads `BucketName` and `DistributionId` from the `crm-frontend` stack. Hashed assets receive one-year immutable caching; `index.html` receives `no-cache` and is invalidated after upload.
+
+The S3 bucket is private. CloudFront reads it through Origin Access Control. The CloudFormation stack also maps 403 and 404 responses to `index.html` so client-side routes such as `/clients/123` survive a browser refresh.
+
+The frontend is served at `https://app.itsag3t1.com`; the default CloudFront hostname remains available as a fallback. For local user-service development, override `VITE_API_URL` with `http://localhost:3001` in your uncommitted `frontend/.env`. Never publish a build whose API URL points to `localhost`.
 
 ## Client list and profile
 
 `src/ClientsPage.tsx` keeps the Figma client table, profile header and grouped
 full-details dialog. `pages.tsx` re-exports it for the existing navigation.
-The API returns only the signed-in Agent's assigned clients; original creation
-history does not grant access. Admin client access remains a placeholder because
-the current backend only accepts Agents.
+For Agents the API returns only their assigned clients; original creation
+history does not grant access. Admins (and Root Admin) get the All clients view
+instead, described below.
 
 - `src/api/clients.js` calls Client Service using the existing in-memory login
   session from `src/api/users.js`. No client records or tokens are added to
@@ -102,9 +115,10 @@ the current backend only accepts Agents.
 - New Client opens `src/NewClientForm.tsx` for manual entry with an optional identity file.
   It uses `POST /api/clients` and opens the saved profile only after a confirmed
   response. The Agent must review the details and any attached document before submitting.
-- Accounts, automated onboarding, document viewing, goals, interactions, tasks,
-  transactions, case summaries and churn risk retain placeholders. Review, Edit
-  and Delete remain disabled. Unavailable counts are dashes, not fabricated zeroes.
+- Automated onboarding, document viewing, goals, interactions, tasks,
+  transactions, case summaries and churn risk retain placeholders. Review remains
+  disabled. Unavailable counts are dashes, not fabricated zeroes.
+- Edit (Agents, Active clients only) opens `src/EditClientForm.tsx`; see below.
 - Empty, loading, retry, inaccessible-profile and expired-session states are
   explicit. Navigation cancels requests and ignores late responses. Returning
   to the list reloads current assignment rather than reusing a cached profile.
@@ -152,10 +166,75 @@ injected test API and is not an entry point in the production build.
 Checked through computer use: next/previous pages, current-page search,
 full-details dialog without another profile request, nullable identity fields,
 visible disabled actions, empty lists, list/profile errors and retry, reassigned
-client 404, expired session 401, Admin placeholder with no API call, and leaving
+client 404, expired session 401, Admin placeholder with no API call (now replaced by
+the All clients list; its fixture scenario "admin" has not been re-checked visually), and leaving
 a slow profile request without displaying its late result. Existing API/auth
 tests verify token reuse, refresh, cancellation and late-session rejection.
 Live Cognito-to-local-backend operation still requires a configured environment.
+
+### Editing a client
+
+Edit opens `EditClientForm.tsx`, prefilled from the loaded profile. It shares its
+fields and client-side rules with the create form through `ClientFields.tsx`. Client
+ID, assigned agent, status and verification are shown read-only, and the identity
+type and number cannot be changed; document upload is not part of editing. Save is
+enabled once something changes and sends only the changed fields (computed in
+`src/client-edit.js`) with `PUT /api/clients/:clientId`. On success the profile
+reloads from the API; Cancel discards the changes. Validation issues appear under
+their fields, a duplicate email/phone message appears on both contact fields, and
+other 400/409 messages appear at the top of the form.
+
+### Accounts panel
+
+The profile follows the prototype's workspace layout: a header with status and churn
+risk on the right, then six cards (`DashCard` in `src/ui.tsx`). Only Accounts is
+connected; Goals, Interactions, Tasks, Transactions and Case Summary say "Not available
+yet" rather than showing sample data.
+
+`src/ClientAccounts.tsx` loads `GET /api/clients/:clientId/accounts`. Agents can open
+and close accounts on their clients; Admins see the same card, table and details
+read-only, without + Account or Close Account. The Accounts card shows the
+first two accounts; clicking it opens the Accounts window (table with Account ID, Type,
+Opened, Balance, Status and View, plus **+ Account**). View opens Account Details (ID,
+type, status, opening date, initial deposit, current balance, currency, branch, closure
+reason) with **Close Account**. Account IDs are UUIDs, so tables show the first block and
+the details window shows the full ID. The balance trend and View Transactions need
+transaction history and say "Not available yet". Each account shows its
+balance in its own currency, for example
+`SGD 84,210.55` or `-SGD 150.25`. `formatMoney` in `src/money.js` adds separators to
+the decimal string itself; money is never converted to a JS number. A `null` balance
+(transaction-service unavailable) shows "Balance unavailable". One line, "Balance as
+of 16 Oct 2026", uses the earliest `balanceAsOf` in Asia/Singapore time and is hidden
+when no balance is available. There is no total, because accounts can hold different
+currencies. Closed accounts show their closure reason.
+
+Open Account now asks for an initial deposit (0.00 or more), normalized to a
+2-decimal string before it is saved for retry and sent. Close account (Agents, Active
+accounts only) opens the shared reason dialog; on success the list reloads. 409 and
+400 messages stay in the dialog; a 503 shows "Balance couldn't be checked right now.
+Try again later."
+
+### All clients (Admins)
+
+When the signed-in user is an Admin, the Clients page reuses the same list and table
+but loads `GET /api/admin/clients`. It adds a status filter (All / Active /
+Deactivated; All sends no `status`), an Assigned agent column showing the
+`assignedAgentId` the API returns, and a status badge per row. Paging uses the
+response's `page`, `pageSize` and `totalItems`, and changing the filter returns to
+page 1. New Client and onboarding review are hidden. Opening a row shows the profile
+with no Edit, Deactivate or account actions; Admins see its accounts read-only.
+The app has no URL routes, so the Admin list is chosen by role rather than by a
+separate route.
+
+### Deactivating a client
+
+There is no client delete. Deactivate (Agents, Active clients only) opens
+`ReasonDialog.tsx`, which explains that the client leaves the active list but is
+kept for records, and requires a reason of up to 500 characters with a live count.
+Confirm stays disabled until a reason is entered and while the request is in flight.
+On success the profile reloads, showing the Deactivated badge and the reason, and
+Edit and Deactivate are hidden. API messages for 400/409 stay inside the dialog.
+Visibility rules and dialog error handling live in `src/client-actions.js`.
 
 ### Manual client creation
 
@@ -191,3 +270,30 @@ and `lost create response` scenarios. For the latter, submit with or without a s
 then retry: the request trace should show the same submission key twice and the
 screen should open one created client. Fixture data is in memory and resets on
 page reload; it does not prove real Cognito/S3 connectivity.
+
+## Automated onboarding (Feature 6)
+
+`src/AutomatedOnboarding.tsx` follows manual entry (`NewClientForm`): the same page
+layout, `ClientFields` sections, labels, Singapore defaults, review checkbox and
+buttons, so both creation paths ask for exactly the same fields. `+ New Client`
+stays manual entry; the client list's **Onboarding Jobs** box has **Start** for a
+new automated onboarding and **Review** for each job whose extraction finished.
+
+- Start: contact/address and employment/income details are sent as the job's
+  `manualFields`, then the file is PUT straight to S3 with the presigned URL. The
+  identity fields are left out here because the document provides them.
+- Processing: polls `GET /api/onboarding/jobs/{jobId}` every 3 s. Going back keeps
+  the job; it waits under Onboarding Jobs and on the dashboard's Pending Verification.
+- Review: all `ClientFields`, filled from the job's `draft`, with each extracted
+  field's confidence as its hint and low-confidence fields listed first. Create
+  client sends every field to `POST /api/onboarding/jobs/{jobId}/confirm`; a
+  rejection keeps the job and highlights the fields client-service named. Discard
+  requires a reason.
+
+`ClientFields` gained two optional props for this: `hints` (replaces a field's hint)
+and skipping a section whose fields are all omitted. Existing forms are unchanged.
+
+For isolated browser checks with Vite running, open
+`/tests/onboarding-screen.html?scenario=capture` (also `processing`, `review`,
+`manual-review`, `rejected`, `list`). It uses synthetic fixtures and makes no
+backend/AWS calls.

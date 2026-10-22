@@ -1,10 +1,11 @@
 # Client Service
 
-Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), account creation/listing under `/api/clients/:clientId/accounts`, and public `GET /health`. Client endpoints require an active, signed-in Agent. Admin and service callers are currently rejected.
+Implemented: `GET /api/clients` (IDT-64), `GET /api/clients/:clientId` (IDT-60), manual `POST /api/clients` (IDT-58), account creation/listing under `/api/clients/:clientId/accounts`, and public `GET /health`. Client endpoints require an active, signed-in Agent, with these exceptions: Admins may read a client's profile and accounts, and an internal service (a service token) may read a client's profile or create a client from an onboarding job (Path 2), see "Service callers" below. Everywhere else, Admin and service callers are rejected.
 
 Manual creation requires an identity document and saves the client, its document reference,
-Create audits and retry result together. Automated onboarding still depends on agreeing
-document confirmation, trusted actor identity and failure recovery with Documents Service.
+Create audits and retry result together. AI-assisted onboarding (Path 2) reaches the same
+`createClientRecord()` through the same `POST /api/clients`, called by Documents Service
+with a service token when an Agent confirms an onboarding job (see below).
 Agents can separately open CRM account records for their active, verified clients.
 Client creation and verification do not automatically open an account. Funding and
 external core-banking provisioning are not implemented.
@@ -22,9 +23,54 @@ Client Service owns five tables in the `clients` schema:
 | `audit_log` | Records of client-related actions |
 
 Migration `001_clients.sql` creates the client, document metadata, retry-result
-and account tables, together with their retention triggers.
-Shared schema setup creates the audit table. The upload/onboarding
-workflow and its confirmation contract still need to be agreed with Documents Service.
+and account tables, together with their retention triggers. Migration
+`002_client_deactivation.sql` adds `client.deactivation_reason` (1–500 characters),
+required whenever `status = 'Deactivated'`. Apply migrations in number order as
+`clients_svc`, each in a transaction. Migration `003_account_deposit_and_closure.sql`
+adds `account.initial_deposit` (`numeric(15,2)`, 0.00 or more, required; existing
+accounts get 0.00) and `account.closure_reason` (1–500 characters, required when
+`status = 'Closed'`). Migration `004_autofill_document.sql` adds
+`client_document.extracted_fields` (JSON object) and `confidence_score` (0–100), set
+only when `source = 'AutofillExtraction'`.
+Shared schema setup creates the audit table.
+
+## Path 2: creation from an onboarding job (Feature 6 confirm)
+
+`POST /api/clients` is the only route listed in `serviceRoutes`. A service token
+goes to the JSON Path 2 handler; a user token goes to the multipart Path 1 handler
+(Agents only), so an Agent can never send a Path 2 body. Documents Service sends:
+
+```json
+{
+  "onboardingJobId": "<uuid>",
+  "agentId": "<uuid of the Agent who reviewed and confirmed the job>",
+  "objectKey": "onboarding/<onboardingJobId>/document",
+  "extractedFields": { "fullName": { "value": "...", "confidence": 99.1 } },
+  "confidenceScore": 97.25,
+  "client": { "fullName": "...", "identityType": "NRIC", "...": "every Path 1 field", "reviewed": true }
+}
+```
+
+with an `Idempotency-Key` derived from the job, so a retried confirm returns the
+first result instead of creating a second client. `client` runs through
+`validateClientInput()`, the same rules as Path 1; error details keep plain field
+names so the review form can highlight them. The client is created Verified,
+assigned to that Agent, with `onboarding_job_id` set (unique, so one job makes at
+most one client). No file is uploaded: the object is already in the documents
+bucket, and a HEAD request checks it exists and supplies its version, size and
+type. The `client_document` row is `AutofillExtraction` with the extracted fields
+and confidence. The client's Create audit records `source`, `onboardingJobId` and
+the idempotency key. A duplicate email or phone returns `DUPLICATE` and rolls
+everything back, including the retry claim, so the Agent can correct and retry.
+
+The `agentId` comes from the body because a service token carries no user. Only
+service tokens reach this handler, and Documents Service takes it from the
+Agent's own validated token. The team currently shares one Cognito service
+client, so this route cannot tell Documents Service apart from other services.
+
+In AWS the task role also needs `s3:GetObject` (which HEAD uses) on
+`crm-client-documents-<acct>/onboarding/*`, and `kms:Decrypt` on the
+`crm-extraction` documents key.
 
 The document table stores a bucket, object key and optional version ID, not the
 file itself. Inserting a row does not upload a file to S3. A required `client_id`
@@ -97,6 +143,7 @@ the client tables or set the `clients_svc` password.
 | `DB_SECRET_ARN=local:DB_SECRET_JSON` | Reads the database login from the local environment value. |
 | `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` | Existing pool and frontend client used to verify the Agent's access token. |
 | `USER_SERVICE_URL` | Address used to check whether the Agent is still active. |
+| `TRANSACTION_SERVICE_URL` | transaction-service address for account balances and the close-account check (`POST /api/transactions/account-summaries`, service token). |
 | `COGNITO_TOKEN_URL`, `COGNITO_SERVICE_SCOPE` | Where the backend obtains its own service token; scope is `crm/internal`. |
 | `SERVICE_CLIENT_SECRET_ARN` | Credentials for that backend service token, separate from the Agent's login. |
 | `COGNITO_SERVICE_CLIENT_IDS` | Identifies machine callers so they cannot be mistaken for human Agents. |
@@ -184,26 +231,84 @@ after the client has been reassigned returns 404. Duplicate email/phone returns
 409; validation returns 400; unconfirmed upload/database outcomes return 503.
 Retry an uncertain response with the same key, details and file.
 
+### Admin client list and profile view
+
+`GET /api/admin/clients` is for Admins (Root Admin included); Agents and service tokens
+get 403. It returns clients for every agent, including Deactivated ones, as
+`{ items, page, pageSize, totalItems }` with the same item fields as the Agent list
+(client fields only, no account data). `?page=` and `?pageSize=` use the same parsing
+as the Agent list (defaults 1 and 20, at most 100); optional `?status=Active` or
+`?status=Deactivated` filters both the items and `totalItems`. Other values and other
+query parameters return 400. Both lists share one query function (an `agentId` filter
+for Agents, none for Admins) and the same `clients:list` Read audit, which also records
+the status filter when one is used. The full path is registered in Express.
+
+Admins may also `GET /api/clients/:clientId` and `GET /api/clients/:clientId/accounts`
+for any client, read-only (each audited as the Admin's read; a missing client is 404).
+Edit, deactivate, account creation and close-account routes remain Agent-only.
+
+### Client updates
+
+`PUT /api/clients/:clientId` accepts JSON containing only the fields being changed.
+Only the client's currently assigned Agent may call it; another Agent's client returns
+404 and Admins get 403. Editable fields are the profile fields from creation except
+`identityType`, `identityNumber` and `expiryDate`, which stay tied to the uploaded
+document. Sending a read-only field (`clientId`, `assignedAgentId`, `status`,
+`verificationStatus`, `deactivationReason`, identity fields, timestamps) returns 400
+"This field cannot be changed."; unknown fields and an empty body also return 400.
+
+Each submitted field uses the creation rules and normalization. Rules that depend
+on other fields (postal code for the country, occupation/employer for employed
+clients, nationality for passports) are checked against the stored client merged with
+the changes. A deactivated client returns 409 `INVALID_STATE`; an email/phone clash
+returns 409 `DUPLICATE` with the creation message.
+
+The client row is locked, updated and audited in one transaction. Each changed field
+writes one `Update` audit row with `attributeName` and before/after values. Personal
+values are masked in audit rows (`fullName`, `firstName`, `lastName`, `address` keep
+their first character, `email` its first character and domain, `phoneNumber` its last
+four digits; `dateOfBirth` and `postalCode` are hidden). Employment and income
+values are recorded as-is. A request that changes nothing returns 200 with the
+client and writes no audit rows. Success returns 200 with the updated profile.
+
+### Client deactivation
+
+`PUT /api/clients/:clientId/deactivate` takes JSON `{ "reason": "..." }`. Only the
+client's assigned Agent may call it (another Agent's client returns 404; Admins get 403).
+The reason is trimmed and must be 1–500 characters; line breaks are allowed, other
+control characters and extra fields are rejected with 400. An already deactivated
+client returns 409 `INVALID_STATE`.
+
+The client row is locked and set to `status = 'Deactivated'` with its
+`deactivationReason`; nothing is deleted. Two `Update` audit rows (`status` and
+`deactivationReason`, with before/after values) commit in the same transaction.
+Success returns 200 with the updated profile. A deactivated client leaves the
+Agent's `GET /api/clients` list, which only returns Active clients, but
+`GET /api/clients/:clientId` still returns it (with `deactivationReason`). It can no
+longer be updated or have accounts opened.
+
 ### Account creation and listing
 
 `POST /api/clients/:clientId/accounts` accepts JSON and an `Idempotency-Key` UUID
 header. Only the client's currently assigned, active Agent may call it.
 
 ```json
-{ "type": "Savings", "currency": "SGD", "branchId": "BR-012" }
+{ "type": "Savings", "currency": "SGD", "branchId": "BR-012", "initialDeposit": "1500.00" }
 ```
 
 Types are `Savings`, `Checking`, and `Business`; currencies are `SGD`, `USD`, `EUR`,
-and `GBP`. Branch IDs are normalized to uppercase and must contain 1–32 letters,
+and `GBP`, defaulting to `SGD` when omitted. Branch IDs are normalized to uppercase and must contain 1–32 letters,
 digits or hyphens, beginning with a letter or digit. This validates their format;
-there is no branch directory integration. Extra fields (including deposits,
+there is no branch directory integration. `initialDeposit` is required: a decimal
+string of 0.00 or more with up to 2 decimal places (JSON numbers are rejected), stored
+as `numeric(15,2)` and returned with 2 decimal places. Extra fields (including
 balances, account IDs, ownership or status) are rejected with 400.
 
 The client must be `Active` and `Verified`; otherwise a new creation returns
 409 `INVALID_STATE`. Missing and other-Agent clients both return 404. A row share
 lock prevents changes to client verification, status or assignment during creation.
 Success returns 201 with `{ accountId, clientId, type, currency, branchId, status,
-openedAt }`. The account UUID, `Active` status, opening time and creator are set
+openedAt, initialDeposit, closureReason }`. The account UUID, `Active` status, opening time and creator are set
 by the backend. This creates a CRM account record; it does not provision an
 external bank account, move funds or claim a balance.
 
@@ -217,10 +322,50 @@ audit, without inserting another account or Create audit. A replay may confirm
 an already-created account even if the client's status or verification later changes.
 
 `GET /api/clients/:clientId/accounts` returns `{ items }`, newest first, after
-committing a Read audit. It requires current Agent assignment, and includes retained
+committing a Read audit. Agents need current assignment; Admins can read any client's accounts. It includes retained
 accounts when a client's status or verification has changed. Query parameters are
-not accepted on either account endpoint. Account closing and the service-token
-account lookup endpoint for transaction ingestion are not implemented here.
+not accepted on account endpoints. The service-token account lookup endpoint for
+transaction ingestion is not implemented here.
+
+Each listed account also has `balance` and `balanceAsOf`. Balances are never stored:
+after the read commits, `src/accounts/balances.js` makes one call to transaction-service's
+`POST /api/transactions/account-summaries` (at most 100 account IDs per call) and computes
+`balance = initialDeposit + netFlow` in integer cents, returned as a 2-dp decimal string
+in the account's own currency. An account missing from the summaries has no
+transactions (net flow 0.00). `balanceAsOf` is the summaries' `asOf`, the end of the
+latest ingested SGT day. If transaction-service is unavailable or answers malformed
+data, the accounts are still returned with `balance: null` and `balanceAsOf: null`, and
+a warning without personal data is logged. Balances are never added across accounts.
+
+### Service callers
+
+Two routes accept a service token (they are listed in `serviceRoutes` in `src/app.js`), and nothing else does:
+
+| Route | Used by |
+| --- | --- |
+| `GET /api/clients/:clientId` | transaction-service, to check which Agent a client is assigned to before it returns that client's transactions |
+| `POST /api/clients` | documents-service, to create a client when an Agent confirms an onboarding job (Path 2, see above) |
+
+For the profile read, a service has no signed-in user and no assigned Agent, so it reads any client, like an Admin, and gets the same reply, which includes `assignedAgentId`. Its read is audited with the service's client ID as the actor. Service tokens on any other route, or on any other method of this path, are rejected with 403 before any data is read. `COGNITO_SERVICE_CLIENT_IDS` must include the calling service's app client for its token to be recognised, so list only the services that need this.
+
+### Account closure
+
+`PUT /api/accounts/:accountId/close` takes JSON `{ "reason": "..." }` (same rules as
+deactivation). Only the assigned Agent of the account's client may close it; another
+Agent's account and a missing account both return 404, and Admins get 403. An already
+closed account returns 409 `INVALID_STATE`.
+
+Inside one transaction the client is share-locked, the account row is locked, and the
+balance is checked with the same account-summaries call (3 s timeout, so the lock is
+held briefly). A balance other than exactly `0.00` returns 409 "The account balance must
+be zero before it can be closed."; pending transactions return 409 "The account has
+pending transactions." If transaction-service is unreachable the request returns 503
+`DEPENDENCY_UNAVAILABLE` and the account stays open: an account is never closed on an
+unchecked balance. Otherwise the account is set to `Closed` with its `closureReason`
+(nothing is deleted) and two `Update` audit rows are written, `accountStatus` and
+`closureReason`, whose values are `{ entityType: "Account", clientId, value }` so they
+record the client as account creation does. Success returns 200 with the updated
+account, including its `balance` and `balanceAsOf`.
 
 The profile's Accounts section lists persisted accounts and offers Open Account
 for active, verified clients. Before sending, the browser saves the key and exact
@@ -300,16 +445,18 @@ npm test --workspace client-service
 The default run checks HTTP authentication, roles, client/file validation and S3
 retry behaviour using simulated credentials/storage; it does not call Cognito or AWS.
 
-The PostgreSQL test additionally requires a fresh disposable database named
-`clients_api_test`, with shared setup and migration `001` applied as `clients_svc`, accessible through
+The PostgreSQL tests additionally require a fresh disposable database named
+`clients_api_test`, with shared setup and all migrations applied as `clients_svc`, accessible through
 a private Unix socket at `/tmp/crm-client-api.<suffix>` on port 55440. Set
 `CLIENT_TEST_SOCKET` to that directory when running the same command. It inserts
 test fixtures as `clients_svc`; never use a project database. Without the socket
-setting, this integration test is explicitly skipped.
+setting, these integration tests are explicitly skipped. The integration files share
+one database and some check exact counts, so run them one file at a time
+(`node --test --test-concurrency=1 tests/*.integration.test.js` in `client-service`).
 
 Run `client-service/tests/migrations.sql` against that disposable database as
 its test administrator using `psql -X -v ON_ERROR_STOP=1 -f
 client-service/tests/migrations.sql` with the same connection settings. It
-requires migration `001` and rolls back its fixtures. It checks client and
+requires all migrations and rolls back its fixtures. It checks client and
 document constraints, retention triggers, audit-table permissions, and transaction rollback when a
 document or audit insert fails. These tests do not upload files or call AWS.

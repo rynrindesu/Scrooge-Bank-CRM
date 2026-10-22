@@ -1,4 +1,4 @@
-import { authenticatedGet, authenticatedUpload, authenticatedPost } from './users.js';
+import { authenticatedGet, authenticatedUpload, authenticatedPost, authenticatedPut } from './users.js';
 
 const base = (
     import.meta.env?.VITE_CLIENT_API_URL
@@ -29,12 +29,31 @@ export function listClients({
     );
 }
 
+/**
+ * Admin: every agent's clients. An empty status means All.
+ * @param {{ page?: number, pageSize?: number, status?: string, signal?: AbortSignal }} options
+ */
+export function listAdminClients({ page = 1, pageSize = 20, status = '', signal } = {}) {
+    const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    if (status) query.set('status', status);
+    return authenticatedGet(base, `/api/admin/clients?${query}`, { signal });
+}
+
 export function getClient(clientId, { signal } = {}) {
     return authenticatedGet(
         base,
         `/api/clients/${encodeURIComponent(clientId)}`,
         { signal }
     );
+}
+
+// Sends only the changed fields; the API rejects read-only ones.
+export function updateClient(clientId, changes, { signal } = {}) {
+    return authenticatedPut(base, `/api/clients/${encodeURIComponent(clientId)}`, changes, { signal });
+}
+
+export function deactivateClient(clientId, reason, { signal } = {}) {
+    return authenticatedPut(base, `/api/clients/${encodeURIComponent(clientId)}/deactivate`, { reason }, { signal });
 }
 
 export async function createClient(input, file, key, { signal } = {}) {
@@ -60,9 +79,15 @@ export async function createAccount(clientId, input, key, { signal } = {}) {
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuid.test(result?.accountId) || result?.clientId !== clientId ||
         result?.type !== input.type || result?.currency !== input.currency ||
-        result?.branchId !== input.branchId || result?.status !== 'Active' ||
+        result?.branchId !== input.branchId || result?.initialDeposit !== input.initialDeposit ||
+        result?.status !== 'Active' ||
         typeof result?.openedAt !== 'string' || !Number.isFinite(Date.parse(result.openedAt))) {
         throw new Error('Account creation could not be confirmed. Retry the same submission.');
     }
     return result;
+}
+
+// The API checks the balance with transaction-service; 503 means it could not.
+export function closeAccount(accountId, reason, { signal } = {}) {
+    return authenticatedPut(base, `/api/accounts/${encodeURIComponent(accountId)}/close`, { reason }, { signal });
 }

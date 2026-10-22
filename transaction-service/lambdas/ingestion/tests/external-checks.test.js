@@ -62,13 +62,13 @@ test("a record whose account exists and belongs to its client stays accepted", a
 test("an unknown account is rejected with a clear reason", async () => {
     const result = await applyExternalChecks({ accepted: [record(1, { accountId: UNKNOWN })], rejected: [] }, deps());
     assert.deepEqual(result.accepted, []);
-    assert.deepEqual(result.rejected, [{ row: 1, transactionId: tid(1), reasons: ["accountId: unknown account"] }]);
+    assert.deepEqual(result.rejected, [{ row: 1, transactionId: tid(1), accountId: UNKNOWN, reasons: ["accountId: unknown account"] }]);
 });
 
 test("an account that belongs to a different client is rejected with a clear reason", async () => {
     const result = await applyExternalChecks({ accepted: [record(1, { accountId: ACCOUNT_B1 })], rejected: [] }, deps());
     assert.deepEqual(result.rejected, [
-        { row: 1, transactionId: tid(1), reasons: ["accountId: does not belong to the stated clientId"] },
+        { row: 1, transactionId: tid(1), accountId: ACCOUNT_B1, reasons: ["accountId: does not belong to the stated clientId"] },
     ]);
 });
 
@@ -99,7 +99,7 @@ test("exactly one account lookup and one database query per file, whatever the n
 test("a transaction id already in the database is rejected", async () => {
     const result = await applyExternalChecks({ accepted: [record(1), record(2)], rejected: [] }, deps({ existing: [tid(2)] }));
     assert.deepEqual(result.accepted.map((r) => r.transactionId), [tid(1)]);
-    assert.deepEqual(result.rejected, [{ row: 2, transactionId: tid(2), reasons: ["transactionId: already exists"] }]);
+    assert.deepEqual(result.rejected, [{ row: 2, transactionId: tid(2), accountId: ACCOUNT_A1, reasons: ["transactionId: already exists"] }]);
 });
 
 test("a record that breaks both checks shows both reasons, transaction first", async () => {
@@ -124,8 +124,8 @@ test("the account's status is not a reason to reject", async () => {
 test("rows already rejected by the CSV rules are kept as they are and are not looked up", async () => {
     const d = deps();
     const earlier = [
-        { row: 2, transactionId: tid(2), reasons: ["amount: must be greater than zero"] },
-        { row: 5, transactionId: null, reasons: ["row: expected 7 fields but found 3"] },
+        { row: 2, transactionId: tid(2), accountId: ACCOUNT_A1, reasons: ["amount: must be greater than zero"] },
+        { row: 5, transactionId: null, accountId: null, reasons: ["row: expected 7 fields but found 3"] },
     ];
     const result = await applyExternalChecks({ accepted: [record(1), record(3, { accountId: UNKNOWN })], rejected: earlier }, d);
     assert.deepEqual(d.calls.lookups, [[ACCOUNT_A1, UNKNOWN]], "only the still-accepted records' accounts");
@@ -139,8 +139,8 @@ test("rejections from both stages are merged in row order and keep their origina
         {
             accepted: [record(1), record(4, { accountId: UNKNOWN }), record(6, { accountId: ACCOUNT_B1 })],
             rejected: [
-                { row: 2, transactionId: null, reasons: ["transactionId: must be a valid UUID"] },
-                { row: 5, transactionId: tid(5), reasons: ["status: must be Completed, Pending or Failed"] },
+                { row: 2, transactionId: null, accountId: ACCOUNT_A1, reasons: ["transactionId: must be a valid UUID"] },
+                { row: 5, transactionId: tid(5), accountId: ACCOUNT_A1, reasons: ["status: must be Completed, Pending or Failed"] },
             ],
         },
         deps(),
@@ -149,9 +149,9 @@ test("rejections from both stages are merged in row order and keep their origina
     assert.deepEqual(result.accepted.map((r) => r.rowNumber), [1]);
 });
 
-test("every rejection has exactly the stored format: row, transactionId, reasons", async () => {
+test("every rejection has exactly the stored format: row, transactionId, accountId, reasons", async () => {
     const result = await applyExternalChecks({ accepted: [record(3, { accountId: UNKNOWN })], rejected: [] }, deps());
-    assert.deepEqual(Object.keys(result.rejected[0]), ["row", "transactionId", "reasons"]);
+    assert.deepEqual(Object.keys(result.rejected[0]), ["row", "transactionId", "accountId", "reasons"]);
     assert.ok(!("rowNumber" in result.rejected[0]));
 });
 
@@ -162,7 +162,7 @@ test("accepted records keep rowNumber for later steps", async () => {
 
 test("a file with nothing left to check makes no calls", async () => {
     const d = deps();
-    const rejected = [{ row: 1, transactionId: null, reasons: ["row: expected 7 fields but found 3"] }];
+    const rejected = [{ row: 1, transactionId: null, accountId: null, reasons: ["row: expected 7 fields but found 3"] }];
     const result = await applyExternalChecks({ accepted: [], rejected }, d);
     assert.deepEqual(d.calls, { lookups: [], existing: [] });
     assert.deepEqual(result.rejected, rejected);

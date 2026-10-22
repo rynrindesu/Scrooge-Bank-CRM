@@ -8,7 +8,7 @@
 
 CREATE TABLE transactions.ingestion_batch (
   batch_id          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-  source_file       text,                       -- S3 object key; null if the file never reached S3
+  source_file       text,                       -- S3 object key, null if the file never reached S3
   start_time        timestamptz NOT NULL,
   end_time          timestamptz NOT NULL,
   status            text        NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE transactions.ingestion_batch (
   rejection_details jsonb       NOT NULL DEFAULT '[]'::jsonb,  -- per-record reasons
   error_message     text,                       -- safe text only: connection failures, exceptions
   triggered_by      text        NOT NULL,
-  checksum          text,                       -- SHA-256 hex of the source file; null if it was never read
+  checksum          text,                       -- SHA-256 hex of the source file, null if it was never read
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now(),
 

@@ -17,6 +17,9 @@ cannot migrate or modify audit history. Migration credentials live separately in
 
 ## Read the code in this order
 
+See [Aurora auto-pause](AURORA-AUTO-PAUSE.md) for queue-driven background work,
+maintenance frequency, connection deadlines and deployment verification.
+
 1. `src/server.js`: starts the service and background jobs.
 2. `src/app.js`: connects URL routes, authentication and handlers.
 3. `src/users.js`: user-management rules and database changes.
@@ -151,13 +154,13 @@ npm test --workspace user-service
 
 Expect 200 with `{"status":"ok"}` for health and 401 for unauthenticated users. Health is a process check, as specified; it is not proof that Cognito or audit import is healthy.
 
-Leave `WORKER_ENABLED=true`. It runs the recoverable identity jobs. Leave `CLOUDTRAIL_AUDIT_ENABLED=true` for authentication audit collection. If temporarily disabling the importer locally because your profile lacks CloudTrail permission, hosted-login failure auditing is not complete.
+Leave `WORKER_ENABLED=true`. It runs recoverable identity jobs and the event/maintenance queues; see [Aurora auto-pause](AURORA-AUTO-PAUSE.md). Leave `CLOUDTRAIL_AUDIT_ENABLED=true` for authentication audit collection. If temporarily disabling the importer locally because your profile lacks CloudTrail permission, hosted-login failure auditing is not complete.
 
 ## API contract
 
 | Method and path | Caller / body | Result |
 |---|---|---|
-| `GET /api/audit` | Root/Admin; optional filters described below | Authorized audit records with a continuation cursor |
+| `GET /api/user-audit` | Root/Admin; optional filters described below | Authorized audit records with a continuation cursor |
 | `POST /api/auth/login` | Public; `{state, codeChallenge}` | Cognito authorization URL |
 | `POST /api/auth/token` | Public; `{code, codeVerifier}` | Verified session and profile after OAuth callback |
 | `POST /api/auth/refresh` | Public; `{refreshToken}` | Refreshed session if still authorized |
@@ -203,7 +206,7 @@ Sign-in, callbacks, session handling, the dedicated Admin/Agent Management pages
 
 ## Authorized audit viewing
 
-`GET /api/audit` is protected by the same token, active-status and revocation checks as user management, plus the Admin role check. Root Admin sees all user-service audit rows. Ordinary Admins see rows where they are the actor or target, or where the recorded actor or target maps to an Agent. This includes Agents created by other Admins, consistent with the current all-Agent read permission. It does not expose unrelated Admin activity or unattributed system events. Agent and service callers are denied; query parameters cannot override this scope. There are no audit update/delete routes.
+`GET /api/user-audit` is protected by the same token, active-status and revocation checks as user management, plus the Admin role check. Root Admin sees all user-service audit rows. Ordinary Admins see rows where they are the actor or target, or where the recorded actor or target maps to an Agent. This includes Agents created by other Admins, consistent with the current all-Agent read permission. It does not expose unrelated Admin activity or unattributed system events. Agent and service callers are denied; query parameters cannot override this scope. There are no audit update/delete routes.
 
 Optional query parameters: `pageSize` (1–100; default 25), `action` (Create/Read/Update/Delete), `actorId`, `targetId` (exact IDs, including system identifiers), `from` (inclusive UTC timestamp), `to` (exclusive UTC timestamp), and `cursor` (the previous response's opaque `nextCursor`). Use the same filters while continuing. Rows are sorted newest first by event time and record ID. Microsecond precision is retained in cursors so entries are not skipped when event times share a millisecond. Each response contains `items`, `pageSize` and `nextCursor` (null at the end). Refresh starts a new traversal; events imported later may appear on refresh.
 
@@ -217,15 +220,18 @@ When another service needs `/api/users/{id}`, deploy `infrastructure/cognito-ser
 
 Put each allowed client ID in user-service's `COGNITO_SERVICE_CLIENT_IDS`. For the calling service, configure its own `COGNITO_SERVICE_CLIENT_IDS`, `SERVICE_CLIENT_SECRET_ARN`, `COGNITO_TOKEN_URL`, `COGNITO_SERVICE_SCOPE=crm/internal`, and `USER_SERVICE_URL`. Grant its task role access only to its own secret. Adopt the shared-auth replacement in all service images. M2M configuration is unnecessary for the initial browser-to-user-service test.
 
-For ECS/Aurora later:
+For ECS/Aurora, follow the [deployment guide](../infrastructure/services/README.md).
+The new `infrastructure/services/user-service.yaml` imports the shared compute,
+database and security exports and runs two instances on port **3000** (local `.env`
+can retain port 3001). It declares verified database TLS, Cognito configuration,
+bounded task permissions, CloudTrail auditing and JSON logging. Optional recovery
+queue imports preserve confirmed hosted-reset auditing when that stack is enabled.
 
-- The infrastructure owner supplies networking, database/schema credentials, cluster, ALB and task/execution roles through the team's existing CloudFormation design. This handoff does not create those shared stacks.
-- Attach the Cognito policy output to the user-service task role. Add narrowly scoped Secrets Manager/KMS access for its DB credential.
-- Use `DB_SSL=true` and `DB_SSL_CA=/app/certs/global-bundle.pem`; fetch the public CA bundle from the URL in `certs/README.md` before the image build.
-- Build from the **repo root** with `docker build -f user-service/Dockerfile -t user-service .` after updating the lockfile. Both shared and service code are included.
-- Set `HOST=0.0.0.0`, `PORT=3001`, real Secrets Manager references, production URLs and `NODE_ENV=production` in the task definition. Do not use the local plaintext password variables in AWS.
-- The API does not trust forwarded IP headers by default. Behind an ALB, public auth rate limits may be shared by requests coming through that proxy. Configure a narrowly trusted proxy topology or edge rate limits in the deployment before broader use; do not blindly trust arbitrary `X-Forwarded-For` values.
-- Put the ECS service/task definition and ALB routing in `/infrastructure`, as your PM requires. No console-created runtime resources are necessary.
+The deployment helper builds committed source using a full Git SHA tag, downloads
+the public RDS CA bundle, discovers the hosts' architecture and ALB subnet CIDRs,
+and checks shared routing/redirect prerequisites before deploying. `TRUST_PROXY_CIDRS`
+trusts only those ALB subnets; leave it empty locally. No target group, listener
+rule, ECR repository or database ingress rule is created by the service stack.
 
 ## Verification status and acceptance checks
 
@@ -251,7 +257,7 @@ Continue acceptance against local PostgreSQL plus the development Cognito pool:
 5. Name updates produce before/after audit rows in the same transaction. Own role/status updates fail.
 6. Missing disable reason fails; disabling Root fails; disabling an owned Agent retains the user and rejects their existing token. Check the other services' 30-second cache behavior.
 7. Password change/reset succeeds without any password/code/token in SQL audit rows or application logs. Reuse and expiry of reset codes fail. Test logout against an already-issued token.
-8. Generate a failed password attempt and failed TOTP attempt in hosted login. Confirm the source CloudTrail event and its imported `users.audit_log` row. Verify eventual success and recovery events too. The importer polls every minute and leaves a five-minute delivery buffer.
+8. Generate a failed password attempt and failed TOTP attempt in hosted login. Confirm the source CloudTrail event and its imported `users.audit_log` row. Verify eventual success and recovery events too. The event queue handles delivered observations; shared daily history catch-up leaves a five-minute delivery buffer. Verify both routes using [the Aurora acceptance checks](AURORA-AUTO-PAUSE.md).
 9. Force a Cognito permission/network failure after job reservation; confirm the pending job survives restart and does not create duplicate accounts on retry. Check `identity_job.last_error` for pending jobs; an actor disabled before provisioning completes must not have their job silently authorized by another user.
 10. Run the shared authentication matrix with real expired, altered, wrong-client and ID tokens; fake-verifier unit tests are not a substitute for that integration check.
 

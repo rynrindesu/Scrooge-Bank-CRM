@@ -22,7 +22,7 @@
 const SftpClient = require("ssh2-sftp-client");
 const { getSecret, requireEnv } = require("@crm/shared/config");
 const { SftpError } = require("../errors");
-const { selectTransactionFiles } = require("./files");
+const { selectTransactionFiles, selectUnsupportedFiles } = require("./files");
 const { logger: defaultLogger } = require("../logger");
 
 // Where the mock server puts the files (files are in /outbound/).
@@ -156,6 +156,7 @@ function abandonConnection(client, logger) {
  *
  * @returns {Promise<{
  *   listFiles: () => Promise<Array<{ name: string, fileDate: string }>>,
+ *   listUnsupportedFiles: () => Promise<Array<{ name: string }>>,
  *   download: (file: { name: string }) => Promise<Buffer>,
  *   close: () => Promise<void> }>}
  */
@@ -205,6 +206,24 @@ async function connectSftp(credentials, { Client = SftpClient, logger = defaultL
                 });
             }
             return selectTransactionFiles(entries);
+        },
+
+        /** Regular files in the outbound folder that are not transaction files (wrong name or format), by name. */
+        async listUnsupportedFiles() {
+            let entries;
+            try {
+                entries = await client.list(REMOTE_DIR);
+            } catch (cause) {
+                throw failure(logger, {
+                    kind: "list",
+                    message: "Could not list files on the SFTP server",
+                    logMessage: "SFTP file listing failed",
+                    cause,
+                    secrets,
+                    details: { directory: REMOTE_DIR },
+                });
+            }
+            return selectUnsupportedFiles(entries);
         },
 
         /** Downloads the CSV and returns its contents as a Buffer (raw bytes).

@@ -62,11 +62,16 @@ async function counts() {
 }
 const EMPTY = { batches: 0, transactions: 0, audits: 0 };
 
+/** A transaction saved by an earlier run: it needs its earlier batch too (batch_id is NOT NULL). */
 async function insertExistingTransaction(transactionId) {
+    const { rows } = await query(
+        `INSERT INTO transactions.ingestion_batch (start_time, end_time, status, triggered_by)
+         VALUES ('2026-10-01T07:00:00Z', '2026-10-01T07:00:01Z', 'Successful', 'EventDriven') RETURNING batch_id`,
+    );
     await query(
-        `INSERT INTO transactions.transaction (transaction_id, client_id, account_id, transaction_type, amount, date, status)
-         VALUES ($1, $2, $3, 'Deposit', 1.00, '2026-10-01T08:00:00Z', 'Completed')`,
-        [transactionId, CLIENT, ACCOUNT],
+        `INSERT INTO transactions.transaction (transaction_id, client_id, account_id, transaction_type, amount, date, status, batch_id)
+         VALUES ($1, $2, $3, 'Deposit', 1.00, '2026-10-01T08:00:00Z', 'Completed', $4)`,
+        [transactionId, CLIENT, ACCOUNT, rows[0].batch_id],
     );
 }
 
@@ -168,7 +173,16 @@ test("a Successful file commits its transactions, its batch and its audit entry 
     const audit = (await query("SELECT * FROM transactions.audit_log")).rows;
     assert.equal(audit.length, 1);
     assert.deepEqual([audit[0].crud_action, audit[0].entity_id, audit[0].agent_id], ["Create", saved.batchId, "system:ingestion"]);
-    assert.deepEqual(JSON.parse(audit[0].after_value), { sourceFile: null, status: "Successful", recordsAccepted: 2, recordsRejected: 0 });
+    assert.deepEqual(JSON.parse(audit[0].after_value), {
+        sourceFile: null,
+        status: "Successful",
+        recordsProcessed: 2,
+        recordsAccepted: 2,
+        recordsRejected: 0,
+        startTime: START.toISOString(),
+        endTime: END.toISOString(),
+        errorMessage: null,
+    });
 });
 
 test("a PartiallySuccessful file stores its accepted rows and its rejection details, and audits the requester", { timeout: 30000 }, async () => {
@@ -224,7 +238,7 @@ test("every transaction field is stored and nothing extra: rowNumber has no colu
 test("a failure part-way rolls back everything: no batch, no transactions, no audit entry", { timeout: 30000 }, async () => {
     await insertExistingTransaction(id(2)); // the second record will collide with this one
     const before = await counts();
-    assert.deepEqual(before, { batches: 0, transactions: 1, audits: 0 });
+    assert.deepEqual(before, { batches: 1, transactions: 1, audits: 0 }, "only the earlier run's batch and transaction");
 
     await assert.rejects(save({ records: [record(1), record(2), record(3)] }), (err) => err.code === "23505");
 
@@ -244,7 +258,7 @@ test("if the audit entry cannot be written, the batch and the transactions are r
 test("after a rolled-back save, a separate Failed batch with its own audit entry is recorded", { timeout: 30000 }, async () => {
     await insertExistingTransaction(id(1));
     await assert.rejects(save(), (err) => err.code === "23505");
-    assert.deepEqual(await counts(), { batches: 0, transactions: 1, audits: 0 });
+    assert.deepEqual(await counts(), { batches: 1, transactions: 1, audits: 0 }, "the earlier run's batch only");
 
     // What ingest.js does next: a fresh transaction, no transactions, a fixed message.
     const recorded = await saveIngestionBatch({
@@ -255,9 +269,9 @@ test("after a rolled-back save, a separate Failed batch with its own audit entry
         endTime: END,
     });
     assert.equal(recorded.status, "Failed");
-    assert.deepEqual(await counts(), { batches: 1, transactions: 1, audits: 1 }, "one Failed batch and its audit entry; still only the pre-existing transaction");
+    assert.deepEqual(await counts(), { batches: 2, transactions: 1, audits: 1 }, "one new Failed batch and its audit entry; still only the pre-existing transaction");
 
-    const batch = (await query("SELECT * FROM transactions.ingestion_batch")).rows[0];
+    const batch = (await query("SELECT * FROM transactions.ingestion_batch WHERE status = 'Failed'")).rows[0];
     assert.deepEqual([batch.status, batch.records_processed, batch.error_message], ["Failed", 0, "The transactions could not be saved because of a system error"]);
     assert.doesNotMatch(JSON.stringify(batch), /duplicate key|transaction_pkey|Key \(/, "no database error text was stored");
 });
@@ -323,6 +337,7 @@ function fakeSftp(files) {
         events,
         sftp: {
             async listFiles() { return files.map((x) => x.file); },
+            async listUnsupportedFiles() { return []; },
             async download(f) { events.push(`download ${f.name}`); return files.find((x) => x.file.name === f.name).content; },
             async close() {},
         },
@@ -366,7 +381,7 @@ test("a run saves each file's outcome: a valid file, a wrong header, and a file 
     assert.match(byStatus.Failed.error_message, /^The header must contain exactly these columns/);
     assert.deepEqual([byStatus.PartiallySuccessful.records_accepted, byStatus.PartiallySuccessful.records_rejected], [1, 1]);
     assert.deepEqual(byStatus.PartiallySuccessful.rejection_details, [
-        { row: 2, transactionId: id(1), reasons: ["transactionId: already exists"] },
+        { row: 2, transactionId: id(1), accountId: ACCOUNT, reasons: ["transactionId: already exists"] },
     ]);
     assert.deepEqual(
         (await query("SELECT source_file FROM transactions.ingestion_batch ORDER BY source_file")).rows.map((r) => r.source_file),
