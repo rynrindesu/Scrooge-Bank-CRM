@@ -26,6 +26,12 @@ Parameters:
     Type: Number
     Default: 14
     AllowedValues: [7, 14, 30, 60, 90]
+  FrontendStackName:
+    Type: String
+    Default: crm-frontend
+    Description: >
+      Its <FrontendStackName>-AppUrl (the app domain) and -DistributionDomainName
+      (the CloudFront domain) exports are the browser origins allowed to upload ID documents.
 
 Resources:
   # ---------- Client documents bucket ----------
@@ -76,6 +82,21 @@ Resources:
       OwnershipControls:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
+      # IDT-93: the browser PUTs the ID image straight to a presigned URL. Only the
+      # frontend's origins, only PUT; the URL itself limits the request to one key.
+      CorsConfiguration:
+        CorsRules:
+          - Id: BrowserIdUploads
+            AllowedMethods: [PUT]
+            AllowedOrigins:
+              - Fn::ImportValue: !Sub '${FrontendStackName}-AppUrl'
+              - !Sub
+                - 'https://${Domain}'
+                - Domain:
+                    Fn::ImportValue: !Sub '${FrontendStackName}-DistributionDomainName'
+            AllowedHeaders: [content-type]
+            ExposedHeaders: [ETag]
+            MaxAge: 3000
       # Only onboarding/ triggers extraction. manual/ (client-service uploads) never does.
       NotificationConfiguration:
         QueueConfigurations:
@@ -250,7 +271,7 @@ Resources:
       Description: Extracts ID document fields with Textract into the onboarding job draft (IDT-104).
       Runtime: nodejs22.x
       Handler: index.handler
-      # Built by `npm run build --workspace crm-extraction`; uploaded by `aws cloudformation package`.
+      # Built by `npm run build:release --workspace crm-extraction`; uploaded by `aws cloudformation package`.
       Code: ../documents-service/lambdas/extraction/dist/
       Role: !GetAtt ExtractionFunctionRole.Arn
       MemorySize: 512
@@ -277,6 +298,9 @@ Resources:
             Fn::ImportValue: !Sub '${DatabaseStackName}-DocumentsDbSecretArn'
           DB_POOL_MAX: '1'
           DB_SSL: 'true'
+          # The RDS CA bundle that `npm run build:release` puts into the package, so
+          # the Lambda verifies Aurora's certificate.
+          DB_SSL_CA: /var/task/global-bundle.pem
           DOCUMENTS_BUCKET: !Sub 'crm-client-documents-${AWS::AccountId}'
           TEXTRACT_MODE: live
           EXTRACTION_CONFIDENCE_THRESHOLD: !Ref ConfidenceThreshold
@@ -314,13 +338,15 @@ Outputs:
 
 # ---------------------------------------------------------------------------
 # Deploy (after crm-network, crm-database and crm-iam exist), from the repo root:
-#   npm run build --workspace crm-extraction
+#   npm run build:release --workspace crm-extraction   (adds the RDS CA bundle)
 #   aws cloudformation package --template-file infrastructure/extraction.yaml \
 #     --s3-bucket crm-deploy-<accountId> --output-template-file packaged.yaml
 #   aws cloudformation deploy --template-file packaged.yaml --stack-name crm-extraction \
-#     --capabilities CAPABILITY_IAM \
+#     --capabilities CAPABILITY_IAM --region ap-southeast-1 \
 #     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy
 # The --role-arn is required: our IAM users can't create IAM roles, so CloudFormation
 # creates them through crm-cfn-deploy. Updates and deletes keep using that role.
-# Then apply documents-service/migrations/*.sql as documents_svc (RDS Query Editor).
+# Then apply each new documents-service/migrations/*.sql once as documents_svc,
+# through the RDS Data API with the crm/db/documents secret (see
+# documents-service/lambdas/extraction/README.md, "Deploy").
 # ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@
     "test": "node --test \"tests/unit/**/*.test.js\"",
     "test:integration": "node scripts/run-integration.js",
     "build": "node scripts/build.js",
+    "build:release": "node scripts/build.js --release",
     "invoke": "node --env-file=.env scripts/invoke-local.js",
     "test-env:up": "docker compose -f test-env/docker-compose.yml up -d --wait",
     "test-env:down": "docker compose -f test-env/docker-compose.yml down -v",

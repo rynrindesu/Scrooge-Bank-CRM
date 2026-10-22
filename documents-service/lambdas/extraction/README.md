@@ -73,21 +73,33 @@ See `.env.example`. In AWS, `extraction.yaml` sets everything: database settings
 
 ## Deploy
 
-Needs `crm-network`, `crm-database` and `crm-iam` deployed first. From the repo root:
+Needs `crm-network`, `crm-database`, `crm-iam` and `crm-frontend` deployed first (the bucket's CORS rule imports `crm-frontend-AppUrl`). From the repo root:
 
 ```bash
-npm run build --workspace crm-extraction
+npm run build:release --workspace crm-extraction   # build + the RDS CA bundle for DB_SSL_CA
 aws cloudformation package --template-file infrastructure/extraction.yaml \
-  --s3-bucket crm-deploy-<accountId> --output-template-file packaged.yaml
+  --s3-bucket crm-deploy-<accountId> --s3-prefix crm-extraction --output-template-file packaged.yaml
 aws cloudformation deploy --template-file packaged.yaml --stack-name crm-extraction \
-  --capabilities CAPABILITY_IAM --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy
+  --capabilities CAPABILITY_IAM --region ap-southeast-1 \
+  --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy
 ```
 
-Then apply `documents-service/migrations/001_onboarding_job.sql` as `documents_svc`.
+Then apply each new file in `documents-service/migrations/` once, as `documents_svc`. Aurora is private, but the RDS Data API is on, so this works from a laptop with the `crm/db/documents` secret. Run every statement inside one transaction:
+
+```bash
+CLUSTER=$(aws cloudformation list-exports --query "Exports[?Name=='crm-database-ClusterArn'].Value" --output text)
+SECRET=$(aws cloudformation list-exports --query "Exports[?Name=='crm-database-DocumentsDbSecretArn'].Value" --output text)
+TX=$(aws rds-data begin-transaction --resource-arn "$CLUSTER" --secret-arn "$SECRET" --database postgres --query transactionId --output text)
+aws rds-data execute-statement --resource-arn "$CLUSTER" --secret-arn "$SECRET" --database postgres \
+  --transaction-id "$TX" --sql "<one statement>"          # repeat per statement
+aws rds-data commit-transaction --resource-arn "$CLUSTER" --secret-arn "$SECRET" --transaction-id "$TX"
+```
+
+The Data API runs one statement per call, so `001_onboarding_job.sql` is two calls: the `CREATE TABLE` and the `CREATE INDEX`.
 
 ## Known limits and follow-ups
 
 - **firstName / lastName** are a proposed split for the agent to review. NRIC names are split surname-first (`TAN AH KOW` -> `TAN` / `AH KOW`); passports use the MRZ's own surname / given names.
 - **Passport date of birth** uses a two-digit year from the MRZ: years after the current year are read as 19xx.
-- **Browser uploads (Sprint 2)**: the bucket has no CORS rules yet. The Documents API's presigned uploads will need CORS for `https://app.itsag3t1.com`, and its role needs `kms:GenerateDataKey` on `crm-extraction-ClientDocumentsKeyArn`.
-- **DB TLS**: `DB_SSL=true` without a CA bundle makes `@crm/shared` connect without verifying Aurora's certificate (it logs a warning). Worth fixing team-wide by shipping the RDS CA bundle and setting `DB_SSL_CA`.
+- **Browser uploads (IDT-93)**: the bucket allows `PUT` only from the frontend's two origins: `crm-frontend-AppUrl` (the app domain) and its CloudFront domain (`crm-frontend-DistributionDomainName`). The Documents API's task role signs the URLs and holds `s3:PutObject` on `onboarding/*` plus `kms:GenerateDataKey` on the bucket key (`infrastructure/documents-service.yaml`).
+- **DB TLS**: `build:release` packages the RDS CA bundle and the template sets `DB_SSL_CA`, so the Lambda verifies Aurora's certificate. A plain `npm run build` (local runs) has no bundle.

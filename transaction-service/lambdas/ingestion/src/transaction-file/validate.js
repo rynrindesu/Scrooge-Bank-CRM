@@ -28,6 +28,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AMOUNT = /^\d{1,13}\.\d{2}$/;
 const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/;
 
+// A file's day is a Singapore day: transactions_20261015.csv holds the transactions from 15 Oct 00:00:00 to
+// 23:59:59 Singapore time, which is 14 Oct 16:00:00Z to 15 Oct 15:59:59Z. The timestamps themselves stay UTC.
+const SINGAPORE_TIME_ZONE = "Asia/Singapore";
+const singaporeDateParts = new Intl.DateTimeFormat("en-US", {
+    timeZone: SINGAPORE_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+});
+
 const TRANSACTION_TYPES = ["Deposit", "Withdrawal"];
 const STATUSES = ["Completed", "Pending", "Failed"];
 const ID_COLUMNS = ["transactionId", "clientId", "accountId"];
@@ -50,6 +60,12 @@ function parseUtcTimestamp(value) {
     return isReal ? date : null;
 }
 
+/** The Singapore calendar date of an instant, as "YYYY-MM-DD". */
+function singaporeDate(date) {
+    const parts = Object.fromEntries(singaporeDateParts.formatToParts(date).map((part) => [part.type, part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 function checkDate(value, { fileDate, now }, reasons) {
     const date = parseUtcTimestamp(value);
     if (!date) {
@@ -59,9 +75,9 @@ function checkDate(value, { fileDate, now }, reasons) {
     if (date.getTime() > now.getTime()) {
         reasons.push("date: must not be in the future");
     }
-    // The file transactions_YYYYMMDD.csv may only hold transactions from that UTC day.
-    if (date.toISOString().slice(0, 10) !== fileDate) {
-        reasons.push("date: must fall on the date in the file name (UTC)");
+    // The file transactions_YYYYMMDD.csv may only hold transactions from that Singapore day.
+    if (singaporeDate(date) !== fileDate) {
+        reasons.push("date: must fall on the date in the file name (Singapore time)");
     }
     return date;
 }
@@ -76,7 +92,7 @@ function checkAmount(value, reasons) {
     }
 }
 
-/** Validate one row. Returns { record } when valid, otherwise { transactionId, reasons }. */
+/** Validate one row. Returns { record } when valid, otherwise { transactionId, accountId, reasons }. */
 function validateRow(fields, context, seenIds) {
     const reasons = [];
 
@@ -107,7 +123,10 @@ function validateRow(fields, context, seenIds) {
         seenIds.add(transactionId);
     }
 
-    if (reasons.length > 0) return { transactionId, reasons };
+    // Like transactionId, the accountId of a rejected row is kept only when it is a real UUID, so text from
+    // the file that is not an ID is never stored or shown.
+    const accountId = UUID.test(fields.accountId) ? fields.accountId.toLowerCase() : null;
+    if (reasons.length > 0) return { transactionId, accountId, reasons };
     return {
         record: {
             transactionId,
@@ -126,7 +145,7 @@ function validateRow(fields, context, seenIds) {
  * @param {{ fileDate: string, now: Date }} context  fileDate is the YYYY-MM-DD from the file name
  * @returns {{ recordsProcessed: number,
  *             accepted: Array<object>,
- *             rejected: Array<{ row: number, transactionId: string|null, reasons: string[] }> }}
+ *             rejected: Array<{ row: number, transactionId: string|null, accountId: string|null, reasons: string[] }> }}
  *   `rejected` is the shape stored in ingestion_batch.rejection_details.
  *
  * Validate all rows in the CSV file.
@@ -148,6 +167,7 @@ function validateRecords(rows, context) {
             rejected.push({
                 row: rowNumber,
                 transactionId: null,
+                accountId: null,
                 reasons: [`row: expected ${COLUMNS.length} fields but found ${fieldCount}`],
             });
             continue;
@@ -159,6 +179,7 @@ function validateRecords(rows, context) {
             rejected.push({
                 row: rowNumber,
                 transactionId: result.transactionId,
+                accountId: result.accountId,
                 reasons: result.reasons,
             });
         }
@@ -186,4 +207,4 @@ function toTransactionFields(record) {
     return Object.fromEntries(TRANSACTION_FIELDS.map((field) => [field, record[field]]));
 }
 
-module.exports = { validateRecords, parseUtcTimestamp, toTransactionFields, TRANSACTION_FIELDS };
+module.exports = { validateRecords, parseUtcTimestamp, singaporeDate, toTransactionFields, TRANSACTION_FIELDS };

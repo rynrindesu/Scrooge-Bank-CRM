@@ -9,6 +9,7 @@ const { randomUUID } = require('node:crypto');
 const shared = require('@crm/shared');
 const { AppError } = shared;
 const { uploadKey } = require('./storage');
+const { draftFields, confirmKey, maskAuditValue } = require('./draft');
 
 /** The API view of a job row (camelCase, as in the spec's OnboardingJob). */
 function toJob(row) {
@@ -18,6 +19,9 @@ function toJob(row) {
     status: row.status,
     manualFields: row.manual_fields,
     extractedFields: row.extracted_fields,
+    // manualFields + extractedFields merged in client field names: what the
+    // review form shows and the agent corrects before confirming.
+    draft: draftFields(row),
     overallConfidence: row.overall_confidence === null ? null : Number(row.overall_confidence),
     extractionError: row.extraction_error,
     discardedReason: row.discarded_reason,
@@ -30,17 +34,47 @@ function toJob(row) {
   };
 }
 
+/**
+ * A dashboard list item: enough to pick a job, without the draft. The name is
+ * the extracted fullName (null until extraction finishes); ID numbers, dates of
+ * birth and contact details stay in the single-job view.
+ */
+function toSummary(row) {
+  return {
+    jobId: row.job_id,
+    docType: row.doc_type,
+    status: row.status,
+    clientName: row.client_name,
+    overallConfidence: row.overall_confidence === null ? null : Number(row.overall_confidence),
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 /** Agents see only the jobs they started; Admins see every job. */
 function assertCanSee(actor, row) {
   if (actor.role !== 'Admin' && row.created_by !== actor.userId)
     throw new AppError('FORBIDDEN', 'This onboarding job belongs to another agent');
 }
 
+/** Only the agent who started a job may confirm or discard it (Path 2 creates their client). */
+function assertOwner(actor, row) {
+  if (row.created_by !== actor.userId)
+    throw new AppError('FORBIDDEN', 'This onboarding job belongs to another agent');
+}
+
+const REVIEWABLE = ['ManualReview', 'ExtractionReady'];
+const TERMINAL = ['Confirmed', 'Discarded'];
+
 /**
  * @param {{ storage: { presignUpload(key: string): Promise<{url: string, expiresAt: string}> },
  *   db?: { withTransaction: Function, query: Function, writeAudit: Function } }} deps
  */
-function createJobs({ storage, db = shared }) {
+function createJobs({
+  storage, db = shared, callService = shared.callService,
+  clientServiceUrl = () => shared.requireEnv('CLIENT_SERVICE_URL'),
+}) {
   /** POST /api/onboarding/jobs: an Open job plus a URL to upload the ID image to. */
   async function create(actor, { docType, manualFields }) {
     const jobId = randomUUID();
@@ -66,15 +100,202 @@ function createJobs({ storage, db = shared }) {
     return { ...toJob(row), uploadUrl: upload.url, uploadUrlExpiresAt: upload.expiresAt };
   }
 
-  /** GET /api/onboarding/jobs/{jobId}: current status and the draft (polled while extracting). */
+  /**
+   * GET /api/onboarding/jobs/{jobId}: current status and the draft (polled while
+   * extracting). The draft is client data, so each read is audited (STD-AUDIT-03),
+   * in the same transaction as the read.
+   */
   async function get(actor, jobId) {
-    const { rows } = await db.query('SELECT * FROM onboarding_job WHERE job_id = $1', [jobId]);
-    if (!rows[0]) throw new AppError('NOT_FOUND', 'Onboarding job not found');
-    assertCanSee(actor, rows[0]);
-    return toJob(rows[0]);
+    return db.withTransaction(async (tx) => {
+      const { rows } = await tx.query('SELECT * FROM onboarding_job WHERE job_id = $1', [jobId]);
+      if (!rows[0]) throw new AppError('NOT_FOUND', 'Onboarding job not found');
+      assertCanSee(actor, rows[0]);
+      await db.writeAudit(tx, { crudAction: 'Read', entityId: jobId, agentId: actor.userId });
+      return toJob(rows[0]);
+    });
   }
 
-  return { create, get };
+  /**
+   * GET /api/onboarding/jobs: the "Pending verification" dashboard list (IDT-95),
+   * e.g. ?status=ManualReview,ExtractionReady. Agents list only their own jobs
+   * (agentId defaults to them); Admins may list any agent's jobs, or everyone's.
+   * Oldest first, so the job that has waited longest is at the top.
+   */
+  async function list(actor, { statuses, agentId, page, pageSize }) {
+    if (actor.role !== 'Admin') {
+      if (agentId && agentId !== actor.userId)
+        throw new AppError('FORBIDDEN', 'Agents can only list their own onboarding jobs');
+      agentId = actor.userId;
+    }
+    const params = [];
+    const where = [];
+    if (agentId) where.push(`created_by = $${params.push(agentId)}`);
+    if (statuses) where.push(`status = ANY($${params.push(statuses)}::text[])`);
+    const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    return db.withTransaction(async (tx) => {
+      // count(*) OVER () gives the total before LIMIT in the same query, so the
+      // page and totalItems come from one snapshot.
+      const { rows } = await tx.query(
+        `SELECT job_id, doc_type, status, extracted_fields->'fullName'->>'value' AS client_name,
+           overall_confidence, created_by, created_at, updated_at, count(*) OVER () AS total_items
+         FROM onboarding_job ${filter}
+         ORDER BY created_at, job_id
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, pageSize, (page - 1) * pageSize],
+      );
+      let totalItems = rows.length ? Number(rows[0].total_items) : 0;
+      // A page past the end has no row to carry the total, so count it separately.
+      if (!rows.length && page > 1) {
+        const count = await tx.query(`SELECT count(*)::integer AS total FROM onboarding_job ${filter}`, params);
+        totalItems = count.rows[0].total;
+      }
+      // One Read row per list request (as client-service does), recording the
+      // filter that was applied. agentId is null when an Admin lists everyone.
+      await db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: 'onboarding_jobs:list',
+        agentId: actor.userId,
+        afterValue: { statuses, agentId: agentId || null, page, pageSize },
+      });
+      return { items: rows.map(toSummary), page, pageSize, totalItems };
+    });
+  }
+
+  /** Locks the job row for a status change, and checks who may change it. */
+  async function lockOwnJob(tx, actor, jobId) {
+    const { rows } = await tx.query('SELECT * FROM onboarding_job WHERE job_id = $1 FOR UPDATE', [jobId]);
+    if (!rows[0]) throw new AppError('NOT_FOUND', 'Onboarding job not found');
+    assertOwner(actor, rows[0]);
+    return rows[0];
+  }
+
+  /**
+   * POST /api/onboarding/jobs/{jobId}/confirm (IDT-96, IDT-97). The agent's submit
+   * is the verification: client-service creates the Verified client through
+   * createClientRecord() (Path 2), and only then is the job Confirmed.
+   *
+   * The job row stays locked during the call, so a discard can't slip in between
+   * creating the client and confirming the job. If client-service rejects the
+   * fields (duplicate email/phone, a validation rule), the rejection is audited,
+   * the job keeps its status and the error goes back to the agent to correct and
+   * retry. If this transaction fails after the client was created, a retry sends
+   * the same idempotency key and client-service returns the same client.
+   */
+  async function confirm(actor, jobId, { fields }) {
+    const idempotencyKey = confirmKey(jobId);
+    const outcome = await db.withTransaction(async (tx) => {
+      const row = await lockOwnJob(tx, actor, jobId);
+      if (row.status === 'Confirmed') throw new AppError('INVALID_STATE', 'This onboarding job is already confirmed');
+      if (row.status === 'Discarded') throw new AppError('INVALID_STATE', 'A discarded onboarding job cannot be confirmed');
+      if (!REVIEWABLE.includes(row.status))
+        throw new AppError('INVALID_STATE', 'Extraction has not finished yet. Try again when the draft is ready.');
+
+      let created;
+      try {
+        const { data } = await callService(`${clientServiceUrl().replace(/\/+$/, '')}/api/clients`, {
+          method: 'POST',
+          idempotencyKey,
+          // An agent is waiting on this click.
+          timeoutMs: 8000,
+          retries: 1,
+          body: {
+            onboardingJobId: jobId,
+            agentId: actor.userId,
+            objectKey: row.s3_object_key,
+            extractedFields: row.extracted_fields,
+            confidenceScore: row.overall_confidence === null ? null : Number(row.overall_confidence),
+            client: { ...fields, identityType: row.doc_type, reviewed: true },
+          },
+        });
+        created = data;
+      } catch (err) {
+        if (!(err instanceof AppError)) throw err;
+        // Client creation rejected: jobId, reason, time (the row's). Committed
+        // even though the confirm fails, and the job stays unconfirmed.
+        await db.writeAudit(tx, {
+          crudAction: 'Update',
+          entityId: jobId,
+          attributeName: 'confirmation',
+          afterValue: { outcome: 'Rejected', errorCode: err.code, reason: err.message, idempotencyKey },
+          agentId: actor.userId,
+        });
+        return { error: err };
+      }
+
+      const { rows } = await tx.query(
+        `UPDATE onboarding_job SET status = 'Confirmed', client_id = $2, confirmed_at = now(), updated_at = now()
+         WHERE job_id = $1 RETURNING *`,
+        [jobId, created.clientId],
+      );
+      const after = rows[0];
+      // Agent confirmation: the fields corrected from the draft, before and after
+      // (masked like client-service's own audit rows).
+      const draft = draftFields(row);
+      for (const field of Object.keys(draft)) {
+        if ((draft[field] ?? null) === (fields[field] ?? null)) continue;
+        await db.writeAudit(tx, {
+          crudAction: 'Update',
+          entityId: jobId,
+          attributeName: field,
+          beforeValue: maskAuditValue(field, draft[field]),
+          afterValue: maskAuditValue(field, fields[field]),
+          agentId: actor.userId,
+        });
+      }
+      await db.writeAudit(tx, {
+        crudAction: 'Update',
+        entityId: jobId,
+        attributeName: 'status',
+        beforeValue: row.status,
+        afterValue: after.status,
+        agentId: actor.userId,
+      });
+      // Client created via confirm: jobId, the returned clientId and the key used.
+      await db.writeAudit(tx, {
+        crudAction: 'Update',
+        entityId: jobId,
+        attributeName: 'confirmation',
+        afterValue: { outcome: 'ClientCreated', clientId: created.clientId, idempotencyKey, confirmedAt: after.confirmed_at },
+        agentId: actor.userId,
+      });
+      return { job: toJob(after) };
+    });
+    if (outcome.error) throw outcome.error;
+    return outcome.job;
+  }
+
+  /**
+   * PUT /api/onboarding/jobs/{jobId}/discard: the agent decides not to proceed.
+   * No client is created. Allowed from any non-terminal status; crm-extraction
+   * only writes a draft to a job that is still ExtractionPending, so a job
+   * discarded mid-extraction stays Discarded.
+   */
+  async function discard(actor, jobId, { reason }) {
+    return db.withTransaction(async (tx) => {
+      const row = await lockOwnJob(tx, actor, jobId);
+      if (TERMINAL.includes(row.status))
+        throw new AppError('INVALID_STATE', `A ${row.status.toLowerCase()} onboarding job cannot be discarded`);
+      const { rows } = await tx.query(
+        `UPDATE onboarding_job SET status = 'Discarded', discarded_reason = $2, discarded_at = now(), updated_at = now()
+         WHERE job_id = $1 RETURNING *`,
+        [jobId, reason],
+      );
+      const after = rows[0];
+      // jobId, agentId, the status at the time of discard (beforeValue), the
+      // reason and discardedAt.
+      await db.writeAudit(tx, {
+        crudAction: 'Update',
+        entityId: jobId,
+        attributeName: 'status',
+        beforeValue: row.status,
+        afterValue: { status: after.status, discardedReason: reason, discardedAt: after.discarded_at },
+        agentId: actor.userId,
+      });
+      return toJob(after);
+    });
+  }
+
+  return { create, get, list, confirm, discard };
 }
 
-module.exports = { createJobs, toJob };
+module.exports = { createJobs, toJob, toSummary };
