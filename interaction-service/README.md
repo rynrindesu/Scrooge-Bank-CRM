@@ -13,7 +13,15 @@ npm test --workspace interaction-service
 node --env-file=interaction-service/.env interaction-service/src/server.js
 ```
 
-The service listens on port `3000` by default. Local Postgres should expose the `interactions` schema and use the credentials in the uncommitted `.env`.
+The example environment sets the API port to `3005`, leaving `3000` for
+documents-service. Without `PORT`, the server defaults to `3000`. Local Postgres
+should expose the `interactions` schema and use the credentials in the
+uncommitted `.env`.
+
+For the full local stack, use the shared integration database on port `5432`.
+For standalone interaction development, `docker-compose.dev.yml` instead
+publishes its separate database on port `5435`; set `DB_PORT=5435` in `.env`
+when using that database. These are separate databases with separate data.
 
 Apply `migrations/001_interaction_tables.sql` to the local database before starting the API. Do not run it against Aurora manually; production migrations are applied through the service deployment process.
 
