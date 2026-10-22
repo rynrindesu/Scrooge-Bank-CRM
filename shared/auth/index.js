@@ -113,6 +113,9 @@ function remoteUserStatusCheck({ baseUrl } = {}) {
         try {
             const { data } = await callService(
                 `${url.replace(/\/+$/, "")}/api/users/${encodeURIComponent(userId)}`,
+                // Aurora wake-up, at most one connection-error retry and one service-token
+                // refresh after a 401 share the same 50 s budget. Other HTTP errors are not retried.
+                { timeoutMs: 50000, totalTimeoutMs: 50000, retries: 1, retryConnectionErrorsOnly: true },
             );
             const cutoff = Number(data?.tokensValidAfter || 0);
             const issuedAt = ctx?.payload?.iat;

@@ -7,6 +7,9 @@ FileRules mirrors the ingestion Lambda's row rules (transaction-service/lambdas/
 src/transaction-file/validate.js and external-checks.js), so a generated file that passes
 here is a file ingestion accepts. The mock bank shares no code with the CRM, so the rules
 are restated here rather than imported.
+
+A file's day is a Singapore day: a row belongs in the file whose name is the row's Singapore date,
+and the timestamps themselves are UTC ("...Z").
 """
 import csv
 import importlib.util
@@ -18,6 +21,7 @@ import unittest
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "fixtures" / "accounts.json"
@@ -31,6 +35,7 @@ UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 UUID_V4 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 AMOUNT = re.compile(r"^\d{1,13}\.\d{2}$")
 TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+SGT = ZoneInfo("Asia/Singapore")
 HEADER = "transactionId,clientId,accountId,transactionType,amount,date,status"
 FILE_NAME = re.compile(r"^transactions_(\d{8})\.csv$")
 
@@ -60,7 +65,7 @@ def row_problems(row, file_day):
             p.append("timestamp")
         else:
             ts = datetime.strptime(row["date"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-            if ts.date() != file_day:
+            if ts.astimezone(SGT).date() != file_day:
                 p.append("wrong day")
             if ts > datetime.now(timezone.utc):
                 p.append("future")
@@ -152,7 +157,7 @@ class GeneratorTest(unittest.TestCase):
             names = sorted(p.name for p in out.iterdir())
             self.assertEqual(len(names), 90)
             days = [datetime.strptime(FILE_NAME.match(n).group(1), "%Y%m%d").date() for n in names]
-            today = datetime.now(timezone.utc).date()
+            today = datetime.now(SGT).date()
             self.assertEqual(days[-1], today - timedelta(days=1))
             self.assertEqual(days, [days[0] + timedelta(days=i) for i in range(90)])
             self.assertFalse(list(out.glob("*.tmp")))
@@ -174,19 +179,52 @@ class GeneratorTest(unittest.TestCase):
             self.assertEqual((out / names[-1]).read_bytes(), before, "--force regenerates the same file")
 
     def test_backfill_refuses_future_dates(self):
-        future = (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+        future = (datetime.now(SGT).date() + timedelta(days=1)).isoformat()
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
             gen.main(["--backfill", "3", "--date", future, "--out", tmp])
 
-    def test_future_date_is_refused_but_today_is_allowed(self):
-        today = datetime.now(timezone.utc).date()
+    def test_only_completed_singapore_days_are_generated(self):
+        today = datetime.now(SGT).date()
+        yesterday = today - timedelta(days=1)
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
             gen.main(["--date", (today + timedelta(days=1)).isoformat(), "--out", tmp])
-        with tempfile.TemporaryDirectory() as tmp:
-            gen.main(["--date", today.isoformat(), "--out", tmp])
-            self.assertEqual(len(list(Path(tmp).glob("transactions_*.csv"))), 1)
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            gen.main(["--date", today.isoformat(), "--out", tmp])  # today is not over yet
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
             gen.main(["--backfill", "3", "--date", today.isoformat(), "--out", tmp])
+        with tempfile.TemporaryDirectory() as tmp:
+            gen.main(["--date", yesterday.isoformat(), "--out", tmp])
+            self.assertEqual(len(list(Path(tmp).glob("transactions_*.csv"))), 1)
+
+    def test_default_date_is_yesterday_in_singapore(self):
+        yesterday = datetime.now(SGT).date() - timedelta(days=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            gen.main(["--out", tmp])
+            names = [p.name for p in Path(tmp).glob("transactions_*.csv")]
+            self.assertEqual(names, [f"transactions_{yesterday.strftime('%Y%m%d')}.csv"])
+
+    def test_a_file_covers_exactly_one_singapore_day(self):
+        # 15 Oct in Singapore is 14 Oct 16:00:00Z to 15 Oct 15:59:59Z.
+        day = date(2026, 10, 15)
+        self.assertEqual(gen.timestamp(day, 0), "2026-10-14T16:00:00Z")
+        self.assertEqual(gen.timestamp(day, 24 * 3600 - 1), "2026-10-15T15:59:59Z")
+        self.assertEqual(gen.timestamp(day + timedelta(days=1), 0), "2026-10-15T16:00:00Z")
+        _, rows = read(self.build(day=day))
+        times = sorted(r["date"] for r in rows)
+        self.assertGreater(len(times), 10)
+        self.assertGreaterEqual(times[0], "2026-10-14T16:00:00Z")
+        self.assertLessEqual(times[-1], "2026-10-15T15:59:59Z")
+        # The same boundaries through the row rules (the ones ingestion applies).
+        base = {"transactionId": "00000000-0000-4000-8000-000000000001", "clientId": ACCOUNTS[0]["clientId"],
+                "accountId": ACCOUNTS[0]["accountId"], "transactionType": "Deposit", "amount": "10.00",
+                "status": "Completed"}
+        for stamp, accepted in [
+            ("2026-10-14T15:59:59Z", False),  # last second of 14 Oct
+            ("2026-10-14T16:00:00Z", True),   # first second of 15 Oct
+            ("2026-10-15T15:59:59Z", True),   # last second of 15 Oct
+            ("2026-10-15T16:00:00Z", False),  # first second of 16 Oct
+        ]:
+            self.assertEqual(row_problems({**base, "date": stamp}, day) == [], accepted, stamp)
 
     def test_salary_deposits_are_always_completed(self):
         salaries = 0

@@ -1,8 +1,12 @@
 # LOCAL DEVELOPMENT ONLY: a throwaway SFTP server for developing and testing the ingestion Lambda.
 #
 # It is NOT the team's mock core-banking server (that belongs to the mock-core-banking work) and it is
-# not meant to replace the shared root docker-compose.yml. It only serves the CSV files in
-# tests/integration/fixtures/outbound, read-only, so the Lambda's real SFTP code can be exercised.
+# not meant to replace the shared root docker-compose.yml. It only serves CSV files read-only, so the
+# Lambda's real SFTP code can be exercised. By default it serves tests/integration/fixtures/outbound.
+# To serve files made by the mock bank's generator instead, set LOCAL_SFTP_OUTBOUND to the ABSOLUTE
+# path of the folder that holds them:
+#
+#   LOCAL_SFTP_OUTBOUND="$HOME/crm-mock-outbound" npm run sftp:up --workspace @crm/ingestion
 #
 #   npm run sftp:up --workspace @crm/ingestion        start it
 #   npm run test:integration --workspace @crm/ingestion
@@ -33,5 +37,5 @@ services:
     ports:
       - "127.0.0.1:${LOCAL_SFTP_PORT:-22}:22"
     volumes:
-      - ../tests/integration/fixtures/outbound:/home/crmfeed/outbound:ro
+      - ${LOCAL_SFTP_OUTBOUND:-../tests/integration/fixtures/outbound}:/home/crmfeed/outbound:ro
     restart: "no"

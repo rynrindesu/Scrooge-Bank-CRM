@@ -1,0 +1,50 @@
+'use strict';
+const express = require('express');
+const shared = require('@crm/shared');
+
+/**
+ * Builds the Express app. The order below is required by @crm/shared:
+ * CORS before auth so preflight needs no token, notFound and error handlers last.
+ *
+ * `verifier` and `checkActive` are for tests. In AWS and locally the shared defaults are used
+ * (Cognito token verification, and the user-service status check via USER_SERVICE_URL, or
+ * AUTH_SKIP_ACTIVE_CHECK=true for local development).
+ */
+function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
+  const { createIngestionBatchRoutes } = require('./routes/ingestion-batches');
+  const batches = createIngestionBatchRoutes({ db });
+  const { createTransactionRoutes } = require('./routes/transactions');
+  const transactions = createTransactionRoutes({ db, ...(clientAccess && { clientAccess }) });
+  // A signed-in Agent or an internal service. Admins have no per-client access, so they are refused.
+  const agentOrService = (req, res, next) => {
+    if (req.caller && req.caller.type === 'service') return next();
+    return shared.requireRole('Agent')(req, res, next);
+  };
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(shared.cors());
+  app.use(shared.requestId());
+  app.get('/health', shared.health());
+  app.use(express.json({ limit: '16kb' }));
+  app.use(shared.authenticate({
+    // Routes that accept service tokens: the client snapshot reads a client's transactions.
+    serviceRoutes: [{ method: 'GET', path: '/api/clients/:clientId/transactions' }],
+    ...(verifier && { verifier }),
+    ...(checkActive && { checkActive }),
+  }));
+
+  // Feature routes are registered here, each wrapped in shared.asyncHandler().
+  app.get('/api/admin/ingestion-batches', shared.requireRole('Admin'), shared.asyncHandler(batches.list));
+  app.get('/api/admin/ingestion-batches/:batchId', shared.requireRole('Admin'), shared.asyncHandler(batches.detail));
+  app.get('/api/admin/transactions', shared.requireRole('Admin'), shared.asyncHandler(transactions.list));
+  app.get('/api/clients/:clientId/transactions', agentOrService, shared.asyncHandler(transactions.clientList));
+  app.get('/api/clients/:clientId/transactions/summary', shared.requireRole('Agent'), shared.asyncHandler(transactions.summary));
+  app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent'), shared.asyncHandler(transactions.accountList));
+  app.get('/api/transactions/:transactionId', shared.requireRole('Agent'), shared.asyncHandler(transactions.detail));
+
+  app.use(shared.notFoundHandler());
+  app.use(shared.errorHandler());
+  return app;
+}
+
+module.exports = { createApp };
