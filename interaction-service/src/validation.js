@@ -46,10 +46,15 @@ function nextComplaintStatus(current) {
   return index >= 0 ? COMPLAINT_STATUSES[index + 1] || null : null;
 }
 
+function resumeInvestigationStatus(current) {
+  return current === 'Resolved' ? 'Investigating' : null;
+}
+
 module.exports = {
   COMPLAINT_STATUSES,
   validateGoal,
   validateInteraction,
   validateTask,
   nextComplaintStatus,
+  resumeInvestigationStatus,
 };

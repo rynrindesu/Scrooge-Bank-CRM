@@ -7,7 +7,7 @@ const {
   idempotency, notFoundHandler, requestId, requireRole, requireService,
   withTransaction, writeAudit, auditChanges,
 } = db;
-const { validateGoal, validateInteraction, validateTask, nextComplaintStatus } = require('./validation');
+const { validateGoal, validateInteraction, validateTask, nextComplaintStatus, resumeInvestigationStatus } = require('./validation');
 
 const PAGE_SIZE_DEFAULT = 20;
 const PAGE_SIZE_MAX = 100;
@@ -233,9 +233,12 @@ function createApp({ database = db } = {}) {
       const current = currentResult.rows[0];
       if (!current) throw new AppError('NOT_FOUND', 'Interaction not found');
       if (current.type !== 'Complaint') throw new AppError('INVALID_STATE', 'Only Complaint interactions have a complaint status');
-      const next = nextComplaintStatus(current.complaint_status);
-      if (!next || (req.body.complaintStatus && req.body.complaintStatus !== next)) throw new AppError('INVALID_STATE', 'Complaint status must advance one stage at a time');
-      const result = await tx.query('UPDATE interaction SET complaint_status = $1, outcome = CASE WHEN $1 = \'Resolved\' THEN \'Resolved\' ELSE outcome END, updated_at = now() WHERE interaction_id = $2 RETURNING *', [next, req.params.interactionId]);
+      const requested = req.body.complaintStatus;
+      const resumeStatus = resumeInvestigationStatus(current.complaint_status);
+      const resuming = requested === resumeStatus;
+      const next = resuming ? resumeStatus : nextComplaintStatus(current.complaint_status);
+      if (!next || (requested !== undefined && requested !== next)) throw new AppError('INVALID_STATE', 'Complaint status must advance one stage, or resume investigation from Resolved');
+      const result = await tx.query('UPDATE interaction SET complaint_status = $1, outcome = CASE WHEN $1 = \'Resolved\' THEN \'Resolved\' WHEN $2 THEN \'Follow-up Required\' ELSE outcome END, updated_at = now() WHERE interaction_id = $3 RETURNING *', [next, resuming, req.params.interactionId]);
       await database.auditChanges(tx, { entityId: req.params.interactionId, agentId: actorId(req), before: current, after: result.rows[0], fields: ['complaint_status', 'outcome'] });
       return result.rows[0];
     });

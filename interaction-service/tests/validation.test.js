@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { COMPLAINT_STATUSES, nextComplaintStatus, validateGoal, validateInteraction, validateTask } = require('../src/validation');
+const { COMPLAINT_STATUSES, nextComplaintStatus, resumeInvestigationStatus, validateGoal, validateInteraction, validateTask } = require('../src/validation');
 const { initialGoalAmount, interactionTaskNotes, isFollowUpRequired, shouldResolveOnTaskCompletion } = require('../src/app');
 
 test('goal validation accepts the feature contract and rejects invalid fields', () => {
@@ -35,6 +35,12 @@ test('complaint transitions are forward-only and Closed is terminal', () => {
   assert.equal(nextComplaintStatus('Investigating'), 'Resolved');
   assert.equal(nextComplaintStatus('Resolved'), 'Closed');
   assert.equal(nextComplaintStatus('Closed'), null);
+});
+
+test('only a resolved complaint can resume investigation', () => {
+  assert.equal(resumeInvestigationStatus('Resolved'), 'Investigating');
+  assert.equal(resumeInvestigationStatus('Closed'), null);
+  assert.equal(resumeInvestigationStatus('Investigating'), null);
 });
 
 test('system task validation requires the assigned agent and due date', () => {
