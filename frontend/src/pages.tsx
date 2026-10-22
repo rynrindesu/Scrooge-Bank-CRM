@@ -1,7 +1,10 @@
 import { canViewClient } from './client-access.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useStore, type IngestionBatch, fmtMoney, fmtDate, fmtTime, userName, RISK_ANALYSIS_DURATION_MS, COMPLAINT_STATUSES, type ComplaintStatus, type Account, type TaskCompletionResult, type UpdateClientResult, validateClientField, singaporeLocation, GENDER_OPTIONS, type ClientFieldKey, needsFollowUpTask, EXTRACTION_THRESHOLD, type OnboardingJob, type OnboardingJobStatus, goalProgress, type GoalDiscussionInput, type ClientGoal, type InteractionInput, type Client, type RiskLevel, type Task, type Interaction, type Transaction, type User } from './store'
-import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast } from './ui'
+import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast, DashCard } from './ui'
+import { ReasonDialog } from './ReasonDialog'
+import { DISCARD_MESSAGE, ONBOARDING_STATUS_LABEL as JOB_STATUS_LABEL, onboardingTone as jobTone, pendingJobName, usePendingOnboardingJobs } from './AutomatedOnboarding'
+import * as onboardingApi from './api/onboarding.js'
 
 /* Scope helper: Agent visibility follows original creation, not reassignment. */
 function useVisibleClients() {
@@ -35,13 +38,21 @@ const BG: Record<string, string> = { signal: 'bg-signal', amber: 'bg-amber', dan
  * DASHBOARD
  * ================================================================== */
 export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onReviewJob?: (jobId: string) => void }) {
-  const { state, currentUser, discardOnboardingJob } = useStore()
-  const [discardJob, setDiscardJob] = useState<OnboardingJob | null>(null)
-  const myJobs = state.onboardingJobs.filter((job) => job.createdBy === currentUser?.id)
-  const pendingJobs = myJobs.filter((job) => job.status === 'ManualReview' || job.status === 'ExtractionReady').sort((a, b) => +new Date(b.extractedAt ?? b.createdAt) - +new Date(a.extractedAt ?? a.createdAt))
-  const processingJobs = myJobs.filter((job) => job.status === 'Open' || job.status === 'ExtractionPending').length
+  const { state, currentUser } = useStore()
   const clients = useVisibleClients()
   const isAgent = currentUser?.role === 'agent'
+  // Pending Verification comes from the Documents API (Feature 6), not the prototype store
+  const [jobsRevision, setJobsRevision] = useState(0)
+  const [discardJob, setDiscardJob] = useState<{ jobId: string; name: string } | null>(null)
+  const { jobs: pendingJobs } = usePendingOnboardingJobs(onboardingApi, jobsRevision, isAgent)
+  const [processingJobs, setProcessingJobs] = useState(0)
+  useEffect(() => {
+    if (!isAgent) return
+    const controller = new AbortController()
+    onboardingApi.listPendingJobs({ pageSize: 1, statuses: ['Open', 'ExtractionPending'], signal: controller.signal })
+      .then((page: { totalItems: number }) => setProcessingJobs(page.totalItems)).catch(() => {})
+    return () => controller.abort()
+  }, [isAgent, jobsRevision])
   const myTasks = state.tasks.filter((t) => (isAgent ? t.assignedAgentId === currentUser?.id : true) && t.status !== 'Done')
   const highRisk = state.risk.filter((r) => r.riskLevel === 'High' && clients.some((c) => c.id === r.clientId))
   const agents = state.users.filter((user) => user.role === 'agent')
@@ -74,41 +85,44 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
       </div>
 
       {discardJob && (
-        <ConfirmDialog
-          title={`Discard Onboarding · ${jobDisplayName(discardJob)}`}
-          message="Discard this onboarding job? No client will be created and it will be removed from Pending Verification."
+        <ReasonDialog
+          title={`Discard Onboarding · ${discardJob.name}`}
+          explanation={DISCARD_MESSAGE}
           confirmLabel="Discard Onboarding"
-          destructive
+          notFoundMessage="This onboarding job no longer exists."
+          onConfirm={(reason) => onboardingApi.discardOnboardingJob(discardJob.jobId, reason)}
+          onDone={() => { setDiscardJob(null); setJobsRevision((n) => n + 1) }}
           onClose={() => setDiscardJob(null)}
-          onConfirm={() => { discardOnboardingJob(discardJob.jobId); setDiscardJob(null) }}
         />
       )}
 
       <div className="grid lg:grid-cols-2 gap-4">
         {isAgent && <Panel title="Client Profile — Pending Verification" right={<Button size="sm" variant="ghost" onClick={() => go('clients')}>Open ▸</Button>}>
           {/* Onboarding jobs (Manual Review / Extraction Ready) waiting for this agent's confirmation */}
-          {pendingJobs.length === 0 ? (
+          {!pendingJobs ? (
+            <Empty label="Loading onboarding jobs…" />
+          ) : pendingJobs.length === 0 ? (
             <Empty label={processingJobs ? 'Documents are still being processed' : 'No onboarding awaiting verification'} />
           ) : (
             <ul>
               {pendingJobs.map((job) => (
                 <li key={job.jobId} className="flex items-center justify-between gap-3 px-4 py-3 border-b border-line-soft last:border-0">
                   <div className="min-w-0">
-                    <div className="text-[13px] text-fg truncate">{jobDisplayName(job)}</div>
+                    <div className="text-[13px] text-fg truncate">{pendingJobName(job)}</div>
                     <div className="font-mono text-[11px] text-fg-faint mt-0.5">
-                      <span className={TEXT[onboardingTone(job.status)]}>● {ONBOARDING_STATUS_LABEL[job.status]}</span> · {job.docType}
+                      <span className={TEXT[jobTone(job.status)]}>● {JOB_STATUS_LABEL[job.status]}</span> · {job.docType}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
-                    <span className={`font-mono text-[13px] tnum ${(job.overallConfidence ?? 0) >= EXTRACTION_THRESHOLD ? 'text-signal' : 'text-amber'}`}>{Math.round((job.overallConfidence ?? 0) * 100)}%</span>
+                    <span className={`font-mono text-[13px] tnum ${job.status === 'ExtractionReady' ? 'text-signal' : 'text-amber'}`}>{job.overallConfidence === null ? '—' : `${Math.round(job.overallConfidence)}%`}</span>
                     <Button size="sm" onClick={() => onReviewJob?.(job.jobId)}>Review ▸</Button>
-                    <button onClick={() => setDiscardJob(job)} aria-label={`Discard onboarding for ${jobDisplayName(job)}`} title="Discard onboarding" className="font-mono text-[12px] text-fg-faint hover:text-danger cursor-pointer">✕</button>
+                    <button onClick={() => setDiscardJob({ jobId: job.jobId, name: pendingJobName(job) })} aria-label={`Discard onboarding for ${pendingJobName(job)}`} title="Discard onboarding" className="font-mono text-[12px] text-fg-faint hover:text-danger cursor-pointer">✕</button>
                   </div>
                 </li>
               ))}
             </ul>
           )}
-          {processingJobs > 0 && pendingJobs.length > 0 && <div className="border-t border-line-soft px-4 py-2 font-mono text-[10px] text-fg-faint">{processingJobs} more document{processingJobs === 1 ? ' is' : 's are'} still being processed.</div>}
+          {processingJobs > 0 && pendingJobs && pendingJobs.length > 0 && <div className="border-t border-line-soft px-4 py-2 font-mono text-[10px] text-fg-faint">{processingJobs} more document{processingJobs === 1 ? ' is' : 's are'} still being processed.</div>}
         </Panel>}
 
         <Panel title="High-Risk Watchlist" className={!isAgent ? 'lg:col-span-2' : ''} right={<Button size="sm" variant="ghost" onClick={() => go('risk')}>Open ▸</Button>}>
@@ -314,177 +328,7 @@ function AgentOverview({ agent, onBack, backLabel = 'All Agents', onViewAllRisk,
 /* ================================================================== *
  * FEATURE 2 — CLIENT PROFILE MANAGEMENT
  * ================================================================== */
-type ClientReturnTarget = 'risk' | 'tasks'
-const CLIENT_RETURN_LABEL: Record<ClientReturnTarget, string> = { risk: 'Churn Risk', tasks: 'Tasks' }
-
-export function ClientsPage({ initialClientId = null, initialReturn = 'risk', initialInteractionId = null, initialJobId = null, onInitialClientConsumed, onReturn, onViewChurnDetails }: { initialClientId?: string | null; initialReturn?: ClientReturnTarget; initialInteractionId?: string | null; initialJobId?: string | null; onInitialClientConsumed?: () => void; onReturn?: (to: ClientReturnTarget) => void; onViewChurnDetails?: (clientId: string) => void }) {
-  const { state, currentUser } = useStore()
-  const clients = useVisibleClients()
-  const [q, setQ] = useState('')
-  const [sel, setSel] = useState<string | null>(initialClientId)
-  // Opened from another page (Churn Risk / Tasks): "back" returns there instead of the client list
-  const [returnTo] = useState<ClientReturnTarget | null>(initialClientId ? initialReturn : null)
-  const [focusInteractionId] = useState(initialInteractionId)
-  const [showNew, setShowNew] = useState(false)
-  const [showTxns, setShowTxns] = useState(false)
-  const [viewJobId, setViewJobId] = useState<string | null>(null) // admin: read-only onboarding job details
-  const [resumeJobId, setResumeJobId] = useState<string | null>(initialJobId)
-  const [agentFilter, setAgentFilter] = useState('all')
-  const [statusFilter, setStatusFilter] = useState('all')
-  const isAgent = currentUser?.role === 'agent'
-  const isAdmin = !isAgent
-
-  useEffect(() => {
-    if (initialClientId || initialJobId) onInitialClientConsumed?.()
-  }, [initialClientId, initialJobId, onInitialClientConsumed])
-
-  const client = sel ? clients.find((c) => c.id === sel) ?? null : null
-  if (client) return <ClientDetail client={client} onBack={() => returnTo ? onReturn?.(returnTo) : setSel(null)} backLabel={returnTo ? CLIENT_RETURN_LABEL[returnTo] : 'All Clients'} onViewChurnDetails={onViewChurnDetails} initialInteractionId={focusInteractionId} />
-
-  const filtered = clients
-    .filter((c) => `${c.firstName} ${c.lastName} ${c.id} ${c.nric} ${c.email}`.toLowerCase().includes(q.toLowerCase()))
-    .filter((c) => !isAdmin || agentFilter === 'all' || c.agentId === agentFilter)
-    .filter((c) => !isAdmin || statusFilter === 'all' || c.status === statusFilter)
-    .sort((a, b) => Number(b.status === 'Active') - Number(a.status === 'Active')) // Active first
-  const acctCount = (id: string) => state.accounts.filter((a) => a.clientId === id).length
-  const agentOptions = state.users.filter((user) => user.role === 'agent' && clients.some((client) => client.agentId === user.id))
-  const activeJobs = state.onboardingJobs.filter((job) => ['Open', 'ExtractionPending', 'ManualReview', 'ExtractionReady'].includes(job.status) && (currentUser?.role !== 'agent' || job.createdBy === currentUser.id))
-
-  return (
-    <div className="enter">
-      <Panel
-        title={`Clients · ${filtered.length}`}
-        right={
-          <div className="flex gap-2">
-            {!isAgent && <Button size="sm" variant="ghost" onClick={() => setShowTxns(true)}>↻ Transaction Ingestion</Button>}
-            {isAgent && <Button size="sm" variant="primary" onClick={() => setShowNew(true)}>+ New Client</Button>}
-          </div>
-        }
-      >
-        {activeJobs.length > 0 && (
-          <div className="border-b border-line bg-panel-2 px-3 py-2">
-            <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint">Onboarding Jobs</div>
-            <div className="space-y-1.5">
-              {activeJobs.map((job) => {
-                const reviewable = job.status === 'ManualReview' || job.status === 'ExtractionReady'
-                return (
-                  <div key={job.jobId} className="flex items-center justify-between gap-3 border border-line px-3 py-2">
-                    <div>
-                      <div className="font-mono text-[11px] text-fg">{reviewable ? jobDisplayName(job) : job.uploadedFileName}</div>
-                      <div className="font-mono text-[10px] text-fg-faint">{job.docType} · {reviewable ? (isAdmin ? 'Awaiting agent review' : 'Fields ready for review') : 'Extracting client information'}{isAdmin ? ` · ${userName(state.users, job.createdBy)}` : ''}</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge tone={onboardingTone(job.status)} dot>{ONBOARDING_STATUS_LABEL[job.status]}</Badge>
-                      {isAdmin
-                        ? <Button size="sm" variant="ghost" onClick={() => setViewJobId(job.jobId)}>View</Button>
-                        : <Button size="sm" variant={reviewable ? 'primary' : 'default'} onClick={() => setResumeJobId(job.jobId)}>{reviewable ? 'Review' : 'View Progress'}</Button>}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
-        <FilterBar active={Boolean(q) || agentFilter !== 'all' || statusFilter !== 'all'} onClear={() => { setQ(''); setAgentFilter('all'); setStatusFilter('all') }} shown={filtered.length} total={clients.length}>
-          <div className="min-w-60 flex-1 max-w-md">
-            <Field label="Search"><Input placeholder="name / id / nric / email…" value={q} onChange={(e) => setQ(e.target.value)} /></Field>
-          </div>
-          {isAdmin && (
-            <FilterSelect label="Agent" width="w-52" value={agentFilter} onChange={setAgentFilter}>
-              <option value="all">All agents</option>
-              {agentOptions.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-            </FilterSelect>
-          )}
-          {isAdmin && (
-            <FilterSelect label="Status" width="w-40" value={statusFilter} onChange={setStatusFilter}>
-              <option value="all">All</option>
-              <option>Active</option><option value="Deactivated">Deleted</option>
-            </FilterSelect>
-          )}
-        </FilterBar>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[840px] table-fixed text-[13px]">
-            {/* Columns are sized to their content and packed left; the arrow column takes the remaining width */}
-            {isAdmin
-              ? <colgroup><col className="w-64" /><col className="w-48" /><col className="w-28" /><col className="w-36" /><col /></colgroup>
-              : <colgroup><col className="w-64" /><col className="w-28" /><col className="w-36" /><col /></colgroup>}
-            <thead>
-              <tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line">
-                <th className="text-left font-normal px-4 py-2.5">Client</th>
-                {!isAgent && <th className="text-left font-normal px-4 py-2.5">Agent</th>}
-                <th className="text-center font-normal px-4 py-2.5">Accounts</th>
-                <th className="text-left font-normal px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 && <tr><td colSpan={5}><Empty label={q || agentFilter !== 'all' || statusFilter !== 'all' ? 'No clients match these filters' : 'No clients'} /></td></tr>}
-              {filtered.map((c) => (
-                <tr key={c.id} onClick={() => setSel(c.id)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
-                  <td className="px-4 py-3">
-                    <div className="text-fg">{c.firstName} {c.lastName}</div>
-                    <div className="font-mono text-[11px] text-fg-faint">{c.id}</div>
-                  </td>
-                  {!isAgent && <td className="px-4 py-3 text-fg-dim">{userName(state.users, c.agentId)}</td>}
-                  <td className="px-4 py-3 text-center font-mono text-fg-dim tnum">{acctCount(c.id)}</td>
-                  <td className="px-4 py-3"><Badge tone={c.status === 'Active' ? 'signal' : 'neutral'}>{c.status === 'Deactivated' ? 'Deleted' : c.status}</Badge></td>
-                  <td className="px-4 py-3 text-right font-mono text-fg-faint">▸</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
-
-      {viewJobId && isAdmin && (() => {
-        const job = state.onboardingJobs.find((j) => j.jobId === viewJobId)
-        if (!job) return null
-        const fields = Object.entries(job.extractedFields)
-        return (
-          <Modal title={`Onboarding Job · ${job.jobId}`} onClose={() => setViewJobId(null)} wide centered viewport>
-            <div className="space-y-4">
-              <div className="border border-line bg-panel-2 px-3 py-2 font-mono text-[10px] text-fg-dim">View-only — only the agent who started this job can review, confirm or discard it.</div>
-              <div className="grid sm:grid-cols-3 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
-                <KeyVal k="Status" v={<Badge tone={onboardingTone(job.status)} dot>{ONBOARDING_STATUS_LABEL[job.status]}</Badge>} />
-                <KeyVal k="Document Type" v={job.docType} />
-                <KeyVal k="Agent" v={userName(state.users, job.createdBy)} mono={false} />
-                <KeyVal k="Started" v={fmtTime(job.createdAt)} />
-                <KeyVal k="Extracted" v={job.extractedAt ? fmtTime(job.extractedAt) : '—'} />
-                <KeyVal k="Overall Confidence" v={job.overallConfidence !== null ? `${Math.round(job.overallConfidence * 100)}%` : '—'} />
-                <div className="sm:col-span-3"><KeyVal k="Uploaded File" v={job.uploadedFileName} /></div>
-              </div>
-              <div>
-                <h4 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim mb-2">Extracted Fields · {fields.length}</h4>
-                {fields.length === 0 ? <Empty label="Extraction still in progress" /> : (
-                  <table className="w-full text-[13px]">
-                    <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line"><th className="text-left font-normal px-3 py-2">Field</th><th className="text-left font-normal px-3 py-2">Value</th><th className="text-right font-normal px-3 py-2">Confidence</th></tr></thead>
-                    <tbody>{fields.map(([k, f]) => (
-                      <tr key={k} className="border-b border-line-soft">
-                        <td className="px-3 py-2.5 text-fg-dim">{IDENTITY_FIELD_LABELS[k] ?? k}</td>
-                        <td className="px-3 py-2.5 text-fg">{f.value}</td>
-                        <td className={`px-3 py-2.5 text-right font-mono tnum ${f.confidence < EXTRACTION_THRESHOLD ? 'text-amber' : 'text-signal'}`}>{Math.round(f.confidence * 100)}%{f.confidence < EXTRACTION_THRESHOLD ? ' ⚠' : ''}</td>
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                )}
-              </div>
-              <div className="flex justify-end"><Button onClick={() => setViewJobId(null)}>Close</Button></div>
-            </div>
-          </Modal>
-        )
-      })()}
-      {showTxns && !isAgent && <Modal title="Transaction Ingestion" onClose={() => setShowTxns(false)} wide centered viewport><IngestionPage /></Modal>}
-      {(showNew || resumeJobId) && (
-        <NewClientModal
-          key={resumeJobId ?? 'new'}
-          jobId={resumeJobId}
-          onClose={() => { setShowNew(false); setResumeJobId(null) }}
-          onDone={(id) => { setShowNew(false); setResumeJobId(null); setSel(id) }}
-        />
-      )}
-    </div>
-  )
-}
+export { ClientsPage } from './ClientsPage'
 
 /* Inline terminal sparkline — running balance over the transaction series */
 function Sparkline({ values, tone = 'signal', className = '' }: { values: number[]; tone?: string; className?: string }) {
@@ -859,7 +703,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           <div className="flex gap-2">
             <Button size="sm" variant="ghost" onClick={() => setDetailsMode('view')}>View Full Details</Button>
             {canEdit && <Button size="sm" variant="ghost" onClick={() => setDetailsMode('edit')}>Edit</Button>}
-            {canEdit && client.status !== 'Deactivated' && <Button size="sm" variant="danger" onClick={() => setConfirmDeleteClient(true)}>Delete</Button>}
+            {canEdit && client.status !== 'Deactivated' && <Button size="sm" variant="danger" onClick={() => setConfirmDeleteClient(true)}>Deactivate</Button>}
           </div>
         }>
           <div className="p-5">
@@ -873,7 +717,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
                   </div>
                   {/* Sits on the right of the header; contents are left-aligned within it */}
                   <div className="flex flex-col items-start gap-1.5">
-                    <Badge tone={client.status === 'Active' ? 'signal' : 'neutral'}>{client.status === 'Deactivated' ? 'Deleted' : client.status}</Badge>
+                    <Badge tone={client.status === 'Active' ? 'signal' : 'neutral'}>{client.status}</Badge>
                     {/* Churn risk summary — the full analysis lives on the Churn Risk page */}
                     {risk && !deactivated && (
                       <div className="mt-2 flex flex-col items-start gap-1 text-left">
@@ -1221,9 +1065,9 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
       {showTaskCreate && <Modal title={`Create Task · ${client.id}`} onClose={() => setShowTaskCreate(false)} centered><CreateTaskForm onSubmit={(task) => { createTask({ ...task, clientId: client.id }); setShowTaskCreate(false) }} /></Modal>}
       {confirmDeleteClient && (
         <ConfirmDialog
-          title="Delete Client"
-          message={`Delete ${client.firstName} ${client.lastName}? This cannot be undone. The profile, accounts and history are retained for audit purposes.`}
-          confirmLabel="Delete Client"
+          title="Deactivate Client"
+          message={`Deactivate ${client.firstName} ${client.lastName}? They will be removed from the active list. The profile, accounts and history are kept for records.`}
+          confirmLabel="Deactivate Client"
           destructive
           onClose={() => setConfirmDeleteClient(false)}
           onConfirm={() => { setConfirmDeleteClient(false); deleteClient(client.id) }}
@@ -2968,101 +2812,6 @@ function NewClientModal({ jobId: resumedJobId, onClose, onDone }: { jobId: strin
         </div>
       )}
     </Drawer>
-  )
-}
-
-const ingestionTone = (s: IngestionBatch['status']): Tone => (s === 'Successful' ? 'signal' : s === 'Failed' ? 'danger' : 'amber')
-
-function IngestionPage() {
-  const { state, runIngestion } = useStore()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [running, setRunning] = useState<string | null>(null) // 'simulate' | batchId being retried
-  const [toast, setToast] = useState('')
-  const batches = state.ingestionBatches
-  const latest = batches[0]
-  const selected = batches.find((b) => b.batchId === selectedId) ?? null
-  const needsRetry = (b: IngestionBatch) => b.status === 'Failed' && !b.retriedBy
-
-  const run = (trigger: 'Simulated' | 'Retry', retryOf?: string) => {
-    setRunning(retryOf ?? 'simulate')
-    setTimeout(() => {
-      const b = runIngestion(trigger, retryOf)
-      setRunning(null)
-      setToast(`${b.batchId} · ${b.status} — ${b.accepted} accepted, ${b.rejected} rejected`)
-      if (retryOf) setSelectedId(b.batchId)
-    }, 900)
-  }
-
-  return (
-    <div className="enter space-y-4">
-      <Panel title="Ingestion Status">
-        <div className="grid sm:grid-cols-2 gap-x-8 px-5 py-2">
-          <KeyVal k="Automatic Ingestion" v={<Badge tone="signal" dot>Active</Badge>} />
-          <KeyVal k="Latest Run" v={latest ? <span className="flex items-center gap-2"><Badge tone={ingestionTone(latest.status)}>{latest.status}</Badge><span className="text-fg-dim">{fmtTime(latest.completedAt)}</span></span> : '—'} />
-        </div>
-      </Panel>
-
-      <Panel title={`Ingestion History · ${batches.length}`}>
-        <div className="overflow-x-auto">
-          <table className="w-full text-[12px]">
-            <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line">
-              <th className="text-left font-normal px-2 py-2">Batch ID</th><th className="text-left font-normal px-2 py-2">Date / Time</th><th className="text-left font-normal px-2 py-2">Triggered By</th><th className="text-left font-normal px-2 py-2">Status</th>
-              <th className="text-right font-normal px-2 py-2">Processed</th><th className="text-right font-normal px-2 py-2">Accepted</th><th className="text-right font-normal px-2 py-2">Rejected</th>
-            </tr></thead>
-            <tbody>{batches.map((b) => (
-              <tr key={b.batchId} onClick={() => setSelectedId(b.batchId)} className="cursor-pointer border-b border-line-soft hover:bg-panel-2">
-                <td className="whitespace-nowrap px-2 py-2.5 font-mono text-fg">{b.batchId}</td>
-                <td className="whitespace-nowrap px-2 py-2.5 font-mono text-fg-dim">{fmtTime(b.startedAt)}</td>
-                <td className="px-2 py-2.5 text-[12px] text-fg-dim">{b.triggeredBy}{b.trigger !== 'Scheduled' && <div className="font-mono text-[10px] text-fg-faint">{b.trigger === 'Retry' ? 'retry' : 'demo run'}</div>}</td>
-                <td className="whitespace-nowrap px-2 py-2.5"><Badge tone={ingestionTone(b.status)}>{b.status}</Badge>{b.retriedBy && <div className="mt-1 font-mono text-[10px] text-fg-faint">retried → {b.retriedBy}</div>}
-                  {needsRetry(b) && <div className="mt-1.5" onClick={(e) => e.stopPropagation()}><Button size="sm" variant="danger" disabled={running !== null} onClick={() => run('Retry', b.batchId)}>{running === b.batchId ? 'Retrying…' : 'Retry Ingestion'}</Button></div>}</td>
-                <td className="px-2 py-2.5 text-right font-mono tnum text-fg-dim">{b.processed}</td>
-                <td className="px-2 py-2.5 text-right font-mono tnum text-signal">{b.accepted}</td>
-                <td className={`px-2 py-2.5 text-right font-mono tnum ${b.rejected ? 'text-danger' : 'text-fg-faint'}`}>{b.rejected}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      </Panel>
-
-      {selected && (
-        <Modal title={`Ingestion Batch · ${selected.batchId}`} onClose={() => setSelectedId(null)} wide centered>
-          <div className="space-y-4">
-            <div className="grid sm:grid-cols-3 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
-              <KeyVal k="Status" v={<Badge tone={ingestionTone(selected.status)}>{selected.status}</Badge>} />
-              <KeyVal k="Started" v={fmtTime(selected.startedAt)} />
-              <KeyVal k="Triggered By" v={`${selected.triggeredBy}${selected.trigger === 'Retry' ? ` · retry of ${selected.retryOf}` : selected.trigger === 'Simulated' ? ' · demo run' : ''}`} mono={false} />
-              <KeyVal k="Processed" v={String(selected.processed)} />
-              <KeyVal k="Accepted" v={String(selected.accepted)} />
-              <KeyVal k="Rejected" v={String(selected.rejected)} />
-              <div className="sm:col-span-3"><KeyVal k="Source File" v={selected.sourceFile} /></div>
-            </div>
-            {selected.errorMessage && (
-              <div role="alert" className="border border-danger/40 bg-danger-dim/40 px-3 py-2">
-                <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-danger">Error Message</div>
-                <div className="mt-1 text-[13px] text-fg">{selected.errorMessage}</div>
-              </div>
-            )}
-            {(selected.rejectionDetails.length > 0 || !selected.errorMessage) && <div>
-              <h4 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim mb-2">Rejection Details · {selected.rejectionDetails.length}</h4>
-              {selected.rejectionDetails.length === 0 ? <Empty label="No rejected records — every record was accepted" /> : (
-                <table className="w-full text-[13px]">
-                  <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line"><th className="text-left font-normal px-3 py-2">Record ID</th><th className="text-left font-normal px-3 py-2">Account</th><th className="text-left font-normal px-3 py-2">Reason</th></tr></thead>
-                  <tbody>{selected.rejectionDetails.map((r, i) => (
-                    <tr key={i} className="border-b border-line-soft"><td className="px-3 py-2.5 font-mono text-fg-dim">{r.recordId}</td><td className="px-3 py-2.5 font-mono text-fg-dim">{r.accountId}</td><td className="px-3 py-2.5 text-danger">{r.reason}</td></tr>
-                  ))}</tbody>
-                </table>
-              )}
-            </div>}
-            <div className="flex justify-end gap-2">
-              <Button onClick={() => setSelectedId(null)}>Close</Button>
-              {needsRetry(selected) && <Button variant="danger" disabled={running !== null} onClick={() => run('Retry', selected.batchId)}>{running === selected.batchId ? 'Retrying…' : 'Retry Ingestion'}</Button>}
-            </div>
-          </div>
-        </Modal>
-      )}
-      {toast && <Toast message={toast} onClose={() => setToast('')} />}
-    </div>
   )
 }
 

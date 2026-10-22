@@ -15,7 +15,7 @@ test('audit HTTP endpoint denies anonymous, Agent, disabled Admin and service ca
   }};
   const {app}=createApp({db,identity:{},config:{},verifier:{verify:async token=>{if(!claims[token])throw Error('bad token');return claims[token];}}});
   const server=await new Promise((resolve,reject)=>{const s=app.listen(0,'127.0.0.1',error=>error?reject(error):resolve(s));s.on('error',reject);});
-  const call=(token,method='GET')=>fetch(`http://127.0.0.1:${server.address().port}/api/audit`,{method,headers:token?{Authorization:`Bearer ${token}`}:{}});
+  const call=(token,method='GET')=>fetch(`http://127.0.0.1:${server.address().port}/api/user-audit`,{method,headers:token?{Authorization:`Bearer ${token}`}:{}});
   try {
     assert.equal((await call()).status,401);assert.equal((await call('tampered')).status,401);
     activeRole='Agent';assert.equal((await call('agent')).status,403);

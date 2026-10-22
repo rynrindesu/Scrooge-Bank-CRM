@@ -95,11 +95,18 @@ async function waitForSshServer(timeoutMs = 30000) {
     throw new Error(`No SFTP server answered on ${SFTP_HOST}:${SFTP_PORT}. Start the local container first:\n  npm run sftp:up --workspace @crm/ingestion`);
 }
 
+// Batches and audit entries for unsupported file names (the stray files in the fixture folder) are left out of
+// these helpers, so the counts and lists below are about the transaction files. The test at the end covers them.
+const NOT_UNSUPPORTED = "COALESCE(error_message, '') NOT LIKE 'Unsupported file name or format:%'";
 async function counts() {
-    const one = async (table) => (await query(`SELECT count(*)::int AS n FROM transactions.${table}`)).rows[0].n;
-    return { batches: await one("ingestion_batch"), transactions: await one("transaction"), audits: await one("audit_log") };
+    const one = async (table, where = "TRUE") => (await query(`SELECT count(*)::int AS n FROM transactions.${table} WHERE ${where}`)).rows[0].n;
+    return {
+        batches: await one("ingestion_batch", NOT_UNSUPPORTED),
+        transactions: await one("transaction"),
+        audits: await one("audit_log", "after_value NOT LIKE '%Unsupported file name or format:%'"),
+    };
 }
-const batches = async () => (await query("SELECT * FROM transactions.ingestion_batch ORDER BY source_file NULLS FIRST, created_at, status")).rows;
+const batches = async () => (await query(`SELECT * FROM transactions.ingestion_batch WHERE ${NOT_UNSUPPORTED} ORDER BY source_file NULLS FIRST, created_at, status`)).rows;
 
 test.before(async () => {
     await waitForSshServer();
@@ -188,11 +195,22 @@ test("first-time ingestion: every file is staged in S3 first, then saved with it
     assert.ok(rows.every((b) => b.triggered_by === "EventDriven"));
 
     assert.deepEqual(await counts(), { batches: 5, transactions: 7, audits: 5 });
-    const audited = (await query("SELECT entity_id, agent_id, after_value FROM transactions.audit_log")).rows;
+    const audited = (await query(
+        "SELECT entity_id, agent_id, after_value FROM transactions.audit_log WHERE after_value NOT LIKE '%Unsupported file name or format:%'",
+    )).rows;
     assert.deepEqual(audited.map((a) => a.entity_id).sort(), rows.map((b) => b.batch_id).sort());
     assert.ok(audited.every((a) => a.agent_id === "system:ingestion"));
     const partial = audited.find((a) => a.entity_id === rows[1].batch_id);
-    assert.deepEqual(JSON.parse(partial.after_value), { sourceFile: key("transactions_20261001.csv"), status: "PartiallySuccessful", recordsAccepted: 2, recordsRejected: 12 });
+    assert.deepEqual(JSON.parse(partial.after_value), {
+        sourceFile: key("transactions_20261001.csv"),
+        status: "PartiallySuccessful",
+        recordsProcessed: 14,
+        recordsAccepted: 2,
+        recordsRejected: 12,
+        startTime: rows[1].start_time.toISOString(),
+        endTime: rows[1].end_time.toISOString(),
+        errorMessage: null,
+    });
 
     // The copy was skipped, not rejected.
     const skipped = lines.filter((l) => l.message === "File already ingested; skipped");
@@ -270,4 +288,31 @@ test("a failure after the upload keeps the S3 key in the Failed batch, and later
     assert.equal(rows[1].checksum, sha256(fixture("transactions_20261001.csv")));
     assert.deepEqual(await counts(), { batches: 2, transactions: 3, audits: 2 }, "only the first file's transactions exist");
     assert.deepEqual(await listKeys(s3), [key("transactions_20260930.csv"), key("transactions_20261001.csv")].sort(), "the failing file's raw copy is there for replay; later files were not touched");
+});
+
+test("unsupported file names (not the .tmp file or the archive folder) are each recorded once as a Failed batch, never downloaded, and not recorded again", { timeout: 180000 }, async () => {
+    const unsupported = async () =>
+        (await query(`SELECT * FROM transactions.ingestion_batch WHERE error_message LIKE 'Unsupported file name or format:%' ORDER BY error_message`)).rows;
+
+    const first = lambdaRun();
+    await first.run();
+    const rows = await unsupported();
+    // The fixture folder holds three of them: README.txt, a wrong-case name and an impossible date. The .tmp file
+    // (still being written) and the archive folder are not reported.
+    assert.deepEqual(rows.map((b) => b.error_message), [
+        'Unsupported file name or format: "README.txt". Expected transactions_YYYYMMDD.csv',
+        'Unsupported file name or format: "Transactions_20261007.csv". Expected transactions_YYYYMMDD.csv',
+        'Unsupported file name or format: "transactions_20261340.csv". Expected transactions_YYYYMMDD.csv',
+    ]);
+    assert.ok(rows.every((b) => b.status === "Failed" && b.source_file === null && b.checksum === null));
+    assert.ok(rows.every((b) => [b.records_processed, b.records_accepted, b.records_rejected].every((n) => n === 0)));
+    assert.equal((await listKeys(s3)).some((k) => /README|Transactions_20261007|20261340|\.tmp/.test(k)), false, "nothing was uploaded for them");
+
+    // Each has its own audit entry, carrying the reason.
+    const audited = (await query("SELECT after_value FROM transactions.audit_log WHERE after_value LIKE '%Unsupported file name or format:%'")).rows;
+    assert.equal(audited.length, 3);
+
+    // Running again finds the same three files and records nothing new.
+    await lambdaRun().run();
+    assert.equal((await unsupported()).length, 3);
 });

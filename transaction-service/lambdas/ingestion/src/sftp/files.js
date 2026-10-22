@@ -35,7 +35,7 @@ function fileDateFromName(name) {
  * here, so the next run picks it up.
  *
  * @param {Array<{ name: string, type: string }>} entries  as returned by ssh2-sftp-client list()
- * @returns {Array<{ name: string, fileDate: string }>}  fileDate is YYYY-MM-DD (UTC)
+ * @returns {Array<{ name: string, fileDate: string }>}  fileDate is YYYY-MM-DD (the Singapore date the file covers)
  */
 function selectTransactionFiles(entries) {
     return entries
@@ -45,4 +45,22 @@ function selectTransactionFiles(entries) {
         .sort((a, b) => (a.fileDate < b.fileDate ? -1 : a.fileDate > b.fileDate ? 1 : 0));
 }
 
-module.exports = { fileDateFromName, selectTransactionFiles };
+/**
+ * From an SFTP directory listing, the regular files that are NOT transaction files: any other name,
+ * or a transactions_ name with a date that does not exist. They are never downloaded or ingested.
+ * A name ending in .tmp is a file the server is still writing (it is renamed when complete), so it
+ * is not reported. Directories and links are not files and are left out. Sorted by name.
+ *
+ * @param {Array<{ name: string, type: string }>} entries  as returned by ssh2-sftp-client list()
+ * @returns {Array<{ name: string }>}
+ */
+function selectUnsupportedFiles(entries) {
+    return entries
+        .filter((entry) => entry && entry.type === "-" && typeof entry.name === "string")
+        .filter((entry) => fileDateFromName(entry.name) === null)
+        .filter((entry) => !/\.tmp$/i.test(entry.name))
+        .map((entry) => ({ name: entry.name }))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+module.exports = { fileDateFromName, selectTransactionFiles, selectUnsupportedFiles };

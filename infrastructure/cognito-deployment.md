@@ -38,7 +38,12 @@ aws cloudformation deploy \
     CreateTaskPolicy=false
 ```
 
-For ECS deployment, an infrastructure owner with the required IAM permissions should update this same stack with `CreateTaskPolicy=true`, using their authorized profile and preserving the other parameters. They can then attach the resulting `UserServicePolicyArn` to the ECS task role. Do not create a second user pool for that step.
+For the IDT-113 ECS deployment, keep `CreateTaskPolicy=false` on the existing
+`crm-cognito-dev` stack. `infrastructure/services/user-service.yaml` creates
+the bounded task role and its required Cognito permissions, so this deployment
+does not need the optional Cognito managed policy. Coordinate the deployed
+callback, logout and invitation URLs separately, preserving the existing pool
+and other settings. See [the deployment handoff](services/user-service.md).
 
 ## Invitation link update — prepared, not deployed
 

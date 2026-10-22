@@ -46,6 +46,7 @@ const MESSAGE = { triggeredBy: "EventDriven", requestedBy: null, requestId: "0b6
 const AMOUNT_REASON =
     "amount: must be a positive decimal with exactly 2 decimal places and at most 13 digits before the point";
 const STATUS_REASON = "status: must be Completed, Pending or Failed";
+const MIXED_ACCOUNT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"; // every row of the mixed file, except rows 9 and 11
 const mixedId = (n) => `22222222-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 /** What the server should serve, oldest first, and what reading each file should give. */
@@ -61,18 +62,18 @@ const byName = (name) => EXPECTED.find((e) => e.name === name);
 
 /** One entry per rule in the mixed file (transactions_20261001.csv), by data row number. */
 const MIXED_REJECTIONS = [
-    { row: 3, transactionId: mixedId(3), reasons: ["transactionType: must be Deposit or Withdrawal"] },
-    { row: 4, transactionId: mixedId(4), reasons: [STATUS_REASON] },
-    { row: 5, transactionId: mixedId(5), reasons: [AMOUNT_REASON] },
-    { row: 6, transactionId: mixedId(6), reasons: ["amount: must be greater than zero"] },
-    { row: 7, transactionId: mixedId(7), reasons: ["date: must be a UTC timestamp like 2026-10-04T08:30:00Z"] },
-    { row: 8, transactionId: mixedId(8), reasons: ["date: must fall on the date in the file name (UTC)"] },
-    { row: 9, transactionId: mixedId(9), reasons: ["accountId: is required"] },
-    { row: 10, transactionId: mixedId(1), reasons: ["transactionId: appears earlier in this file"] },
-    { row: 11, transactionId: null, reasons: ["row: expected 7 fields but found 3"] },
-    { row: 12, transactionId: mixedId(12), reasons: ["clientId: must be a valid UUID"] },
-    { row: 13, transactionId: null, reasons: ["transactionId: must be a valid UUID"] },
-    { row: 14, transactionId: mixedId(14), reasons: [AMOUNT_REASON, STATUS_REASON] },
+    { row: 3, transactionId: mixedId(3), accountId: MIXED_ACCOUNT, reasons: ["transactionType: must be Deposit or Withdrawal"] },
+    { row: 4, transactionId: mixedId(4), accountId: MIXED_ACCOUNT, reasons: [STATUS_REASON] },
+    { row: 5, transactionId: mixedId(5), accountId: MIXED_ACCOUNT, reasons: [AMOUNT_REASON] },
+    { row: 6, transactionId: mixedId(6), accountId: MIXED_ACCOUNT, reasons: ["amount: must be greater than zero"] },
+    { row: 7, transactionId: mixedId(7), accountId: MIXED_ACCOUNT, reasons: ["date: must be a UTC timestamp like 2026-10-04T08:30:00Z"] },
+    { row: 8, transactionId: mixedId(8), accountId: MIXED_ACCOUNT, reasons: ["date: must fall on the date in the file name (Singapore time)"] },
+    { row: 9, transactionId: mixedId(9), accountId: null, reasons: ["accountId: is required"] },
+    { row: 10, transactionId: mixedId(1), accountId: MIXED_ACCOUNT, reasons: ["transactionId: appears earlier in this file"] },
+    { row: 11, transactionId: null, accountId: null, reasons: ["row: expected 7 fields but found 3"] },
+    { row: 12, transactionId: mixedId(12), accountId: MIXED_ACCOUNT, reasons: ["clientId: must be a valid UUID"] },
+    { row: 13, transactionId: null, accountId: MIXED_ACCOUNT, reasons: ["transactionId: must be a valid UUID"] },
+    { row: 14, transactionId: mixedId(14), accountId: MIXED_ACCOUNT, reasons: [AMOUNT_REASON, STATUS_REASON] },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -323,7 +324,7 @@ test("the re-published copy is rejected row by row because its dates are on the 
     assert.equal(result.accepted.length, 0);
     assert.deepEqual(
         result.rejected.map((r) => r.reasons),
-        Array(3).fill(["date: must fall on the date in the file name (UTC)"]),
+        Array(3).fill(["date: must fall on the date in the file name (Singapore time)"]),
     );
 });
 

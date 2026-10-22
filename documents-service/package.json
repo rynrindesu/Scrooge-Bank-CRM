@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --env-file=.env --watch src/server.js",
-    "test": "node --test \"tests/unit/**/*.test.js\""
+    "test": "node --test \"tests/unit/**/*.test.js\"",
+    "test:integration": "node scripts/run-integration.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1149.0",
