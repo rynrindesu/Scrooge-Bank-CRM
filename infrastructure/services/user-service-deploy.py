@@ -156,18 +156,37 @@ class Deployment:
                 command(['docker', '--config', docker_config, 'push', image])
         else:
             print(f'Reusing existing immutable image {image}')
+        schedule = ([f'MaintenanceSchedule={self.options.maintenance_schedule}']
+                    if self.options.maintenance_schedule else [])
         command(self.cli + ['cloudformation', 'deploy', '--template-file', str(TEMPLATE),
                            '--stack-name', 'crm-user-service', '--capabilities', 'CAPABILITY_NAMED_IAM',
                            '--role-arn', self.export('crm-iam-DeployRoleArn'), '--no-fail-on-empty-changeset',
                            '--parameter-overrides', f'ImageTag={sha}', f'CpuArchitecture={self.cpu}',
                            f'FrontendOrigin={self.options.frontend_origin}', f'TrustedProxyCidrs={self.proxy_cidrs}',
-                           f'RecoveryAuditStackName={self.options.recovery_stack}'])
+                           f'RecoveryAuditStackName={self.options.recovery_stack}'] + schedule)
         self.verify()
 
     def verify(self):
         cluster = self.export('crm-compute-ClusterName')
         outputs = self.aws('cloudformation', 'describe-stacks', '--stack-name', 'crm-user-service')['Stacks'][0]['Outputs']
         outputs = {o['OutputKey']: o['OutputValue'] for o in outputs}
+        trail = self.aws('cloudtrail', 'get-trail-status', '--name', outputs['AuthenticationTrailArn'])
+        require(trail.get('IsLogging'), 'Authentication CloudTrail trail must be actively logging.')
+        event_rule = self.aws('events', 'describe-rule', '--name', outputs['AuthenticationEventsRuleName'])
+        pattern = json.loads(event_rule['EventPattern'])
+        require(event_rule['State'] == 'ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS' and
+                {'AWS API Call via CloudTrail', 'AWS Service Event via CloudTrail'} <= set(pattern['detail-type']),
+                'Cognito rule must include API and hosted-login events, including read-only management events.')
+        daily = self.aws('events', 'describe-rule', '--name', outputs['DailyMaintenanceRuleName'])
+        require(daily['State'] == 'ENABLED' and daily['ScheduleExpression'] == outputs['MaintenanceSchedule'],
+                'Shared daily maintenance schedule is missing or disabled.')
+        definition = self.aws('ecs', 'describe-task-definition', '--task-definition', outputs['TaskDefinitionArn'])['taskDefinition']
+        container = next(c for c in definition['containerDefinitions'] if c['name'] == 'user-service')
+        environment = {e['name']: e['value'] for e in container['environment']}
+        require(environment.get('IDENTITY_JOB_QUEUE_URL') == outputs['IdentityJobQueueUrl'] and
+                environment.get('AUTH_AUDIT_QUEUE_URL') == outputs['AuthAuditQueueUrl'] and
+                environment.get('MAINTENANCE_QUEUE_URL') == outputs['MaintenanceQueueUrl'],
+                'Current user-service task definition must use the stack identity, audit and maintenance queues.')
         service = outputs['ServiceName']
         command(self.cli + ['ecs', 'wait', 'services-stable', '--cluster', cluster, '--services', service])
         ids = self.aws('ecs', 'list-tasks', '--cluster', cluster, '--service-name', service)['taskArns']
@@ -211,6 +230,8 @@ class Deployment:
             require(any(isinstance(e, dict) and e.get('service') == 'user-service' for e in entries),
                     f'No recent JSON application logs in {stream}.')
         print('PASS: two running tasks on different hosts, both current targets healthy, anonymous users request is 401, JSON logs from both tasks.')
+        print('PASS: active CloudTrail trail, API/hosted-login event rule, shared maintenance schedule and current queue configuration.')
+        print('Still required: live Cognito event delivery, duplicate/retry and daily catch-up acceptance; see user-service/AURORA-AUTO-PAUSE.md.')
         print('Still required: run the team /tests/auth-suite against ' + self.export('crm-compute-ApiUrl') + '. This script does not replace it.')
 
 
@@ -221,6 +242,8 @@ def main():
     parser.add_argument('--region', default='ap-southeast-1')
     parser.add_argument('--frontend-origin', default='https://app.itsag3t1.com')
     parser.add_argument('--recovery-stack', default='')
+    parser.add_argument('--maintenance-schedule', default=None,
+                        help='Optional EventBridge UTC cron expression. New stacks default to 03:00 Singapore daily; omission preserves the existing value.')
     options = parser.parse_args()
     require(options.frontend_origin.startswith('https://') and not options.frontend_origin.endswith('/'),
             'Frontend origin must be HTTPS without a trailing slash.')
