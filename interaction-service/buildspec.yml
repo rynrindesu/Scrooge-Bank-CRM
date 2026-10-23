@@ -1,0 +1,17 @@
+version: 0.2
+
+phases:
+  install:
+    commands:
+      - npm ci
+  build:
+    commands:
+      - docker build -f interaction-service/Dockerfile -t ${ECR_REPOSITORY_URI}:${CODEBUILD_RESOLVED_SOURCE_VERSION} .
+      - npm test --workspace interaction-service
+  post_build:
+    commands:
+      - docker push ${ECR_REPOSITORY_URI}:${CODEBUILD_RESOLVED_SOURCE_VERSION}
+
+artifacts:
+  files:
+    - interaction-service/**

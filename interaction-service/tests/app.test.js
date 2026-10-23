@@ -1,0 +1,295 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createApp } = require('../src/app');
+
+const agentId = '59ca456c-2081-70b0-b6fe-9cc5f58313c5';
+const clientId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const anotherClientId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+test('Agent profile records persist with authenticated identity and client assignment checks', async (t) => {
+  const originalClientServiceUrl = process.env.CLIENT_SERVICE_URL;
+  process.env.CLIENT_SERVICE_URL = 'http://client-service.test';
+  t.after(() => {
+    if (originalClientServiceUrl === undefined) delete process.env.CLIENT_SERVICE_URL;
+    else process.env.CLIENT_SERVICE_URL = originalClientServiceUrl;
+  });
+
+  const inserts = [];
+  const audits = [];
+  const database = {
+    async withTransaction(callback) {
+      return callback({
+        async query(sql, params) {
+          inserts.push({ sql, params });
+          if (sql.includes('INSERT INTO client_goal')) return { rows: [{
+            goal_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+            client_id: params[0], account_id: params[1], goal_type: params[2], goal_name: params[3],
+            current_amount: params[4], target_amount: params[5], target_date: params[6], status: 'Active',
+            created_at: new Date('2030-01-01T00:00:00Z'), updated_at: new Date('2030-01-01T00:00:00Z'),
+          }] };
+          if (sql.includes('INSERT INTO interaction')) return { rows: [{
+            interaction_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+            client_id: params[0], agent_id: params[1], type: params[2], channel: params[3], goal_id: params[4],
+            notes: params[5], outcome: params[6], complaint_status: params[7],
+            created_at: new Date('2030-01-01T00:00:00Z'), updated_at: new Date('2030-01-01T00:00:00Z'),
+          }] };
+          return { rows: [{
+            task_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+            interaction_id: null,
+            client_id: params[0],
+            assigned_agent_id: params[1],
+            due_date: params[2],
+            priority: params[3],
+            status: 'Open',
+            source: 'Agent',
+            notes: params[4],
+            created_at: new Date('2030-01-01T00:00:00Z'),
+            updated_at: new Date('2030-01-01T00:00:00Z'),
+          }] };
+        },
+      });
+    },
+    async writeAudit(_tx, entry) { audits.push(entry); },
+  };
+
+  const app = createApp({
+    database,
+    authenticateMiddleware: (req, _res, next) => {
+      req.user = { userId: agentId, role: 'Agent' };
+      next();
+    },
+    idempotencyMiddleware: (_req, _res, next) => next(),
+    lookupClient: async (url) => ({ data: { assignedAgentId: url.endsWith(clientId) ? agentId : anotherClientId } }),
+  });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve) => server.once('listening', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const goalResponse = await fetch(`${baseUrl}/api/clients/${clientId}/goals`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ goalType: 'Education', goalName: 'University fund', targetAmount: '50000.00', targetDate: '2035-01-01' }),
+  });
+  assert.equal(goalResponse.status, 201);
+  const createdGoal = await goalResponse.json();
+  assert.equal(createdGoal.clientId, clientId);
+  assert.equal(createdGoal.goalName, 'University fund');
+  assert.equal(inserts[0].params[0], clientId);
+  assert.equal(audits[0].crudAction, 'Create');
+
+  const interactionResponse = await fetch(`${baseUrl}/api/clients/${clientId}/interactions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'General Enquiry', channel: 'Phone', notes: 'Discussed account services', outcome: 'Resolved' }),
+  });
+  assert.equal(interactionResponse.status, 201);
+  const createdInteraction = await interactionResponse.json();
+  assert.equal(createdInteraction.interaction.clientId, clientId);
+  assert.equal(createdInteraction.interaction.agentId, agentId);
+  assert.equal(createdInteraction.interaction.type, 'General Enquiry');
+
+  const createdResponse = await fetch(`${baseUrl}/api/clients/${clientId}/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      clientId: anotherClientId,
+      assignedAgentId: anotherClientId,
+      dueDate: '2030-02-03',
+      priority: 'High',
+      notes: 'Call about savings plan',
+    }),
+  });
+  assert.equal(createdResponse.status, 201);
+  const createdTask = await createdResponse.json();
+  assert.equal(createdTask.clientId, clientId);
+  assert.equal(createdTask.assignedAgentId, agentId);
+  assert.equal(createdTask.source, 'Agent');
+  assert.deepEqual(inserts[2].params, [clientId, agentId, '2030-02-03', 'High', 'Call about savings plan']);
+  assert.equal(audits.length, 3);
+
+  const forbiddenResponse = await fetch(`${baseUrl}/api/clients/${anotherClientId}/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dueDate: '2030-02-03', priority: 'High' }),
+  });
+  assert.equal(forbiddenResponse.status, 403);
+  assert.equal(inserts.length, 3);
+});
+
+test('Agents can complete only their own tasks and completion closes linked complaints', async (t) => {
+  const otherAgentId = '22222222-2222-4222-8222-222222222222';
+  const taskId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const interactionId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const audits = [];
+  const queries = [];
+  let currentTask = {
+    task_id: taskId,
+    interaction_id: interactionId,
+    client_id: clientId,
+    assigned_agent_id: agentId,
+    due_date: '2030-02-03',
+    priority: 'High',
+    status: 'Open',
+    source: 'Agent',
+    notes: 'Call about savings plan',
+    created_at: new Date('2030-01-01T00:00:00Z'),
+    updated_at: new Date('2030-01-01T00:00:00Z'),
+  };
+  let linkedInteraction = {
+    interaction_id: interactionId,
+    client_id: clientId,
+    agent_id: agentId,
+    type: 'Complaint',
+    channel: 'Email',
+    goal_id: null,
+    notes: 'Fee dispute',
+    outcome: 'Follow-up Required',
+    complaint_status: 'Investigating',
+    created_at: new Date('2030-01-01T00:00:00Z'),
+    updated_at: new Date('2030-01-01T00:00:00Z'),
+  };
+  const database = {
+    async withTransaction(callback) {
+      return callback({
+        async query(sql, params) {
+          queries.push(sql);
+          if (sql.startsWith('SELECT * FROM task WHERE interaction_id')) return { rows: [] };
+          if (sql.startsWith('SELECT * FROM task')) return { rows: [{ ...currentTask }] };
+          if (sql.startsWith('UPDATE task')) {
+            currentTask = { ...currentTask, status: params[0], notes: params[1] || currentTask.notes };
+            return { rows: [{ ...currentTask }] };
+          }
+          if (sql.startsWith('SELECT * FROM interaction')) return { rows: [{ ...linkedInteraction }] };
+          if (sql.startsWith('UPDATE interaction')) {
+            linkedInteraction = { ...linkedInteraction, complaint_status: params[0] ? 'Closed' : linkedInteraction.complaint_status, outcome: 'Resolved' };
+            return { rows: [{ ...linkedInteraction }] };
+          }
+          throw new Error('Unexpected query');
+        },
+      });
+    },
+    async auditChanges(_tx, entry) { audits.push(entry); },
+  };
+  const app = createApp({
+    database,
+    authenticateMiddleware: (req, _res, next) => {
+      req.user = { userId: agentId, role: 'Agent' };
+      next();
+    },
+  });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve) => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/api/tasks/${taskId}/status`;
+
+  const assignedResponse = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'Done' }),
+  });
+  assert.equal(assignedResponse.status, 200);
+  const completed = await assignedResponse.json();
+  assert.equal(completed.task.status, 'Done');
+  assert.equal(completed.cascadedInteraction.complaintStatus, 'Closed');
+  assert.equal(completed.cascadedInteraction.outcome, 'Resolved');
+  assert.equal(linkedInteraction.complaint_status, 'Closed');
+  assert.equal(audits.length, 2);
+
+  currentTask = { ...currentTask, assigned_agent_id: otherAgentId, status: 'Open' };
+  const queryCount = queries.length;
+  const auditCount = audits.length;
+  const unassignedResponse = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'Done' }),
+  });
+  assert.equal(unassignedResponse.status, 404);
+  assert.equal(queries.length, queryCount + 1);
+  assert.equal(audits.length, auditCount);
+  assert.equal(currentTask.status, 'Open');
+});
+
+test('Closing a complaint resolves its interaction and linked tasks; resolved complaints can resume', async (t) => {
+  const originalClientServiceUrl = process.env.CLIENT_SERVICE_URL;
+  process.env.CLIENT_SERVICE_URL = 'http://client-service.test';
+  t.after(() => {
+    if (originalClientServiceUrl === undefined) delete process.env.CLIENT_SERVICE_URL;
+    else process.env.CLIENT_SERVICE_URL = originalClientServiceUrl;
+  });
+  const interactionId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const taskId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const audits = [];
+  let interaction = {
+    interaction_id: interactionId,
+    client_id: clientId,
+    agent_id: agentId,
+    type: 'Complaint',
+    channel: 'Email',
+    goal_id: null,
+    notes: 'Fee dispute',
+    outcome: 'Resolved',
+    complaint_status: 'Resolved',
+    created_at: new Date('2030-01-01T00:00:00Z'),
+    updated_at: new Date('2030-01-01T00:00:00Z'),
+  };
+  let linkedTasksClosed = 0;
+  const database = {
+    async withTransaction(callback) {
+      return callback({
+        async query(sql, params) {
+          if (sql.startsWith('SELECT * FROM interaction')) return { rows: [{ ...interaction }] };
+          if (sql.startsWith('UPDATE interaction')) {
+            interaction = { ...interaction, complaint_status: params[0], outcome: params[0] === 'Closed' || params[0] === 'Resolved' ? 'Resolved' : params[1] ? 'Follow-up Required' : interaction.outcome };
+            return { rows: [{ ...interaction }] };
+          }
+          if (sql.startsWith('SELECT * FROM task')) {
+            return { rows: [{ task_id: taskId, status: 'Open' }] };
+          }
+          if (sql.startsWith('UPDATE task')) {
+            linkedTasksClosed += 1;
+            return { rows: [{ task_id: params[0], status: 'Done' }] };
+          }
+          throw new Error('Unexpected query');
+        },
+      });
+    },
+    async auditChanges(_tx, entry) { audits.push(entry); },
+  };
+  const app = createApp({
+    database,
+    authenticateMiddleware: (req, _res, next) => {
+      req.user = { userId: agentId, role: 'Agent' };
+      next();
+    },
+    lookupClient: async () => ({ data: { assignedAgentId: agentId } }),
+  });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve) => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/api/clients/${clientId}/interactions/${interactionId}/complaint-status`;
+
+  const closedResponse = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ complaintStatus: 'Closed' }),
+  });
+  assert.equal(closedResponse.status, 200);
+  const closed = await closedResponse.json();
+  assert.equal(closed.complaintStatus, 'Closed');
+  assert.equal(closed.outcome, 'Resolved');
+  assert.equal(linkedTasksClosed, 1);
+  assert.equal(audits.length, 2);
+
+  interaction = { ...interaction, complaint_status: 'Resolved', outcome: 'Resolved' };
+  const resumedResponse = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ complaintStatus: 'Investigating' }),
+  });
+  assert.equal(resumedResponse.status, 200);
+  const resumed = await resumedResponse.json();
+  assert.equal(resumed.complaintStatus, 'Investigating');
+  assert.equal(resumed.outcome, 'Follow-up Required');
+  assert.equal(linkedTasksClosed, 1);
+});
