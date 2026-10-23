@@ -313,7 +313,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
   return <>
     <Panel title="Goals" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-violet">{goalItems.length}</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('goal')}>+ Add</Button>}</div>}>
       <WorkspaceList loading={goals.loading} error={goals.error} empty="No goals recorded." onRetry={() => setRevision(value => value + 1)}>
-        {goalItems.slice(0, 5).map(goal => <button key={goal.goalId} type="button" onClick={() => setDetail({ kind: 'goal', id: goal.goalId })} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet last:border-0">
+        {goalItems.map(goal => <button key={goal.goalId} type="button" onClick={() => setDetail({ kind: 'goal', id: goal.goalId })} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet last:border-0">
           <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{goal.goalName}</strong><Badge tone={goal.status === 'Active' ? 'signal' : 'neutral'}>{goal.status}</Badge></div>
           <div className="mt-1 font-mono text-[10px] text-fg-faint">{goal.goalType} · {formatMoney(goal.currentAmount, 'SGD')} / {formatMoney(goal.targetAmount, 'SGD')} · by {dateText(goal.targetDate)}</div>
           <div className="mt-1.5 h-1 bg-line-soft"><div className="h-full bg-violet" style={{ width: `${goalProgressPercent(goal.currentAmount, goal.targetAmount)}%` }} /></div>
@@ -322,7 +322,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
     </Panel>
     <Panel title="Interactions" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-cyan">{interactions.data?.items.length ?? 0}</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('interaction')}>+ Add</Button>}</div>}>
       <WorkspaceList loading={interactions.loading} error={interactions.error} empty="No interactions recorded." onRetry={() => setRevision(value => value + 1)}>
-        {(interactions.data?.items ?? []).slice(0, 5).map(item => <button key={item.interactionId} type="button" onClick={() => { setComplaintUpdateError(''); setDetail({ kind: 'interaction', id: item.interactionId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan last:border-0">
+        {(interactions.data?.items ?? []).map(item => <button key={item.interactionId} type="button" onClick={() => { setComplaintUpdateError(''); setDetail({ kind: 'interaction', id: item.interactionId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan last:border-0">
           <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg">{item.type}</strong><Badge tone={item.outcome === 'Resolved' ? 'signal' : item.outcome === 'Escalated' ? 'danger' : 'amber'}>{item.outcome}</Badge></div>
           <div className="mt-1 font-mono text-[10px] text-fg-faint">{item.channel} · {dateText(item.createdAt)}</div>
           <p className="mt-1 text-xs text-fg-dim whitespace-pre-line break-words">{item.notes}</p>
@@ -332,7 +332,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
     </Panel>
     <Panel title="Tasks" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-amber">{tasks.data?.items.filter(task => task.status !== 'Done').length ?? 0} open</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('task')}>+ Add</Button>}</div>}>
       <WorkspaceList loading={tasks.loading} error={tasks.error} empty="No tasks recorded." onRetry={() => setRevision(value => value + 1)}>
-        {(tasks.data?.items ?? []).slice(0, 5).map(task => {
+        {(tasks.data?.items ?? []).map(task => {
           return <button key={task.taskId} type="button" onClick={() => { setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
           <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{task.notes || 'Follow-up task'}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
           <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · {task.priority} priority</div>
@@ -510,7 +510,7 @@ function ComplaintLifecycleControls({ interaction, canUpdate, busy, error, onReq
 function WorkspaceList({ loading, error, empty, onRetry, children }: { loading: boolean; error: string; empty: string; onRetry: () => void; children: React.ReactNode }) {
   if (loading) return <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
   if (error) return <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{error}</p><Button size="sm" onClick={onRetry}>Retry</Button></div>
-  return <div className="p-4">{Children.count(children) ? children : <p className="text-xs text-fg-faint">{empty}</p>}</div>
+  return <div className="max-h-96 overflow-y-auto overscroll-contain p-4">{Children.count(children) ? children : <p className="text-xs text-fg-faint">{empty}</p>}</div>
 }
 
 function defaultTaskDate() {
