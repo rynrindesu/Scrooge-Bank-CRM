@@ -48,3 +48,15 @@ export function updateClientTaskStatus(taskId, input, { signal } = {}) {
 export function updateClientComplaintStatus(clientId, interactionId, complaintStatus, { signal } = {}) {
     return authenticatedPut(base, clientPath(clientId, `interactions/${encodeURIComponent(interactionId)}/complaint-status`), { complaintStatus }, { signal });
 }
+
+export function listAdminInteractions(filters = {}, { signal } = {}) {
+    const params = new URLSearchParams();
+    if (filters.agentId) params.set('agentId', filters.agentId);
+    if (filters.type) params.set('type', filters.type);
+    if (filters.status) params.set('status', filters.status);
+    if (filters.complaintStatus) params.set('complaintStatus', filters.complaintStatus);
+    if (filters.page) params.set('page', String(filters.page));
+    if (filters.pageSize) params.set('pageSize', String(filters.pageSize));
+    const qs = params.toString();
+    return authenticatedGet(base, `/api/admin/interactions${qs ? `?${qs}` : ''}`, { signal });
+}

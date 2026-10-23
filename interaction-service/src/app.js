@@ -395,7 +395,7 @@ function createApp({
     res.json({ items: result.rows });
   }));
 
-  const VALID_INTERACTION_TYPES = new Set(['Call', 'Meeting', 'Email', 'Complaint', 'Goal Discussion']);
+  const VALID_INTERACTION_TYPES = new Set(['Complaint', 'Goal Discussion', 'Account Servicing', 'Financial Planning/Product Review', 'General Enquiry']);
   const VALID_OUTCOMES = new Set(['Resolved', 'Follow-up Required', 'Escalated']);
   const VALID_COMPLAINT_STATUSES = new Set(['Open', 'Investigating', 'Resolved', 'Closed']);
 
