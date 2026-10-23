@@ -24,4 +24,20 @@ class ComplaintSourceError extends Error {
     }
 }
 
-module.exports = { ComplaintSourceError };
+/**
+ * SignalSourceError: active accounts or transaction signals could not be read (IDT-73).
+ * Same kinds and `details` rules as ComplaintSourceError; `source` says which one failed
+ * ("accounts" or "transactions").
+ */
+class SignalSourceError extends Error {
+    constructor(source, kind, message, cause, details) {
+        super(message);
+        this.name = "SignalSourceError";
+        this.source = source;
+        this.kind = kind;
+        if (cause) this.cause = cause;
+        if (details !== undefined) this.details = details;
+    }
+}
+
+module.exports = { ComplaintSourceError, SignalSourceError };
