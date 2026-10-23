@@ -1,0 +1,36 @@
+# Local-only Postgres for the crm-scoring integration tests (IDT-74).
+#
+#   npm run test-env:up --workspace crm-scoring     (start; used by test:integration)
+#   npm run test-env:down --workspace crm-scoring   (stop and wipe)
+#
+# The team's infrastructure/sql/setup-schemas.sql + local-passwords.sql, then
+# scoring-service/migrations applied as scoring_svc. Fresh on every start.
+# Port 5433, so it can run next to the other services' test databases on 5432.
+# Passwords here are local dummies, never used in AWS.
+name: crm-scoring-test
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: localdev
+      # Read by infrastructure/sql/local-passwords.sql (psql \getenv).
+      USERS_DB_PASSWORD: localdev
+      USERS_MIGRATION_DB_PASSWORD: localdev
+      CLIENTS_DB_PASSWORD: localdev
+      TRANSACTIONS_DB_PASSWORD: localdev
+      SCORING_DB_PASSWORD: localdev
+      INTERACTIONS_DB_PASSWORD: localdev
+      DOCUMENTS_DB_PASSWORD: localdev
+    ports:
+      - "5433:5432"
+    volumes:
+      - ../../../../infrastructure/sql:/sql:ro
+      - ./01-setup.sql:/docker-entrypoint-initdb.d/01-setup.sql:ro
+      - ./03-migrate-scoring.sh:/docker-entrypoint-initdb.d/03-migrate-scoring.sh:ro
+      - ../../../migrations:/migrations/scoring:ro
+    healthcheck:
+      # 127.0.0.1, not the socket: during init the server only listens on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      retries: 30

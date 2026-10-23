@@ -1,15 +1,25 @@
 {
   "name": "crm-scoring",
   "version": "1.0.0",
-  "description": "crm-scoring Lambda (scoring-service, Feature 4). For now the churn model's feature and scoring modules and the complaint-count source (IDT-109); the handler comes later.",
+  "description": "crm-scoring Lambda (scoring-service, Feature 4): nightly and Admin-triggered churn scoring. Signals from the owning services, the churn model, and client_risk_score with its audit rows.",
   "private": true,
   "scripts": {
-    "test": "node --test \"tests/**/*.test.js\""
+    "test": "node --test \"tests/*.test.js\"",
+    "test:integration": "node scripts/run-integration.js",
+    "build": "node scripts/build.js",
+    "build:release": "node scripts/build.js --release",
+    "test-env:up": "docker compose -f test-env/docker-compose.yml up -d --wait",
+    "test-env:down": "docker compose -f test-env/docker-compose.yml down -v"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
+    "@aws-sdk/client-sqs": "^3.1148.0",
     "@crm/shared": "*"
+  },
+  "main": "src/handler.js",
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

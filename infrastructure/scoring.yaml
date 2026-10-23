@@ -1,0 +1,353 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  crm-scoring: the churn scoring Lambda (scoring-service, Feature 4), its SQS queue and
+  dead-letter queue, and the nightly EventBridge schedule. The schedule (or an Admin
+  recalculation) puts a "run" message on crm-scoring-queue; the Lambda queues one "page"
+  message per 100 clients on the same queue, scores each page from the owning services'
+  signals, and writes client_risk_score and its audit rows to Aurora (scoring schema).
+
+  Needs crm-network, crm-database and crm-iam deployed first. The schedule is created
+  DISABLED. Deploy commands are at the bottom of this file.
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Default: crm-network
+    Description: Its exports are read as <NetworkStackName>-VpcId, -PrivateSubnetA and -PrivateSubnetB.
+  DatabaseStackName:
+    Type: String
+    Default: crm-database
+    Description: Its exports are read as <DatabaseStackName>-ClusterEndpoint, -Port, -DbName, -DbSecurityGroupId, -KmsKeyArn and -ScoringDbSecretArn.
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [DISABLED, ENABLED]
+    Description: >
+      State of the nightly 03:00 SGT schedule (an hour after transaction ingestion at 02:00).
+      Change to ENABLED with a stack update once the signal sources are ready.
+  SignalsSource:
+    Type: String
+    Default: stub
+    AllowedValues: [stub, api]
+    Description: >
+      Where active accounts and transaction signals come from. stub reads the fixtures bundled with
+      the Lambda (the mock bank's 20 clients); api calls client-service and transaction-service.
+      Switching needs only this parameter (plus the api settings below), not a code change.
+  ComplaintSource:
+    Type: String
+    Default: stub
+    AllowedValues: [stub, api]
+    Description: stub reads the bundled complaint-counts.json; api calls interaction-service.
+  ClientServiceUrl:
+    Type: String
+    Default: ''
+    Description: SignalsSource=api only, e.g. https://api.itsag3t1.com
+  TransactionServiceUrl:
+    Type: String
+    Default: ''
+    Description: SignalsSource=api only, e.g. https://api.itsag3t1.com
+  InteractionServiceUrl:
+    Type: String
+    Default: ''
+    Description: ComplaintSource=api only, e.g. https://api.itsag3t1.com
+  CognitoTokenUrl:
+    Type: String
+    Default: ''
+    Description: api sources only, the Cognito token endpoint used to get a service token.
+  CognitoServiceScope:
+    Type: String
+    Default: crm/internal
+    Description: api sources only, the OAuth scope of the service token.
+  ServiceClientSecretArn:
+    Type: String
+    Default: ''
+    Description: >
+      api sources only: ARN of the secret holding the scoring service's Cognito client
+      {"clientId","clientSecret"} (an output of cognito-service-client.yaml). When set, the Lambda may read it.
+  AlarmTopicArn:
+    Type: String
+    Default: ''
+    Description: >
+      Optional ARN of an SNS topic to notify when a message lands in crm-scoring-dlq. Leave empty
+      and the alarm still changes state in CloudWatch, but nobody is told.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30, 60, 90]
+
+Conditions:
+  HasClientServiceUrl: !Not [!Equals [!Ref ClientServiceUrl, '']]
+  HasTransactionServiceUrl: !Not [!Equals [!Ref TransactionServiceUrl, '']]
+  HasInteractionServiceUrl: !Not [!Equals [!Ref InteractionServiceUrl, '']]
+  HasCognitoTokenUrl: !Not [!Equals [!Ref CognitoTokenUrl, '']]
+  HasServiceClientSecret: !Not [!Equals [!Ref ServiceClientSecretArn, '']]
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
+
+Resources:
+  # ---------- Queues ----------
+  ScoringDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: crm-scoring-dlq
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600 # 14 days, the maximum, to investigate failures
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Visibility timeout is 6x the Lambda timeout. After 3 failed receives, a message goes to the DLQ.
+  # Run messages and page messages share this queue; a failed page is retried on its own.
+  ScoringQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: crm-scoring-queue
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 1800
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ScoringDeadLetterQueue.Arn
+        maxReceiveCount: 3
+      Tags:
+        - { Key: project, Value: crm }
+
+  ScoringDeadLetterQueueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A message is in crm-scoring-dlq. A run or a page did not complete; check the Lambda logs, fix the cause, then re-trigger.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt ScoringDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching # an idle queue reports no data; that is not a problem
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref 'AWS::NoValue']
+
+  # Lets the nightly rule send to the queue. The rule's ARN is built from its fixed name, which
+  # avoids a circular dependency.
+  ScoringQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref ScoringQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowScheduleRuleToSend
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt ScoringQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/crm-scoring-schedule'
+
+  # ---------- Schedule ----------
+  # Nightly at 03:00 SGT (19:00 UTC), an hour after transaction ingestion, so scores use the
+  # day's transactions.
+  ScoringScheduleRule:
+    Type: AWS::Events::Rule
+    DependsOn: ScoringQueuePolicy
+    Properties:
+      Name: crm-scoring-schedule
+      Description: Nightly 03:00 SGT churn scoring run.
+      ScheduleExpression: 'cron(0 19 * * ? *)'
+      State: !Ref ScheduleState
+      Targets:
+        - Id: ScoringQueue
+          Arn: !GetAtt ScoringQueue.Arn
+          Input: '{"type":"run","triggeredBy":"Scheduled"}'
+
+  # ---------- Network access ----------
+  ScoringFunctionSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: crm-scoring
+      GroupDescription: crm-scoring Lambda. Outbound only; no inbound rules.
+      VpcId:
+        Fn::ImportValue: !Sub '${NetworkStackName}-VpcId'
+      SecurityGroupEgress:
+        - Description: HTTPS to SQS, Secrets Manager, Cognito and the services' API (via NAT)
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - Description: PostgreSQL to the Aurora cluster
+          IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          DestinationSecurityGroupId:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-DbSecurityGroupId'
+      Tags:
+        - { Key: project, Value: crm }
+
+  # Lets this Lambda reach Aurora. Lives in this stack, as crm-database asks.
+  DbIngressFromScoring:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId:
+        Fn::ImportValue: !Sub '${DatabaseStackName}-DbSecurityGroupId'
+      Description: crm-scoring Lambda
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref ScoringFunctionSecurityGroup
+
+  # ---------- Lambda ----------
+  # No RoleName (CloudFormation names it) and the team's permissions boundary: both are
+  # required for crm-cfn-deploy to create it.
+  ScoringFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies:
+        - PolicyName: scoring-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadScoringDbSecret
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  Fn::ImportValue: !Sub '${DatabaseStackName}-ScoringDbSecretArn'
+              - Sid: DecryptDbSecret
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource:
+                  Fn::ImportValue: !Sub '${DatabaseStackName}-KmsKeyArn'
+              # Consumes run and page messages, and queues a run's pages on the same queue.
+              - Sid: UseScoringQueue
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                  - sqs:SendMessage
+                Resource: !GetAtt ScoringQueue.Arn
+              - !If
+                - HasServiceClientSecret
+                - Sid: ReadServiceClientSecret
+                  Effect: Allow
+                  Action: secretsmanager:GetSecretValue
+                  Resource: !Ref ServiceClientSecretArn
+                - !Ref AWS::NoValue
+      Tags:
+        - { Key: project, Value: crm }
+
+  ScoringFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/crm-scoring
+      RetentionInDays: !Ref LogRetentionDays
+
+  ScoringFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ScoringFunctionLogGroup
+    Metadata:
+      cfn-lint:
+        config:
+          # W3002: a local Code path needs `aws cloudformation package`, which is how we deploy.
+          ignore_checks: [W3002]
+    Properties:
+      FunctionName: crm-scoring
+      Description: Nightly and Admin-triggered churn scoring, one page of 100 clients per message (Feature 4).
+      Runtime: nodejs22.x
+      Handler: index.handler
+      # Built by `npm run build:release --workspace crm-scoring`; uploaded by `aws cloudformation package`.
+      Code: ../scoring-service/lambdas/scoring/dist/
+      Role: !GetAtt ScoringFunctionRole.Arn
+      MemorySize: 512
+      Timeout: 300
+      # Two pages at a time keeps Aurora (and the other services) unhurried; each uses one connection.
+      ReservedConcurrentExecutions: 2
+      VpcConfig:
+        SubnetIds:
+          - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetA'
+          - Fn::ImportValue: !Sub '${NetworkStackName}-PrivateSubnetB'
+        SecurityGroupIds:
+          - !Ref ScoringFunctionSecurityGroup
+      Environment:
+        Variables:
+          SERVICE_NAME: scoring-service
+          LOG_LEVEL: info
+          DB_HOST:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-ClusterEndpoint'
+          DB_PORT:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-Port'
+          DB_NAME:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-DbName'
+          DB_SCHEMA: scoring
+          DB_SECRET_ARN:
+            Fn::ImportValue: !Sub '${DatabaseStackName}-ScoringDbSecretArn'
+          DB_POOL_MAX: '1'
+          DB_SSL: 'true'
+          # The RDS CA bundle that `npm run build:release` puts into the package, so the Lambda
+          # verifies Aurora's certificate.
+          DB_SSL_CA: /var/task/global-bundle.pem
+          SCORING_QUEUE_URL: !Ref ScoringQueue
+          SIGNALS_SOURCE: !Ref SignalsSource
+          COMPLAINT_SOURCE: !Ref ComplaintSource
+          # Stub fixtures, copied next to index.js by the build.
+          ACCOUNTS_FIXTURE_PATH: accounts.json
+          TRANSACTION_SIGNALS_FIXTURE_PATH: transaction-signals.json
+          COMPLAINTS_FIXTURE_PATH: /var/task/complaint-counts.json
+          CLIENT_SERVICE_URL: !If [HasClientServiceUrl, !Ref ClientServiceUrl, !Ref 'AWS::NoValue']
+          TRANSACTION_SERVICE_URL: !If [HasTransactionServiceUrl, !Ref TransactionServiceUrl, !Ref 'AWS::NoValue']
+          INTERACTION_SERVICE_URL: !If [HasInteractionServiceUrl, !Ref InteractionServiceUrl, !Ref 'AWS::NoValue']
+          COGNITO_TOKEN_URL: !If [HasCognitoTokenUrl, !Ref CognitoTokenUrl, !Ref 'AWS::NoValue']
+          COGNITO_SERVICE_SCOPE: !Ref CognitoServiceScope
+          SERVICE_CLIENT_SECRET_ARN: !If [HasServiceClientSecret, !Ref ServiceClientSecretArn, !Ref 'AWS::NoValue']
+      Tags:
+        - { Key: project, Value: crm }
+
+  ScoringEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt ScoringQueue.Arn
+      FunctionName: !Ref ScoringFunction
+      BatchSize: 1
+      Enabled: true
+      # Never poll more messages than the reserved concurrency can run (avoids throttling).
+      ScalingConfig:
+        MaximumConcurrency: 2
+
+Outputs:
+  # scoring-service's Admin recalculation endpoints (IDT-75) send "run" messages here.
+  QueueUrl:
+    Value: !Ref ScoringQueue
+    Export: { Name: !Sub '${AWS::StackName}-QueueUrl' }
+  QueueArn:
+    Value: !GetAtt ScoringQueue.Arn
+    Export: { Name: !Sub '${AWS::StackName}-QueueArn' }
+  DeadLetterQueueUrl:
+    Description: Messages that failed 3 times. Check here when a run or a page did not finish.
+    Value: !Ref ScoringDeadLetterQueue
+  ScheduleRuleName:
+    Value: !Ref ScoringScheduleRule
+
+# ---------------------------------------------------------------------------
+# Deploy (after crm-network, crm-database and crm-iam exist), from the repo root:
+#   npm run build:release --workspace crm-scoring
+#   aws cloudformation package --template-file infrastructure/scoring.yaml \
+#     --s3-bucket crm-deploy-<accountId> --output-template-file packaged.yaml
+#   aws cloudformation deploy --template-file packaged.yaml --stack-name crm-scoring \
+#     --capabilities CAPABILITY_NAMED_IAM \
+#     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy --region ap-southeast-1
+# Then apply scoring-service/migrations/*.sql in order as scoring_svc (RDS Query Editor).
+# The schedule is created DISABLED. Try a run by hand first:
+#   aws sqs send-message --queue-url <QueueUrl> --message-body '{"type":"run","triggeredBy":"Scheduled"}'
+# then turn the schedule on with --parameter-overrides ScheduleState=ENABLED.
+# To use the real services, pass SignalsSource=api and ComplaintSource=api together with the
+# service URLs, CognitoTokenUrl and ServiceClientSecretArn.
+# ---------------------------------------------------------------------------
