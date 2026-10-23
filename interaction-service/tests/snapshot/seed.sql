@@ -4,6 +4,23 @@
 
 SET search_path TO interactions, public;
 
+-- ─── MOCK CLIENT (unit-test only) ───────────────────────────────────────────
+-- ALICE_ID c0000000-... and agent a0000000-... exist only in snapshot.test.js.
+-- Tests 1 and 8 assert recentInteractions.length === 4 and goals.length === 2
+-- from the real DB, so these rows must be present.
+
+INSERT INTO client_goal (goal_id, client_id, account_id, goal_type, goal_name, current_amount, target_amount, target_date, status, created_at, updated_at)
+VALUES
+('b9000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-000000000001', NULL, 'Property',   'Buy HDB Flat',    40000.00, 180000.00, '2030-12-31', 'Active', '2026-01-10T08:00:00Z', '2026-09-01T08:00:00Z'),
+('b9000000-0000-4000-8000-000000000002', 'c0000000-0000-4000-8000-000000000001', NULL, 'Retirement', 'Retirement Fund', 80000.00, 400000.00, '2040-01-01', 'Active', '2026-01-10T08:00:00Z', '2026-09-01T08:00:00Z');
+
+INSERT INTO interaction (interaction_id, client_id, agent_id, type, channel, goal_id, notes, outcome, complaint_status, created_at, updated_at)
+VALUES
+('e9000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'Call',            'Phone',     NULL, 'Discussed property savings progress.',          'Resolved',          NULL, '2026-09-01T10:00:00Z', '2026-09-01T10:00:00Z'),
+('e9000000-0000-4000-8000-000000000002', 'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'Meeting',         'In-person', NULL, 'Annual review completed.',                      'Follow-up Required', NULL, '2026-09-10T14:00:00Z', '2026-09-10T14:00:00Z'),
+('e9000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'Email',           'Email',     NULL, 'Sent product comparison as requested.',         'Resolved',          NULL, '2026-09-15T08:00:00Z', '2026-09-15T08:00:00Z'),
+('e9000000-0000-4000-8000-000000000004', 'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'Goal Discussion', 'Chat',      NULL, 'Reviewed retirement fund. On track.',           'Resolved',          NULL, '2026-09-20T11:00:00Z', '2026-09-20T11:00:00Z');
+
 -- ─── GOALS ──────────────────────────────────────────────────────────────────
 
 INSERT INTO client_goal (goal_id, client_id, account_id, goal_type, goal_name, current_amount, target_amount, target_date, status, created_at, updated_at)
@@ -181,11 +198,11 @@ VALUES
 
 INSERT INTO client_insight (insight_id, client_id, summary, generated_at, model_version, created_at, updated_at)
 VALUES
-('d0000000-0000-4000-8000-000000000001', '94aa3bff-595f-46ff-9761-1f4ee0cb1e6b', 'Tan Wei Ming is an active client with two financial goals and a recent complaint under investigation. The HDB savings goal is on track; the annual review flagged follow-up items that remain open.',             now() - INTERVAL '2 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '2 hours',  now() - INTERVAL '2 hours'),
-('d0000000-0000-4000-8000-000000000002', '920a9cfc-c4b0-4f71-8627-45e64fed9189', 'Priya Sharma holds two active goals and is engaged in regular planning discussions. Education fund is progressing well; retirement planning follow-up is pending.',                                              now() - INTERVAL '3 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '3 hours',  now() - INTERVAL '3 hours'),
+('d0000000-0000-4000-8000-000000000001', '94aa3bff-595f-46ff-9761-1f4ee0cb1e6b', 'Tan Wei Ming is an active client with two financial goals and a recent complaint under investigation. The HDB savings goal is on track. The annual review flagged follow-up items that remain open.',             now() - INTERVAL '2 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '2 hours',  now() - INTERVAL '2 hours'),
+('d0000000-0000-4000-8000-000000000002', '920a9cfc-c4b0-4f71-8627-45e64fed9189', 'Priya Sharma holds two active goals and is engaged in regular planning discussions. Education fund is progressing well. Retirement planning follow-up is pending.',                                              now() - INTERVAL '3 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '3 hours',  now() - INTERVAL '3 hours'),
 ('d0000000-0000-4000-8000-000000000003', '6560d8c2-a8c4-44dd-9999-0f5d25c6f5b2', 'David Lim is a high-value client with a business account and two long-term goals. Business expansion fund is ahead of schedule. A closed Checking account was resolved without issues.',                       now() - INTERVAL '4 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '4 hours',  now() - INTERVAL '4 hours'),
 ('d0000000-0000-4000-8000-000000000004', 'b50104ba-3a2c-4e23-ad36-cce4eb9ce3b5', 'Sarah Johnson is an engaged client with a property investment goal and a travel fund. All goals are on track. Awaiting shortlisted property listings to be sent.',                                            now() - INTERVAL '5 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '5 hours',  now() - INTERVAL '5 hours'),
-('d0000000-0000-4000-8000-000000000005', 'fd632b3d-d117-4c03-aa2f-2aa2f5b1e0d6', 'Chen Jia Wei has two active goals. CPF top-up contributions are on plan. Masters program application is in progress; follow-up on timeline is pending.',                                                       now() - INTERVAL '6 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '6 hours',  now() - INTERVAL '6 hours'),
-('d0000000-0000-4000-8000-000000000006', '5bb89904-1dcf-48df-b132-550c9ff44811', 'Ahmad Razali is saving for home renovation and building an emergency fund. Renovation loan options were sent; emergency fund is on track. No complaints on record.',                                           now() - INTERVAL '7 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '7 hours',  now() - INTERVAL '7 hours'),
-('d0000000-0000-4000-8000-000000000007', 'd6f6a601-f9f0-41ef-af82-fd11e13a6a5c', 'Lee Mei Lin has two goals: a retirement top-up and an education fund for her daughter. The education fund is slightly behind target; a plan to increase contributions is under review.',                      now() - INTERVAL '8 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '8 hours',  now() - INTERVAL '8 hours'),
+('d0000000-0000-4000-8000-000000000005', 'fd632b3d-d117-4c03-aa2f-2aa2f5b1e0d6', 'Chen Jia Wei has two active goals. CPF top-up contributions are on plan. Masters program application is in progress. Follow-up on timeline is pending.',                                                       now() - INTERVAL '6 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '6 hours',  now() - INTERVAL '6 hours'),
+('d0000000-0000-4000-8000-000000000006', '5bb89904-1dcf-48df-b132-550c9ff44811', 'Ahmad Razali is saving for home renovation and building an emergency fund. Renovation loan options were sent. Emergency fund is on track. No complaints on record.',                                           now() - INTERVAL '7 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '7 hours',  now() - INTERVAL '7 hours'),
+('d0000000-0000-4000-8000-000000000007', 'd6f6a601-f9f0-41ef-af82-fd11e13a6a5c', 'Lee Mei Lin has two goals: a retirement top-up and an education fund for her daughter. The education fund is slightly behind target. A plan to increase contributions is under review.',                      now() - INTERVAL '8 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '8 hours',  now() - INTERVAL '8 hours'),
 ('d0000000-0000-4000-8000-000000000008', 'a16f51ad-c2aa-4606-9163-1c8581350679', 'Rajesh Kumar is a premium client with a USD business account and two large goals. The business reserve is well ahead of target. A diversification proposal is pending client review.',                        now() - INTERVAL '9 hours',  'amazon.nova-pro-v1:0', now() - INTERVAL '9 hours',  now() - INTERVAL '9 hours');

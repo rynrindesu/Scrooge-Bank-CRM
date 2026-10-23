@@ -40,7 +40,7 @@ const aliceAccounts = {
 const emptyAccounts    = { items: [], page: 1, pageSize: 20, totalItems: 0 };
 const emptyTransactions = { items: [], page: 1, pageSize: 20, totalItems: 0 };
 
-// 15 transactions — handler must trim to 10 sorted by date desc
+// 15 transactions — handler must trim to 5 sorted by date desc
 const aliceTransactions = {
   items: [
     { transactionId: 't0000000-0000-4000-8000-000000000001', clientId: ALICE_ID, accountId: 'ac000000-0000-4000-8000-000000000001', transactionType: 'Deposit',    amount: '5000.00',  date: '2026-09-10T00:00:00.000Z', status: 'Completed' },
@@ -177,7 +177,7 @@ test('1. happy path — all sections populated', async () => {
   const body = await res.json();
   assert.equal(body.client.clientId, ALICE_ID);
   assert.equal(body.accounts.items.length, 2);
-  assert.equal(body.recentTransactions.items.length, 10);
+  assert.equal(body.recentTransactions.items.length, 5);
   assert.equal(body.recentInteractions.length, 4);
   assert.equal(body.goals.length, 2);
   assert.deepEqual(body.unavailable, []);
@@ -258,9 +258,9 @@ test('9. requests the first 10 transactions with required call options', async (
   await recordTest(9, 'requests the first 10 transactions with required call options', ALICE_ID, 'agent', res);
   assert.equal(res.status, 200);
   const { recentTransactions } = await res.json();
-  assert.equal(recentTransactions.items.length, 10);
+  assert.equal(recentTransactions.items.length, 5);
   assert.equal(recentTransactions.page, 1);
-  assert.equal(recentTransactions.pageSize, 10);
+  assert.equal(recentTransactions.pageSize, 5);
   for (let i = 1; i < recentTransactions.items.length; i++) {
     assert.ok(
       new Date(recentTransactions.items[i - 1].date) >= new Date(recentTransactions.items[i].date),
@@ -270,7 +270,7 @@ test('9. requests the first 10 transactions with required call options', async (
   assert.ok(transactionCall);
   assert.equal(
     transactionCall.url,
-    `${process.env.TRANSACTION_SERVICE_URL}/api/clients/${ALICE_ID}/transactions?page=1&pageSize=10`,
+    `${process.env.TRANSACTION_SERVICE_URL}/api/clients/${ALICE_ID}/transactions?page=1&pageSize=5`,
   );
   assert.deepEqual(transactionCall.options, { timeoutMs: 3000, retries: 1 });
 });
