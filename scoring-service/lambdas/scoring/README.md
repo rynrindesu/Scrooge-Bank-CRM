@@ -11,14 +11,21 @@ Admin recalculation    {"type":"run","triggeredBy":"Admin","requestedBy":"<userI
      page: 1. signals (IDT-73): active accounts from client-service, pooled transaction
               signals from transaction-service, complaint counts from interaction-service
            2. riskScore + riskLevel from the churn model (no active accounts = Unscored)
-           3. one transaction: client_risk_score rows + audit rows + page done + run totals;
+           3. High only: reasoning + suggested actions from Bedrock, or reused (IDT-76)
+           4. one transaction: client_risk_score rows + audit rows + page done + run totals;
               the last page completes the run and writes its end entry
   3 failed receives -> crm-scoring-dlq
 ```
 
 Every run adds a new row per client; the latest row is the client's current score. A redelivered run message reuses its run (the run id comes from the SQS message id), and a redelivered page is not scored twice (`scoring_run_page`). Scoring never reads another service's schema: everything outside `scoring` comes from the three APIs.
 
-Audit entries in `scoring.audit_log` (agent `system:scoring`, or the Admin's userId for an Admin run): run started and finished (start and end time, clients processed, risk-level changes), each client's score (Unscored with reason "no active accounts"), and each risk-level change (old and new level, basedOnAccountCount, triggeredBy).
+## Reasoning (IDT-76)
+
+High-risk clients only. `src/reasoning/policy.js` reuses the previous reasoning for up to `REASONING_TTL_DAYS` (default 7), and generates new reasoning when the client has none, it is too old, the client was not High last run, the selected reasons (the model's top factors) changed, the score moved more than `REASONING_SCORE_DELTA` points (default 10), or the run is an Admin recalculation. A reused row copies the reasoning and keeps its original `reasoningGeneratedAt`, with `reasoningReused = true`. If Bedrock fails, recent reasoning is kept, otherwise it is left empty; the score is saved either way.
+
+Bedrock only gets the score, the reason labels and the rounded signals, never a client id or personal details. `REASONING_SOURCE=stub` writes fixed sentences with no Bedrock call (local runs and demos). `BEDROCK_MODEL_ID` defaults to `anthropic.claude-3-haiku-20240307-v1:0`: on demand in ap-southeast-1 and already enabled in the account (checked with a real call). Newer models such as `anthropic.claude-sonnet-5` need model access enabled first.
+
+Audit entries in `scoring.audit_log` (agent `system:scoring`, or the Admin's userId for an Admin run): run started and finished (start and end time, clients processed, risk-level changes), each client's score (Unscored with reason "no active accounts"), each risk-level change (old and new level, basedOnAccountCount, triggeredBy), and for High clients the reasoning used (modelVersion, selected reasons, reasoningGeneratedAt, reasoningReused).
 
 ## Files
 
@@ -28,6 +35,7 @@ Audit entries in `scoring.audit_log` (agent `system:scoring`, or the Admin's use
 | `src/run.js` | `startRun()` and `scorePage()`: the flow above |
 | `src/store.js` | All SQL |
 | `src/queue.js` | Queues a run's pages |
+| `src/reasoning/` | IDT-76: reuse rule, Bedrock (or stub) writer |
 | `src/signals/` | IDT-73: active accounts, transaction signals, signals -> model features, one page |
 | `src/complaints/`, `src/model/` | Complaint counts and the churn model (IDT-109) |
 | `fixtures/transaction-signals.json` | Stub signals for the mock bank's 20 clients (synthetic) |

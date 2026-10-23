@@ -92,6 +92,9 @@ export interface RiskScore {
   suggestedActions: string[]
   modelVersion: string
   calculatedAt: string
+  // High only: when the reasons and actions were generated. Reasoning is reused for up to
+  // REASONING_TTL_DAYS, so this can be older than calculatedAt (IDT-76).
+  reasoningGeneratedAt?: string | null
 }
 
 export interface Interaction {
@@ -435,11 +438,11 @@ const seedRisk: Omit<RiskScore, 'basedOnAccountCount'>[] = [
   { clientId: 'CLT-100234', riskScore: 0.16, riskLevel: 'Low', reasons: [], suggestedActions: [], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24') },
   { clientId: 'CLT-100235', riskScore: 0.51, riskLevel: 'Med', reasons: [], suggestedActions: [], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24') },
   { clientId: 'CLT-100236', riskScore: null, riskLevel: 'Unscored', reasons: [], suggestedActions: [], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24') },
-  { clientId: 'CLT-100237', riskScore: 0.74, riskLevel: 'High', reasons: ['Investment portfolio down 12% — client queried performance twice', 'Large outflow to competitor UT provider (Nikko AM)', 'No relationship review in 9 months'], suggestedActions: ['Review portfolio performance with client', 'Discuss suitable investment alternatives', 'Schedule relationship review'], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24') },
-  { clientId: 'CLT-100240', riskScore: 0.86, riskLevel: 'High', reasons: ['Declining transaction frequency (−46% QoQ)', 'Balance trend negative for 3 months', '1 unresolved complaint on file', 'FD maturing in 21 days — no rollover instruction'], suggestedActions: ['Discuss recent account activity with client', 'Review suitable fixed-deposit rollover options', 'Schedule complaint follow-up'], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24') },
+  { clientId: 'CLT-100237', riskScore: 0.74, riskLevel: 'High', reasons: ['Investment portfolio down 12% — client queried performance twice', 'Large outflow to competitor UT provider (Nikko AM)', 'No relationship review in 9 months'], suggestedActions: ['Review portfolio performance with client', 'Discuss suitable investment alternatives', 'Schedule relationship review'], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24'), reasoningGeneratedAt: iso('2026-09-21') },
+  { clientId: 'CLT-100240', riskScore: 0.86, riskLevel: 'High', reasons: ['Declining transaction frequency (−46% QoQ)', 'Balance trend negative for 3 months', '1 unresolved complaint on file', 'FD maturing in 21 days — no rollover instruction'], suggestedActions: ['Discuss recent account activity with client', 'Review suitable fixed-deposit rollover options', 'Schedule complaint follow-up'], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24'), reasoningGeneratedAt: iso('2026-09-21') },
   { clientId: 'CLT-100241', riskScore: 0.27, riskLevel: 'Low', reasons: [], suggestedActions: [], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24') },
-  { clientId: 'CLT-100242', riskScore: 0.79, riskLevel: 'High', reasons: ['Account dormant — no activity in 6 months', 'Balance below SGD 1,000 minimum', 'Salary credit ceased Feb 2026'], suggestedActions: ['Schedule a re-engagement conversation', 'Discuss suitable account options', 'Review employment and contact details with client'], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24') },
-  { clientId: 'CLT-100243', riskScore: 0.82, riskLevel: 'High', reasons: ['Investment balance declined by 38% over the last quarter', 'Two scheduled portfolio reviews were cancelled', 'Recent enquiry about transferring holdings to another bank'], suggestedActions: ['Review portfolio performance with client', 'Discuss suitable investment alternatives', 'Schedule relationship review'], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24') },
+  { clientId: 'CLT-100242', riskScore: 0.79, riskLevel: 'High', reasons: ['Account dormant — no activity in 6 months', 'Balance below SGD 1,000 minimum', 'Salary credit ceased Feb 2026'], suggestedActions: ['Schedule a re-engagement conversation', 'Discuss suitable account options', 'Review employment and contact details with client'], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24'), reasoningGeneratedAt: iso('2026-09-21') },
+  { clientId: 'CLT-100243', riskScore: 0.82, riskLevel: 'High', reasons: ['Investment balance declined by 38% over the last quarter', 'Two scheduled portfolio reviews were cancelled', 'Recent enquiry about transferring holdings to another bank'], suggestedActions: ['Review portfolio performance with client', 'Discuss suitable investment alternatives', 'Schedule relationship review'], modelVersion: 'churn-v3.2', calculatedAt: iso('2026-09-24'), reasoningGeneratedAt: iso('2026-09-21') },
 ]
 
 const seedGoals: ClientGoal[] = [
@@ -1037,6 +1040,8 @@ function simulateRiskAnalysis(s: State, clientIds: string[], { guaranteeHigh = t
       suggestedActions: high ? pick(CHURN_ACTION_POOL, 3) : [],
       modelVersion: 'churn-v3.2',
       calculatedAt,
+      // A recalculation always regenerates the reasoning (IDT-76).
+      reasoningGeneratedAt: high ? calculatedAt : null,
     }
   })
 

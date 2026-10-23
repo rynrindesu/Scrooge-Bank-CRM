@@ -72,7 +72,15 @@ function memoryStore() {
 }
 
 /** deps for startRun/scorePage. clientsByPage: the client-service pages, as plain lists. */
-function makeDeps({ clients = [], signals = {}, complaints = {}, scoreClient, failAudit } = {}) {
+/** A reasoner whose "Bedrock" is the stub writer (or the writer you pass), with the default settings. */
+function makeReasoner({ writer, settings, now = () => T0, logger = silent } = {}) {
+    const { createReasoner } = require("../src/reasoning");
+    const { createStubWriter } = require("../src/reasoning/writer");
+    const { DEFAULTS } = require("../src/reasoning/policy");
+    return createReasoner({ writer: writer || createStubWriter(), settings: settings || { ...DEFAULTS }, now, logger });
+}
+
+function makeDeps({ clients = [], signals = {}, complaints = {}, scoreClient, failAudit, reasoner } = {}) {
     const store = memoryStore();
     const audit = [];
     const sent = [];
@@ -105,6 +113,7 @@ function makeDeps({ clients = [], signals = {}, complaints = {}, scoreClient, fa
             sent.push({ runId, pages: [...pages], options });
         },
         scoreClient: scoreClient || require("../src/model/score").scoreClient,
+        reasoner: reasoner || makeReasoner(),
         sources: {
             async getActiveAccounts({ page, pageSize, clientId }) {
                 calls.accounts.push({ page, pageSize, clientId });
@@ -138,4 +147,4 @@ const clientId = (n) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`
 const accountId = (n) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const client = (n, accounts = 1) => ({ clientId: clientId(n), assignedAgentId: AGENT, accountIds: Array.from({ length: accounts }, (_, i) => accountId(n * 10 + i)) });
 
-module.exports = { silent, memoryStore, makeDeps, steady, quiet, client, clientId, accountId, AGENT, ADMIN, T0 };
+module.exports = { silent, memoryStore, makeDeps, makeReasoner, steady, quiet, client, clientId, accountId, AGENT, ADMIN, T0 };

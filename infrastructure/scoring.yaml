@@ -4,7 +4,8 @@ Description: >
   dead-letter queue, and the nightly EventBridge schedule. The schedule (or an Admin
   recalculation) puts a "run" message on crm-scoring-queue; the Lambda queues one "page"
   message per 100 clients on the same queue, scores each page from the owning services'
-  signals, and writes client_risk_score and its audit rows to Aurora (scoring schema).
+  signals, asks Amazon Bedrock for reasoning on High-risk clients only, and writes
+  client_risk_score and its audit rows to Aurora (scoring schema).
 
   Needs crm-network, crm-database and crm-iam deployed first. The schedule is created
   DISABLED. Deploy commands are at the bottom of this file.
@@ -64,6 +65,31 @@ Parameters:
     Description: >
       api sources only: ARN of the secret holding the scoring service's Cognito client
       {"clientId","clientSecret"} (an output of cognito-service-client.yaml). When set, the Lambda may read it.
+  ReasoningSource:
+    Type: String
+    Default: bedrock
+    AllowedValues: [bedrock, stub]
+    Description: >
+      Who writes the reasoning for High-risk clients. bedrock calls Amazon Bedrock (BedrockModelId);
+      stub writes fixed sentences from the model's reasons, with no Bedrock call or cost.
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-3-haiku-20240307-v1:0
+    AllowedPattern: '^[a-z0-9.:-]+$'
+    Description: >
+      Bedrock model for the reasoning. Must be available ON_DEMAND in this region (a cross-region
+      inference profile would send data outside ap-southeast-1), and model access must be enabled.
+      Claude 3 Haiku is enabled in the account; newer models need a one-time Marketplace subscription.
+  ReasoningTtlDays:
+    Type: Number
+    Default: 7
+    MinValue: 0
+    Description: Reasoning is reused for up to this many days (IDT-76).
+  ReasoningScoreDelta:
+    Type: Number
+    Default: 10
+    MinValue: 0
+    Description: New reasoning when the risk score moved by more than this many points (out of 100) since it was generated.
   AlarmTopicArn:
     Type: String
     Default: ''
@@ -101,7 +127,7 @@ Resources:
     Properties:
       QueueName: crm-scoring-queue
       SqsManagedSseEnabled: true
-      VisibilityTimeout: 1800
+      VisibilityTimeout: 3600
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt ScoringDeadLetterQueue.Arn
         maxReceiveCount: 3
@@ -170,7 +196,7 @@ Resources:
       VpcId:
         Fn::ImportValue: !Sub '${NetworkStackName}-VpcId'
       SecurityGroupEgress:
-        - Description: HTTPS to SQS, Secrets Manager, Cognito and the services' API (via NAT)
+        - Description: HTTPS to SQS, Secrets Manager, Bedrock, Cognito and the services' API (via NAT)
           IpProtocol: tcp
           FromPort: 443
           ToPort: 443
@@ -235,6 +261,11 @@ Resources:
                   - sqs:GetQueueAttributes
                   - sqs:SendMessage
                 Resource: !GetAtt ScoringQueue.Arn
+              # Reasoning for High-risk clients (IDT-76): one model, in this region only.
+              - Sid: InvokeReasoningModel
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}'
               - !If
                 - HasServiceClientSecret
                 - Sid: ReadServiceClientSecret
@@ -268,7 +299,8 @@ Resources:
       Code: ../scoring-service/lambdas/scoring/dist/
       Role: !GetAtt ScoringFunctionRole.Arn
       MemorySize: 512
-      Timeout: 300
+      # A page of 100 High clients makes up to 100 Bedrock calls, 4 at a time.
+      Timeout: 600
       # Two pages at a time keeps Aurora (and the other services) unhurried; each uses one connection.
       ReservedConcurrentExecutions: 2
       VpcConfig:
@@ -308,6 +340,10 @@ Resources:
           COGNITO_TOKEN_URL: !If [HasCognitoTokenUrl, !Ref CognitoTokenUrl, !Ref 'AWS::NoValue']
           COGNITO_SERVICE_SCOPE: !Ref CognitoServiceScope
           SERVICE_CLIENT_SECRET_ARN: !If [HasServiceClientSecret, !Ref ServiceClientSecretArn, !Ref 'AWS::NoValue']
+          REASONING_SOURCE: !Ref ReasoningSource
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          REASONING_TTL_DAYS: !Ref ReasoningTtlDays
+          REASONING_SCORE_DELTA: !Ref ReasoningScoreDelta
       Tags:
         - { Key: project, Value: crm }
 
@@ -345,6 +381,8 @@ Outputs:
 #     --capabilities CAPABILITY_NAMED_IAM \
 #     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy --region ap-southeast-1
 # Then apply scoring-service/migrations/*.sql in order as scoring_svc (RDS Query Editor).
+# Bedrock: model access for BedrockModelId must be enabled once in the Bedrock console
+# (Model access); until then pass ReasoningSource=stub.
 # The schedule is created DISABLED. Try a run by hand first:
 #   aws sqs send-message --queue-url <QueueUrl> --message-body '{"type":"run","triggeredBy":"Scheduled"}'
 # then turn the schedule on with --parameter-overrides ScheduleState=ENABLED.

@@ -117,3 +117,28 @@ test("constraints: an Unscored row cannot carry a score, and a client is scored 
     await assert.rejects(store.insertScore({ query }, { ...base, riskLevel: "Low", riskScore: 0.1, reasons: ["x"] }), /client_risk_score/);
     assert.equal(await store.insertScore({ query }, { ...base, clientId: client(501).clientId, riskScore: null }), null);
 });
+
+test("reasoning (IDT-76): stored for High rows, reused by the next run, refused on other levels", async () => {
+    const high = client(601);
+    const deps = realDeps({ clients: [high], signals: { [high.clientId]: quiet() } });
+    const first = await scoreAll(deps);
+    const second = await scoreAll(deps);
+
+    const rows = (await query(
+        `SELECT run_id, risk_level, reasoning, suggested_actions, reasoning_generated_at, reasoning_reasons, reasoning_reused, reasoning_model
+           FROM client_risk_score WHERE client_id = $1 ORDER BY calculated_at`, [high.clientId])).rows;
+    assert.deepEqual(rows.map((r) => [r.run_id, r.risk_level, r.reasoning_reused]), [[first.run.runId, "High", false], [second.run.runId, "High", true]]);
+    assert.ok(rows[0].reasoning.length > 0);
+    assert.ok(Array.isArray(rows[0].suggested_actions) && rows[0].suggested_actions.length > 0);
+    assert.equal(rows[1].reasoning, rows[0].reasoning);
+    assert.equal(rows[1].reasoning_generated_at.toISOString(), rows[0].reasoning_generated_at.toISOString());
+    assert.deepEqual(rows[1].reasoning_reasons, rows[0].reasoning_reasons);
+    assert.equal(rows[0].reasoning_model, "stub");
+
+    const entries = (await auditFor(high.clientId)).filter((r) => r.attribute_name === "reasoning").map((r) => JSON.parse(r.after_value));
+    assert.deepEqual(entries.map((e) => e.reasoningReused), [false, true]);
+
+    const base = { clientId: randomUUID(), runId: first.run.runId, assignedAgentId: randomUUID(), riskLevel: "Low", riskScore: 0.1, previousRiskLevel: null, basedOnAccountCount: 1, topFactors: [], modelVersion: "churn-lr-v1" };
+    await assert.rejects(store.insertScore({ query }, { ...base, reasoning: "x", reasoningGeneratedAt: new Date().toISOString(), reasoningReasons: [], reasoningRiskScore: 0.1, reasoningModel: "m", reasoningReused: false }), /client_risk_score_reasoning_high_only/);
+    await assert.rejects(store.insertScore({ query }, { ...base, riskLevel: "High", riskScore: 0.9, reasons: ["x"], reasoning: "x" }), /client_risk_score_reasoning_complete/);
+});

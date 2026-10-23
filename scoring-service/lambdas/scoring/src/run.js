@@ -13,7 +13,9 @@
  *   1. Signals for the page's clients (src/signals: client-service, transaction-service,
  *      interaction-service).
  *   2. riskScore and riskLevel from the model (src/model/score.js). No active accounts = Unscored.
- *   3. One transaction: a client_risk_score row per client, its audit rows, the page marked done
+ *   3. High clients only: reasoning and suggested actions, new from Bedrock or reused (IDT-76,
+ *      src/reasoning). Done before the transaction, so no call holds it open.
+ *   4. One transaction: a client_risk_score row per client, its audit rows, the page marked done
  *      and the run's totals. The page that completes the run also writes the run's end entry.
  *   A page that is already done (SQS delivered it twice) is not scored again.
  *
@@ -22,6 +24,8 @@
  *   run finished    Update  entity runId   status: start and end time, clients processed, changes
  *   client scored   Create  entity clientId  the score; Unscored adds reason "no active accounts"
  *   level changed   Update  entity clientId  riskLevel old -> new, basedOnAccountCount, triggeredBy
+ *   reasoning       Update  entity clientId  High only: modelVersion, selected reasons,
+ *                                            reasoningGeneratedAt, reasoningReused
  */
 
 const { gatherPage } = require("./signals");
@@ -124,6 +128,7 @@ function scoreClients(clients, previous, deps) {
 /** The row to insert. High clients list their top factors as plain-language reasons. */
 function scoreRow(run, client) {
     const high = client.riskLevel === "High";
+    const reasoning = (high && client.reasoning) || {};
     return {
         clientId: client.clientId,
         runId: run.runId,
@@ -134,8 +139,14 @@ function scoreRow(run, client) {
         basedOnAccountCount: client.basedOnAccountCount,
         topFactors: client.topFactors,
         reasons: high ? client.topFactors.map((f) => f.label) : null,
-        suggestedActions: high && client.suggestedActions ? client.suggestedActions : null,
+        suggestedActions: reasoning.suggestedActions || null,
         modelVersion: client.modelVersion,
+        reasoning: reasoning.reasoning || null,
+        reasoningGeneratedAt: reasoning.reasoningGeneratedAt || null,
+        reasoningReasons: reasoning.reasoningReasons || null,
+        reasoningRiskScore: reasoning.reasoningRiskScore ?? null,
+        reasoningModel: reasoning.reasoningModel || null,
+        reasoningReused: reasoning.reasoningReused ?? null,
     };
 }
 
@@ -169,6 +180,24 @@ async function writeScore(deps, tx, run, client) {
             agentId,
         });
     }
+    if (row.riskLevel === "High") {
+        await deps.writeAudit(tx, {
+            crudAction: "Update",
+            entityId: client.clientId,
+            attributeName: "reasoning",
+            afterValue: {
+                scoreId: row.scoreId,
+                modelVersion: row.modelVersion,
+                reasoningModel: row.reasoningModel,
+                selectedReasons: client.topFactors.map((f) => f.feature),
+                reasoningGeneratedAt: row.reasoningGeneratedAt,
+                reasoningReused: row.reasoningReused,
+                ...(client.reasoning && client.reasoning.cause ? { generatedBecause: client.reasoning.cause } : {}),
+                ...(client.reasoning && client.reasoning.failed ? { bedrockFailed: true } : {}),
+            },
+            agentId,
+        });
+    }
     return { row, changed };
 }
 
@@ -186,6 +215,8 @@ async function scorePage(message, deps) {
     const clientIds = clients.map((c) => c.clientId);
     const previous = await deps.store.previousScores(deps.db, clientIds, run.runId);
     const scored = scoreClients(clients, previous, deps);
+    const reasoning = await deps.reasoner.prepare(scored, run);
+    for (const client of scored) client.reasoning = reasoning.get(client.clientId) || null;
 
     const saved = await deps.withTransaction(async (tx) => {
         if (!(await deps.store.insertPage(tx, run.runId, message.page, clientIds))) return null;
@@ -221,6 +252,7 @@ function defaultDeps() {
     const { writeAudit } = require("@crm/shared/audit");
     const { createSources } = require("./signals");
     const { createPageQueue } = require("./queue");
+    const { createReasoner } = require("./reasoning");
     return {
         db: { query },
         withTransaction,
@@ -228,6 +260,7 @@ function defaultDeps() {
         store: require("./store"),
         sources: createSources(),
         scoreClient: require("./model/score").scoreClient,
+        reasoner: createReasoner(),
         sendPages: createPageQueue(),
         now: Date.now,
         logger: defaultLogger,

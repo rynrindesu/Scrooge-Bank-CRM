@@ -44,6 +44,12 @@ function scoreFromRow(row) {
         suggestedActions: row.suggested_actions,
         modelVersion: row.model_version,
         calculatedAt: row.calculated_at.toISOString(),
+        reasoning: row.reasoning,
+        reasoningGeneratedAt: row.reasoning_generated_at ? row.reasoning_generated_at.toISOString() : null,
+        reasoningReasons: row.reasoning_reasons,
+        reasoningRiskScore: row.reasoning_risk_score === null ? null : Number(row.reasoning_risk_score),
+        reasoningModel: row.reasoning_model,
+        reasoningReused: row.reasoning_reused,
     };
 }
 
@@ -104,8 +110,9 @@ async function insertScore(db, score) {
     const { rows } = await db.query(
         `INSERT INTO client_risk_score
            (client_id, run_id, assigned_agent_id, risk_score, risk_level, previous_risk_level,
-            based_on_account_count, top_factors, reasons, suggested_actions, model_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            based_on_account_count, top_factors, reasons, suggested_actions, model_version,
+            reasoning, reasoning_generated_at, reasoning_reasons, reasoning_risk_score, reasoning_model, reasoning_reused)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          ON CONFLICT (client_id, run_id) DO NOTHING
          RETURNING *`,
         [
@@ -113,6 +120,9 @@ async function insertScore(db, score) {
             score.basedOnAccountCount,
             JSON.stringify(score.topFactors), score.reasons ? JSON.stringify(score.reasons) : null,
             score.suggestedActions ? JSON.stringify(score.suggestedActions) : null, score.modelVersion,
+            score.reasoning ?? null, score.reasoningGeneratedAt ?? null,
+            score.reasoningReasons ? JSON.stringify(score.reasoningReasons) : null, score.reasoningRiskScore ?? null,
+            score.reasoningModel ?? null, score.reasoningReused ?? null,
         ],
     );
     return scoreFromRow(rows[0]);
