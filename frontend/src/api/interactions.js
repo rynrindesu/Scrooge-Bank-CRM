@@ -9,6 +9,10 @@ export function getSnapshot(clientId, { signal } = {}) {
     return authenticatedGet(base, `/api/clients/${encodeURIComponent(clientId)}/snapshot`, { signal });
 }
 
+export function getCaseSummary(clientId, { signal } = {}) {
+    return authenticatedGet(base, `/api/clients/${encodeURIComponent(clientId)}/case-summary`, { signal });
+}
+
 export function listClientGoals(clientId, { signal } = {}) {
     return authenticatedGet(base, clientPath(clientId, 'goals'), { signal });
 }
