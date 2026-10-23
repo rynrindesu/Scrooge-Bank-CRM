@@ -10,6 +10,8 @@ import { EditClientForm } from './EditClientForm'
 import { ReasonDialog } from './ReasonDialog'
 import { canManageClient, canViewAllClients } from './client-actions.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
+import { getSnapshot } from './api/interactions.js'
+import { ClientTransactions } from './ClientTransactions'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -173,6 +175,55 @@ function Placeholder({ title }: { title: string }) {
   return <DashCard title={title}><div className="font-mono text-[11px] text-fg-faint">Not available yet</div></DashCard>
 }
 
+function fmtTxnDate(d: string) {
+  return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+function SnapshotTransactionsCard({ clientId }: { clientId: string }) {
+  const [preview, setPreview] = useState<any[] | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  useEffect(() => {
+    setPreview(null)
+    const controller = new AbortController()
+    getSnapshot(clientId, { signal: controller.signal })
+      .then((res: any) => {
+        const items = res?.recentTransactions?.items
+        setPreview(Array.isArray(items) ? items : [])
+      })
+      .catch(() => { setPreview([]) })
+    return () => controller.abort()
+  }, [clientId])
+  return (
+    <>
+      <DashCard title="Transactions">
+        {preview === null ? (
+          <div className="font-mono text-[11px] text-fg-faint">Loading…</div>
+        ) : preview.length === 0 ? (
+          <div className="font-mono text-[11px] text-fg-faint">No transactions</div>
+        ) : (
+          <div className="space-y-3">
+            {preview.map((t: any) => (
+              <div key={t.transactionId} className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="font-mono text-[12px] text-fg">{t.transactionType}</div>
+                  <div className="font-mono text-[10px] text-fg-faint">{fmtTxnDate(t.date)}</div>
+                </div>
+                <span className={`tnum font-mono text-[12px] shrink-0 ${t.transactionType === 'Deposit' ? 'text-signal' : 'text-danger'}`}>{t.transactionType === 'Deposit' ? '+' : '-'}{Number(t.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              </div>
+            ))}
+            <button onClick={() => setShowAll(true)} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer mt-1">View All Transactions →</button>
+          </div>
+        )}
+      </DashCard>
+      {showAll && (
+        <Modal title={`Transactions · ${clientId}`} onClose={() => setShowAll(false)} wide centered viewport>
+          <ClientTransactions clientId={clientId} />
+        </Modal>
+      )}
+    </>
+  )
+}
+
 function Status({ status }: { status: ClientSummary['status'] }) {
   return <Badge tone={status === 'Active' ? 'signal' : 'neutral'}>{status}</Badge>
 }
@@ -233,7 +284,8 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
         {['Goals', 'Interactions', 'Tasks'].map(title => <Placeholder key={title} title={title} />)}
         <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
-        {['Transactions', 'Case Summary'].map(title => <Placeholder key={title} title={title} />)}
+        <SnapshotTransactionsCard clientId={client.clientId} />
+        <Placeholder title="Case Summary" />
       </div>
       {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
         explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}

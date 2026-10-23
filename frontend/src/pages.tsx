@@ -5,6 +5,7 @@ import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, Co
 import { ReasonDialog } from './ReasonDialog'
 import { DISCARD_MESSAGE, ONBOARDING_STATUS_LABEL as JOB_STATUS_LABEL, onboardingTone as jobTone, pendingJobName, usePendingOnboardingJobs } from './AutomatedOnboarding'
 import * as onboardingApi from './api/onboarding.js'
+import { getSnapshot } from './api/interactions.js'
 
 /* Scope helper: Agent visibility follows original creation, not reassignment. */
 function useVisibleClients() {
@@ -601,6 +602,15 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
     viewedRef.current = client.id
     log({ action: 'CLIENT_VIEWED', category: 'CLIENT', target: client.id, detail: `profile opened by ${currentUser?.role === 'agent' ? 'agent' : 'admin'}` })
   }, [client.id])
+  const [snapshotTxns, setSnapshotTxns] = useState<any[] | null>(null)
+  useEffect(() => {
+    setSnapshotTxns(null)
+    const controller = new AbortController()
+    getSnapshot(client.id, { signal: controller.signal })
+      .then((res: any) => { if (Array.isArray(res?.recentTransactions?.items)) setSnapshotTxns(res.recentTransactions.items) })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [client.id])
   const [logGoalId, setLogGoalId] = useState<string | null>(null) // Log Interaction opened from a goal → Goal Discussion preselected
   const startCloseAccount = (a: Account) => (a.currentBalance !== 0 ? setCloseBlocked(a) : (setCloseReason(''), setAccountToClose(a.id)))
   const [open, setOpen] = useState<CardId | null>(initialInteractionId ? 'interactions' : null)
@@ -783,14 +793,20 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           </DashCard>
 
           {/* Transactions */}
-          <DashCard title="Transactions" count={txns.length} tone="signal" onClick={() => setOpen('txns')}>
-            {txns.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No transactions</div> : (
-              <div className="space-y-2">
-                <CashFlowChart txns={txns} compact />
-                <div className="flex items-center justify-between font-mono text-[11px]">
-                  <span className="text-fg-dim truncate">{txns[0].description}</span>
-                  <span className={`tnum ${txns[0].type === 'Deposit' ? 'text-signal' : 'text-fg'}`}>{txns[0].type === 'Deposit' ? '+' : '−'}{fmtMoney(txns[0].amount, txns[0].currency)}</span>
-                </div>
+          <DashCard title="Transactions" count={txns.length} tone="signal">
+            {snapshotTxns === null ? (
+              <div className="font-mono text-[11px] text-fg-faint">Loading…</div>
+            ) : snapshotTxns.length === 0 ? (
+              <div className="font-mono text-[11px] text-fg-faint">No transactions</div>
+            ) : (
+              <div className="space-y-1.5">
+                {snapshotTxns.map((t: any) => (
+                  <div key={t.transactionId} className="flex items-center justify-between font-mono text-[11px]">
+                    <span className="text-fg-faint">{fmtDate(t.date)}</span>
+                    <span className={`tnum ${t.transactionType === 'Deposit' ? 'text-signal' : 'text-fg'}`}>{t.transactionType === 'Deposit' ? '+' : '−'}{Number(t.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  </div>
+                ))}
+                <Button size="sm" variant="ghost" onClick={() => setOpen('txns')} className="w-full mt-1">View All Transactions</Button>
               </div>
             )}
           </DashCard>
