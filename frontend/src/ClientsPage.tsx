@@ -512,7 +512,7 @@ function ComplaintLifecycleControls({ interaction, canUpdate, busy, error, onReq
 function WorkspaceList({ loading, error, empty, onRetry, children }: { loading: boolean; error: string; empty: string; onRetry: () => void; children: React.ReactNode }) {
   if (loading) return <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
   if (error) return <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{error}</p><Button size="sm" onClick={onRetry}>Retry</Button></div>
-  return <div className="max-h-96 overflow-y-auto overscroll-contain p-4">{Children.count(children) ? children : <p className="text-xs text-fg-faint">{empty}</p>}</div>
+  return <div className="max-h-96 overflow-y-auto p-4">{Children.count(children) ? children : <p className="text-xs text-fg-faint">{empty}</p>}</div>
 }
 
 function defaultTaskDate() {
