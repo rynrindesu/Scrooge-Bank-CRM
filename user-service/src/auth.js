@@ -82,7 +82,8 @@ function createAuth(db,identity,users,config) {
       catch (e) { throw identityError(e); }
     },
     async logout(actor) {
-      await db.withTransaction(async tx => { await users.current(tx,actor); await users.revoke(tx,actor.userId,actor.userId,'LOGOUT'); });
+      const jobId = await db.withTransaction(async tx => { await users.current(tx,actor); return users.revoke(tx,actor.userId,actor.userId,'LOGOUT'); });
+      if (jobId) await users.notifyJob(jobId);
       return { logoutUrl:logoutUrl() };
     },
     async change(actor,accessToken,body) {
@@ -92,7 +93,8 @@ function createAuth(db,identity,users,config) {
       try { await identity.changePassword(accessToken,previous,proposed); }
       catch(e) { throw identityError(e); }
       // The remote password change cannot be rolled back. CloudTrail also imports its outcome.
-      await db.withTransaction(async tx => { await users.revoke(tx,actor.userId,actor.userId,'PASSWORD_CHANGED'); });
+      const jobId = await db.withTransaction(tx => users.revoke(tx,actor.userId,actor.userId,'PASSWORD_CHANGED'));
+      if (jobId) await users.notifyJob(jobId);
       return { message:'Password changed. Sign in again.',logoutUrl:logoutUrl() };
     },
     async forgot(body) {
@@ -111,11 +113,12 @@ function createAuth(db,identity,users,config) {
       const proposed = v.password(body.newPassword,'newPassword');
       try { await identity.confirm(email,code,proposed); }
       catch(e) { await event(null,'RECOVERY_COMPLETED','Failure'); throw identityError(e); }
-      await db.withTransaction(async tx => {
+      const jobId = await db.withTransaction(async tx => {
         const user = (await tx.query('SELECT * FROM "user" WHERE email=$1 FOR UPDATE',[email])).rows[0];
-        if (user) await users.revoke(tx,user.user_id,user.user_id,'PASSWORD_RESET');
+        if (user) return users.revoke(tx,user.user_id,user.user_id,'PASSWORD_RESET');
         else await event(null,'RECOVERY_COMPLETED','Success',tx);
       });
+      if (jobId) await users.notifyJob(jobId);
       return { message:'Password reset. Sign in again.' };
     }
   };

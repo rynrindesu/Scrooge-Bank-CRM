@@ -8,8 +8,8 @@ const { createJobs } = require('./jobs');
 const { createAuth } = require('./auth');
 const { createAudit } = require('./audit');
 const { accessAllowed,publicUser } = require('./policy');
-function createApp({db=shared,identity,config,verifier}={}) {
-  const users = createUsers(db), jobs = createJobs(db,identity), auth = createAuth(db,identity,users,config);
+function createApp({db=shared,identity,config,verifier,notifyIdentityJob}={}) {
+  const users = createUsers(db,{notifyJob:notifyIdentityJob}), jobs = createJobs(db,identity), auth = createAuth(db,identity,users,config);
   const app = express();
   app.disable('x-powered-by');
   // Only trust the configured ALB subnets; walk X-Forwarded-For from the right.

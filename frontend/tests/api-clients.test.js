@@ -63,7 +63,7 @@ test('expired tokens refresh through User Service before a client request', asyn
         return { ok: true, json: async () => url.endsWith('/refresh') ? { ...tokens, accessToken: 'rotated-token' } : { items: [] } };
     };
     await listClients();
-    assert.equal(calls[0].url, 'http://localhost:3001/api/auth/refresh');
+    assert.equal(calls[0].url, '/api/auth/refresh');
     assert.equal(calls[1].headers.Authorization, 'Bearer rotated-token');
     assert.match(calls[1].url, /^http:\/\/localhost:3002\//);
 });
