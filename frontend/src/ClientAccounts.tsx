@@ -113,11 +113,11 @@ export function ClientAccounts({ client, agent, api = clientApi }: {
         : !accounts ? <div role="status" className="font-mono text-[11px] text-fg-faint">Loading accounts…</div>
         : accounts.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">{draft ? 'An account submission is saved for retry' : 'No accounts opened'}</div>
         : <div className="space-y-2">
-          {accounts.slice(0, 2).map(account => <div key={account.accountId} className="flex items-center justify-between gap-3 font-mono text-[11px]">
+          {accounts.slice(0, 5).map(account => <div key={account.accountId} className="flex items-center justify-between gap-3 font-mono text-[11px]">
             <span className="text-fg-dim truncate" title={account.accountId}>{shortId(account.accountId)} · {account.type}</span>
             <span className="flex items-center gap-2 shrink-0"><span className="tnum text-fg"><Balance account={account} /></span><Badge tone={accountTone(account.status)}>{account.status}</Badge></span>
           </div>)}
-          {accounts.length > 2 && <div className="font-mono text-[10px] text-fg-faint">+{accounts.length - 2} more</div>}
+          {accounts.length > 5 && <div className="font-mono text-[10px] text-fg-faint">+{accounts.length - 5} more</div>}
           {asOf && <div className="font-mono text-[10px] text-fg-faint">{asOf}</div>}
           {draft && <div className="font-mono text-[10px] text-amber">An account submission is saved for retry</div>}
         </div>}
