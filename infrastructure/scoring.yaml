@@ -5,7 +5,8 @@ Description: >
   recalculation) puts a "run" message on crm-scoring-queue; the Lambda queues one "page"
   message per 100 clients on the same queue, scores each page from the owning services'
   signals, asks Amazon Bedrock for reasoning on High-risk clients only, and writes
-  client_risk_score and its audit rows to Aurora (scoring schema).
+  client_risk_score and its audit rows to Aurora (scoring schema). After that commits,
+  each High-risk client gets a follow-up task through interaction-service.
 
   Needs crm-network, crm-database and crm-iam deployed first. The schedule is created
   DISABLED. Deploy commands are at the bottom of this file.
@@ -39,6 +40,14 @@ Parameters:
     Default: stub
     AllowedValues: [stub, api]
     Description: stub reads the bundled complaint-counts.json; api calls interaction-service.
+  TaskMode:
+    Type: String
+    Default: 'off'
+    AllowedValues: [api, 'off']
+    Description: >
+      api creates a follow-up task for each High-risk client through interaction-service
+      POST /api/tasks (needs InteractionServiceUrl, CognitoTokenUrl and ServiceClientSecretArn);
+      off skips it, until interaction-service is deployed.
   ClientServiceUrl:
     Type: String
     Default: ''
@@ -50,7 +59,7 @@ Parameters:
   InteractionServiceUrl:
     Type: String
     Default: ''
-    Description: ComplaintSource=api only, e.g. https://api.itsag3t1.com
+    Description: ComplaintSource=api or TaskMode=api only, e.g. https://api.itsag3t1.com
   CognitoTokenUrl:
     Type: String
     Default: ''
@@ -340,6 +349,7 @@ Resources:
           COGNITO_TOKEN_URL: !If [HasCognitoTokenUrl, !Ref CognitoTokenUrl, !Ref 'AWS::NoValue']
           COGNITO_SERVICE_SCOPE: !Ref CognitoServiceScope
           SERVICE_CLIENT_SECRET_ARN: !If [HasServiceClientSecret, !Ref ServiceClientSecretArn, !Ref 'AWS::NoValue']
+          TASK_MODE: !Ref TaskMode
           REASONING_SOURCE: !Ref ReasoningSource
           BEDROCK_MODEL_ID: !Ref BedrockModelId
           REASONING_TTL_DAYS: !Ref ReasoningTtlDays
@@ -386,6 +396,6 @@ Outputs:
 # The schedule is created DISABLED. Try a run by hand first:
 #   aws sqs send-message --queue-url <QueueUrl> --message-body '{"type":"run","triggeredBy":"Scheduled"}'
 # then turn the schedule on with --parameter-overrides ScheduleState=ENABLED.
-# To use the real services, pass SignalsSource=api and ComplaintSource=api together with the
-# service URLs, CognitoTokenUrl and ServiceClientSecretArn.
+# To use the real services, pass SignalsSource=api, ComplaintSource=api and TaskMode=api together
+# with the service URLs, CognitoTokenUrl and ServiceClientSecretArn.
 # ---------------------------------------------------------------------------

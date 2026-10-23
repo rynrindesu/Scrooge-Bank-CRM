@@ -11,12 +11,22 @@ const { query, withTransaction, closePool, writeAudit } = require("@crm/shared")
 const store = require("../../src/store");
 const { startRun, scorePage } = require("../../src/run");
 const { scoreClient } = require("../../src/model/score");
-const { makeDeps, steady, quiet, client } = require("../helpers");
+const { createTaskCreator } = require("../../src/tasks");
+const { makeDeps, fakeTaskService, steady, quiet, client, silent } = require("../helpers");
 
 /** makeDeps() with the real database in place of the in-memory store. */
-function realDeps(options) {
+function realDeps(options = {}) {
     const deps = makeDeps(options);
-    return { ...deps, db: { query }, store, withTransaction, writeAudit, scoreClient, now: Date.now };
+    const tasks = createTaskCreator({
+        mode: options.taskService ? "api" : "off",
+        env: { INTERACTION_SERVICE_URL: "https://api.example.test" },
+        callService: options.taskService,
+        store,
+        withTransaction,
+        writeAudit,
+        logger: silent,
+    });
+    return { ...deps, db: { query }, store, withTransaction, writeAudit, scoreClient, tasks, now: Date.now };
 }
 
 const auditFor = async (entityId) =>
@@ -141,4 +151,22 @@ test("reasoning (IDT-76): stored for High rows, reused by the next run, refused 
     const base = { clientId: randomUUID(), runId: first.run.runId, assignedAgentId: randomUUID(), riskLevel: "Low", riskScore: 0.1, previousRiskLevel: null, basedOnAccountCount: 1, topFactors: [], modelVersion: "churn-lr-v1" };
     await assert.rejects(store.insertScore({ query }, { ...base, reasoning: "x", reasoningGeneratedAt: new Date().toISOString(), reasoningReasons: [], reasoningRiskScore: 0.1, reasoningModel: "m", reasoningReused: false }), /client_risk_score_reasoning_high_only/);
     await assert.rejects(store.insertScore({ query }, { ...base, riskLevel: "High", riskScore: 0.9, reasons: ["x"], reasoning: "x" }), /client_risk_score_reasoning_complete/);
+});
+
+test("follow-up task (IDT-77): the taskId is stored on the High score and audited, once", async () => {
+    const service = fakeTaskService();
+    const [high, low] = [client(701), client(702)];
+    const deps = realDeps({ clients: [high, low], signals: { [high.clientId]: quiet(), [low.clientId]: steady() }, taskService: service });
+    const { run } = await scoreAll(deps);
+    await scorePage({ type: "page", runId: run.runId, page: 1 }, deps); // redelivered page
+
+    assert.equal(service.calls.length, 1);
+    const rows = (await query("SELECT client_id, risk_level, task_id, task_created FROM client_risk_score WHERE run_id = $1 ORDER BY client_id", [run.runId])).rows;
+    assert.deepEqual(rows.map((r) => [r.risk_level, r.task_id, r.task_created]), [["High", [...service.open.values()][0], true], ["Low", null, null]]);
+    const entries = (await auditFor(high.clientId)).filter((r) => r.attribute_name === "followUpTask");
+    assert.equal(entries.length, 1);
+    assert.equal(JSON.parse(entries[0].after_value).taskId, rows[0].task_id);
+
+    await assert.rejects(query("UPDATE client_risk_score SET task_id = $1, task_created = true WHERE run_id = $2 AND client_id = $3", [randomUUID(), run.runId, low.clientId]), /client_risk_score_task_high_only/);
+    await assert.rejects(query("UPDATE client_risk_score SET task_created = NULL WHERE run_id = $1 AND client_id = $2", [run.runId, high.clientId]), /client_risk_score_task_complete/);
 });

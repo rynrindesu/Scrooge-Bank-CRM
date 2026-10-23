@@ -17,7 +17,10 @@
  *      src/reasoning). Done before the transaction, so no call holds it open.
  *   4. One transaction: a client_risk_score row per client, its audit rows, the page marked done
  *      and the run's totals. The page that completes the run also writes the run's end entry.
- *   A page that is already done (SQS delivered it twice) is not scored again.
+ *   5. After it commits, High clients only: a follow-up task through interaction-service (IDT-77,
+ *      src/tasks.js), with the taskId recorded on the score.
+ *   A page that is already done (SQS delivered it twice) is not scored again, but step 5 runs for
+ *   any High score whose task is not recorded yet.
  *
  * Audit entries (scoring.audit_log, agent "system:scoring", or the Admin's userId for an Admin run):
  *   run started     Create  entity runId   runDate, triggeredBy, totals, startedAt
@@ -26,6 +29,7 @@
  *   level changed   Update  entity clientId  riskLevel old -> new, basedOnAccountCount, triggeredBy
  *   reasoning       Update  entity clientId  High only: modelVersion, selected reasons,
  *                                            reasoningGeneratedAt, reasoningReused
+ *   follow-up task  Update  entity clientId  High only: taskId, created, assignedAgentId, trigger
  */
 
 const { gatherPage } = require("./signals");
@@ -208,7 +212,7 @@ async function scorePage(message, deps) {
     const done = await deps.store.findPage(deps.db, run.runId, message.page);
     if (done) {
         deps.logger.info("Scoring page already done", { runId: run.runId, page: message.page });
-        return { run, page: message.page, alreadyDone: true, scores: await deps.store.scoresForRun(deps.db, run.runId, done.clientIds) };
+        return finish(deps, run, message.page, true, await deps.store.scoresForRun(deps.db, run.runId, done.clientIds));
     }
 
     const { clients } = await gatherPage({ page: message.page, pageSize: PAGE_SIZE, clientId: run.clientId, asOf: run.asOf }, deps.sources);
@@ -237,12 +241,20 @@ async function scorePage(message, deps) {
     });
     if (!saved) {
         deps.logger.info("Scoring page finished by another delivery", { runId: run.runId, page: message.page });
-        return { run, page: message.page, alreadyDone: true, scores: await deps.store.scoresForRun(deps.db, run.runId, clientIds) };
+        return finish(deps, run, message.page, true, await deps.store.scoresForRun(deps.db, run.runId, clientIds));
     }
 
     const levels = saved.scores.reduce((count, s) => ({ ...count, [s.riskLevel]: (count[s.riskLevel] || 0) + 1 }), {});
     deps.logger.info("Scoring page done", { runId: run.runId, page: message.page, clients: saved.scores.length, riskLevelChanges: saved.changes, levels });
-    return { run, page: message.page, alreadyDone: false, scores: saved.scores };
+    return finish(deps, run, message.page, false, saved.scores);
+}
+
+/** Step 5, after the scores committed: follow-up tasks for High clients still without one. */
+async function finish(deps, run, page, alreadyDone, scores) {
+    const tasks = await deps.tasks.followUp(scores, run);
+    const byScore = new Map(tasks.map((t) => [t.scoreId, t]));
+    const withTasks = scores.map((s) => (byScore.has(s.scoreId) ? { ...s, taskId: byScore.get(s.scoreId).taskId, taskCreated: byScore.get(s.scoreId).created } : s));
+    return { run, page, alreadyDone, scores: withTasks, tasks };
 }
 
 /** The real dependencies, created once per Lambda container. Tests pass their own. */
@@ -253,14 +265,17 @@ function defaultDeps() {
     const { createSources } = require("./signals");
     const { createPageQueue } = require("./queue");
     const { createReasoner } = require("./reasoning");
+    const { createTaskCreator } = require("./tasks");
+    const store = require("./store");
     return {
         db: { query },
         withTransaction,
         writeAudit,
-        store: require("./store"),
+        store,
         sources: createSources(),
         scoreClient: require("./model/score").scoreClient,
         reasoner: createReasoner(),
+        tasks: createTaskCreator({ store, withTransaction, writeAudit }),
         sendPages: createPageQueue(),
         now: Date.now,
         logger: defaultLogger,

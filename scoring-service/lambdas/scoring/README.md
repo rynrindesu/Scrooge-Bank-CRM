@@ -14,6 +14,7 @@ Admin recalculation    {"type":"run","triggeredBy":"Admin","requestedBy":"<userI
            3. High only: reasoning + suggested actions from Bedrock, or reused (IDT-76)
            4. one transaction: client_risk_score rows + audit rows + page done + run totals;
               the last page completes the run and writes its end entry
+           5. after it commits, High only: follow-up task via interaction-service (IDT-77)
   3 failed receives -> crm-scoring-dlq
 ```
 
@@ -25,7 +26,11 @@ High-risk clients only. `src/reasoning/policy.js` reuses the previous reasoning 
 
 Bedrock only gets the score, the reason labels and the rounded signals, never a client id or personal details. `REASONING_SOURCE=stub` writes fixed sentences with no Bedrock call (local runs and demos). `BEDROCK_MODEL_ID` defaults to `anthropic.claude-3-haiku-20240307-v1:0`: on demand in ap-southeast-1 and already enabled in the account (checked with a real call). Newer models such as `anthropic.claude-sonnet-5` need model access enabled first.
 
-Audit entries in `scoring.audit_log` (agent `system:scoring`, or the Admin's userId for an Admin run): run started and finished (start and end time, clients processed, risk-level changes), each client's score (Unscored with reason "no active accounts"), each risk-level change (old and new level, basedOnAccountCount, triggeredBy), and for High clients the reasoning used (modelVersion, selected reasons, reasoningGeneratedAt, reasoningReused).
+## Follow-up tasks (IDT-77)
+
+After a page's scores commit, each High-risk client without a recorded task gets `POST /api/tasks` on interaction-service (`TASK_MODE=api`) with `{ clientId, assignedAgentId, priority: "High", dueDate, notes, newHighEpisode }`. `notes` holds the reasons, reasoning and suggested actions from the score row; `newHighEpisode` is true when the client was not High in its previous score. The `Idempotency-Key` is `churnTaskKey(clientId, runDate)`, a UUID v5 of `churn-<clientId>-<runDate>`, where `runDate` is the run's UTC date from `scoring_run`, so a retried page reuses the key. interaction-service answers 201 (`created: true`, a new System task) or 200 (`created: false`, the existing task under its cooldown); both are stored on the score (`task_id`, `task_created`) and audited. `TASK_MODE=off` skips this until interaction-service is deployed.
+
+Audit entries in `scoring.audit_log` (agent `system:scoring`, or the Admin's userId for an Admin run): run started and finished (start and end time, clients processed, risk-level changes), each client's score (Unscored with reason "no active accounts"), each risk-level change (old and new level, basedOnAccountCount, triggeredBy), for High clients the reasoning used (modelVersion, selected reasons, reasoningGeneratedAt, reasoningReused), and the follow-up task (taskId, created, assignedAgentId, trigger reason).
 
 ## Files
 
@@ -36,6 +41,7 @@ Audit entries in `scoring.audit_log` (agent `system:scoring`, or the Admin's use
 | `src/store.js` | All SQL |
 | `src/queue.js` | Queues a run's pages |
 | `src/reasoning/` | IDT-76: reuse rule, Bedrock (or stub) writer |
+| `src/tasks.js` | IDT-77: follow-up task through interaction-service |
 | `src/signals/` | IDT-73: active accounts, transaction signals, signals -> model features, one page |
 | `src/complaints/`, `src/model/` | Complaint counts and the churn model (IDT-109) |
 | `fixtures/transaction-signals.json` | Stub signals for the mock bank's 20 clients (synthetic) |

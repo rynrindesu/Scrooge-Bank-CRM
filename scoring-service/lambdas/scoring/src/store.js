@@ -50,6 +50,8 @@ function scoreFromRow(row) {
         reasoningRiskScore: row.reasoning_risk_score === null ? null : Number(row.reasoning_risk_score),
         reasoningModel: row.reasoning_model,
         reasoningReused: row.reasoning_reused,
+        taskId: row.task_id,
+        taskCreated: row.task_created,
     };
 }
 
@@ -138,6 +140,16 @@ async function scoresForRun(db, runId, clientIds) {
     return rows.map(scoreFromRow);
 }
 
+/** Records the follow-up task on a score; false if a task was already recorded (IDT-77). */
+async function recordTask(db, scoreId, { taskId, created }) {
+    const { rowCount } = await db.query(
+        `UPDATE client_risk_score SET task_id = $2, task_created = $3, updated_at = now()
+          WHERE score_id = $1 AND task_id IS NULL`,
+        [scoreId, taskId, created],
+    );
+    return rowCount === 1;
+}
+
 /**
  * Adds a finished page to the run's totals. Locks the run row, so pages finishing at the same
  * time are counted one after the other. Returns the run as it is now.
@@ -175,6 +187,7 @@ module.exports = {
     previousScores,
     insertScore,
     scoresForRun,
+    recordTask,
     addPageToRun,
     completeRun,
 };

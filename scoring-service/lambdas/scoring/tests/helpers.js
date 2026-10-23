@@ -51,6 +51,12 @@ function memoryStore() {
             state.scores.push(row);
             return clone(row);
         },
+        async recordTask(db, scoreId, { taskId, created }) {
+            const row = state.scores.find((s) => s.scoreId === scoreId);
+            if (!row || row.taskId) return false;
+            Object.assign(row, { taskId, taskCreated: created });
+            return true;
+        },
         async scoresForRun(db, runId, clientIds) {
             return clone(state.scores.filter((s) => s.runId === runId && clientIds.includes(s.clientId)));
         },
@@ -80,7 +86,7 @@ function makeReasoner({ writer, settings, now = () => T0, logger = silent } = {}
     return createReasoner({ writer: writer || createStubWriter(), settings: settings || { ...DEFAULTS }, now, logger });
 }
 
-function makeDeps({ clients = [], signals = {}, complaints = {}, scoreClient, failAudit, reasoner } = {}) {
+function makeDeps({ clients = [], signals = {}, complaints = {}, scoreClient, failAudit, reasoner, taskService } = {}) {
     const store = memoryStore();
     const audit = [];
     const sent = [];
@@ -114,6 +120,7 @@ function makeDeps({ clients = [], signals = {}, complaints = {}, scoreClient, fa
         },
         scoreClient: scoreClient || require("../src/model/score").scoreClient,
         reasoner: reasoner || makeReasoner(),
+        tasks: null, // set below, once withTransaction and writeAudit exist
         sources: {
             async getActiveAccounts({ page, pageSize, clientId }) {
                 calls.accounts.push({ page, pageSize, clientId });
@@ -130,7 +137,40 @@ function makeDeps({ clients = [], signals = {}, complaints = {}, scoreClient, fa
             },
         },
     };
+    const { createTaskCreator } = require("../src/tasks");
+    deps.tasks = createTaskCreator({
+        mode: taskService ? "api" : "off",
+        env: { INTERACTION_SERVICE_URL: "https://api.example.test/" },
+        callService: taskService,
+        store,
+        withTransaction: deps.withTransaction,
+        writeAudit: deps.writeAudit,
+        logger: silent,
+    });
     return deps;
+}
+
+/**
+ * A fake interaction-service POST /api/tasks with the cooldown's two answers: 201 with a new task,
+ * or 200 with the existing open task. Replays the first answer for a repeated Idempotency-Key.
+ */
+function fakeTaskService({ fail } = {}) {
+    const calls = [];
+    const open = new Map(); // clientId -> taskId
+    const byKey = new Map();
+    const service = async (url, options) => {
+        calls.push({ url, ...clone(options) });
+        if (fail && fail(options)) throw Object.assign(new Error("Service unavailable"), { name: "AppError", code: "DEPENDENCY_UNAVAILABLE" });
+        if (byKey.has(options.idempotencyKey)) return clone(byKey.get(options.idempotencyKey));
+        const existing = open.get(options.body.clientId);
+        const response = existing
+            ? { status: 200, data: { taskId: existing, created: false } }
+            : { status: 201, data: { taskId: randomUUID(), created: true } };
+        if (!existing) open.set(options.body.clientId, response.data.taskId);
+        byKey.set(options.idempotencyKey, response);
+        return clone(response);
+    };
+    return Object.assign(service, { calls, open });
 }
 
 /** A steady client: recent activity like the month before. */
@@ -147,4 +187,4 @@ const clientId = (n) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`
 const accountId = (n) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const client = (n, accounts = 1) => ({ clientId: clientId(n), assignedAgentId: AGENT, accountIds: Array.from({ length: accounts }, (_, i) => accountId(n * 10 + i)) });
 
-module.exports = { silent, memoryStore, makeDeps, makeReasoner, steady, quiet, client, clientId, accountId, AGENT, ADMIN, T0 };
+module.exports = { silent, memoryStore, makeDeps, makeReasoner, fakeTaskService, steady, quiet, client, clientId, accountId, AGENT, ADMIN, T0 };
