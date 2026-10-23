@@ -187,9 +187,10 @@ other 400/409 messages appear at the top of the form.
 ### Accounts panel
 
 The profile follows the prototype's workspace layout: a header with status and churn
-risk on the right, then six cards (`DashCard` in `src/ui.tsx`). Only Accounts is
-connected; Goals, Interactions, Tasks, Transactions and Case Summary say "Not available
-yet" rather than showing sample data.
+risk on the right, followed by service-owned client panels. Goals, Interactions and
+Tasks load and create durable records through interaction-service; Agents can add
+records only for active clients assigned to them. Transactions and Case Summary are
+still marked "Not available yet" rather than showing sample data.
 
 `src/ClientAccounts.tsx` loads `GET /api/clients/:clientId/accounts`. Agents can open
 and close accounts on their clients; Admins see the same card, table and details

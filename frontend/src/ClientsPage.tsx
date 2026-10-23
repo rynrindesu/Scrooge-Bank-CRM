@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Children, type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from './store'
-import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal, DashCard } from './ui'
+import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Empty, KeyVal, DashCard, ConfirmDialog } from './ui'
 import * as clientApi from './api/clients.js'
+import * as interactionApi from './api/interactions.js'
+import { formatMoney } from './money.js'
+import { COMPLAINT_STATUSES, needsFollowUpTask, nextComplaintStatus } from './interaction-rules.js'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
 import { IngestionPage } from './IngestionPage'
@@ -42,7 +45,7 @@ const PAGE_SIZE = 20
 
 function errorMessage(error: unknown) {
   const status = (error as { status?: number })?.status
-  if (status === 401) return 'Your session has ended. Sign in again to view clients.'
+  if (status === 401) return 'This service rejected your session. Sign in again, then retry.'
   if (status === 403) return 'Your account cannot access this client view.'
   if (status === 404) return 'This client is unavailable or is no longer assigned to you.'
   return 'Unable to load client information. Please try again.'
@@ -53,6 +56,8 @@ function useClientResource<T>(load: (signal: AbortSignal) => Promise<T>) {
   const [error, setError] = useState('')
   useEffect(() => {
     const controller = new AbortController()
+    setData(null)
+    setError('')
     async function fetchData() {
       try {
         const result = await load(controller.signal)
@@ -279,10 +284,9 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
           <div className="mt-4"><Details client={client} personalOnly /></div>
         </div>
       </Panel>
-      {/* Client workspace cards. Only Accounts is connected so far (read-only for Admins);
-          the others belong to services that are not built yet and show no sample data. */}
+      {/* Client records stay owned by their respective services. */}
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {['Goals', 'Interactions', 'Tasks'].map(title => <Placeholder key={title} title={title} />)}
+        <ClientWorkspace clientId={client.clientId} canCreate={agent.role === 'agent' && client.status === 'Active'} />
         <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
         <SnapshotTransactionsCard clientId={client.clientId} />
         <Placeholder title="Case Summary" />

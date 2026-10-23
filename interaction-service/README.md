@@ -23,7 +23,9 @@ For standalone interaction development, `docker-compose.dev.yml` instead
 publishes its separate database on port `5435`; set `DB_PORT=5435` in `.env`
 when using that database. These are separate databases with separate data.
 
-Apply `migrations/001_interaction_tables.sql` to the local database before starting the API. Do not run it against Aurora manually; production migrations are applied through the service deployment process.
+Apply `migrations/001_interaction_tables.sql` and `migrations/002_interaction_types_and_channels.sql` to the local database before starting the API. The shared schema setup creates `interactions.audit_log`; the service migrations create the feature tables. Do not run migrations against Aurora manually; production migrations are applied through the service deployment process.
+
+Agent profile routes verify client assignment by calling client-service. Configure the real user pool and frontend client IDs, `CLIENT_SERVICE_URL`, `COGNITO_TOKEN_URL`, `COGNITO_SERVICE_SCOPE`, and `SERVICE_CLIENT_SECRET_ARN`. The client-service `COGNITO_SERVICE_CLIENT_IDS` allowlist must include the service app client ID. `AUTH_SKIP_ACTIVE_CHECK=true` skips only the active-user lookup; it does not skip token validation or client-assignment checks.
 
 ## Implemented endpoints
 
@@ -34,7 +36,9 @@ Apply `migrations/001_interaction_tables.sql` to the local database before start
 - `GET /api/clients/{clientId}/interactions`
 - `GET /api/interactions/{interactionId}`
 - `PUT /api/interactions/{interactionId}/status`
-- `PUT /api/interactions/{interactionId}/complaint-status`
+- `PUT /api/clients/{clientId}/interactions/{interactionId}/complaint-status`
+- `GET /api/clients/{clientId}/tasks`
+- `POST /api/clients/{clientId}/tasks`
 - `GET /api/agents/{agentId}/tasks`
 - `PUT /api/tasks/{taskId}/status`
 - `POST /api/tasks` for scoring-service system tasks
