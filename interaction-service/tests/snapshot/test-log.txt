@@ -97,55 +97,10 @@ Response:
         "amount": "2200.00",
         "date": "2026-09-18T00:00:00.000Z",
         "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000008",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Withdrawal",
-        "amount": "750.00",
-        "date": "2026-09-17T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000012",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000002",
-        "transactionType": "Withdrawal",
-        "amount": "3000.00",
-        "date": "2026-09-17T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000007",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Deposit",
-        "amount": "1500.00",
-        "date": "2026-09-16T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000006",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Withdrawal",
-        "amount": "2000.00",
-        "date": "2026-09-15T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000011",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000002",
-        "transactionType": "Deposit",
-        "amount": "10000.00",
-        "date": "2026-09-15T00:00:00.000Z",
-        "status": "Completed"
       }
     ],
     "page": 1,
-    "pageSize": 10,
+    "pageSize": 5,
     "totalItems": 15
   },
   "recentInteractions": [
@@ -154,9 +109,9 @@ Response:
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
       "type": "Goal Discussion",
-      "channel": "Chat",
+      "channel": "Video Call",
       "goalId": "b0000000-0000-4000-8000-000000000001",
-      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "notes": "Reviewed HDB savings progress.",
       "outcome": "Resolved",
       "complaintStatus": null,
       "createdAt": "2026-10-01T11:00:00.000Z",
@@ -179,10 +134,10 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000002",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Meeting",
-      "channel": "In-person",
+      "type": "General Enquiry",
+      "channel": "In-Person",
       "goalId": null,
-      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "notes": "Annual review conducted. Action items identified.",
       "outcome": "Follow-up Required",
       "complaintStatus": null,
       "createdAt": "2026-09-15T14:00:00.000Z",
@@ -192,7 +147,7 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000001",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Call",
+      "type": "General Enquiry",
       "channel": "Phone",
       "goalId": null,
       "notes": "Discussed property goal progress and reviewed savings plan.",
@@ -263,7 +218,7 @@ Response:
   "recentTransactions": {
     "items": [],
     "page": 1,
-    "pageSize": 10,
+    "pageSize": 5,
     "totalItems": 0
   },
   "recentInteractions": [],
@@ -285,7 +240,7 @@ Response:
   "error": {
     "code": "NOT_FOUND",
     "message": "Client not found",
-    "requestId": "c92855aa-bcb4-4723-9865-701097648c00"
+    "requestId": "dc4498b4-1d92-4b02-816a-14176f72e557"
   }
 }
 
@@ -303,7 +258,7 @@ Response:
   "error": {
     "code": "DEPENDENCY_UNAVAILABLE",
     "message": "A required service is temporarily unavailable",
-    "requestId": "d602f02b-ded7-41fa-b3be-23cf0394f99e"
+    "requestId": "6dfc3947-78ed-4e1d-8750-f465e6e43ffb"
   }
 }
 
@@ -321,7 +276,7 @@ Response:
   "error": {
     "code": "FORBIDDEN",
     "message": "You are not assigned to this client",
-    "requestId": "ccb6cf57-2775-4f85-8272-29fa97bf99d6"
+    "requestId": "cd1e2771-7804-455c-82ef-ad08f4e90235"
   }
 }
 
@@ -397,55 +352,10 @@ Response:
         "amount": "2200.00",
         "date": "2026-09-18T00:00:00.000Z",
         "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000008",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Withdrawal",
-        "amount": "750.00",
-        "date": "2026-09-17T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000012",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000002",
-        "transactionType": "Withdrawal",
-        "amount": "3000.00",
-        "date": "2026-09-17T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000007",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Deposit",
-        "amount": "1500.00",
-        "date": "2026-09-16T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000006",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Withdrawal",
-        "amount": "2000.00",
-        "date": "2026-09-15T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000011",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000002",
-        "transactionType": "Deposit",
-        "amount": "10000.00",
-        "date": "2026-09-15T00:00:00.000Z",
-        "status": "Completed"
       }
     ],
     "page": 1,
-    "pageSize": 10,
+    "pageSize": 5,
     "totalItems": 15
   },
   "recentInteractions": [
@@ -454,9 +364,9 @@ Response:
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
       "type": "Goal Discussion",
-      "channel": "Chat",
+      "channel": "Video Call",
       "goalId": "b0000000-0000-4000-8000-000000000001",
-      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "notes": "Reviewed HDB savings progress.",
       "outcome": "Resolved",
       "complaintStatus": null,
       "createdAt": "2026-10-01T11:00:00.000Z",
@@ -479,10 +389,10 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000002",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Meeting",
-      "channel": "In-person",
+      "type": "General Enquiry",
+      "channel": "In-Person",
       "goalId": null,
-      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "notes": "Annual review conducted. Action items identified.",
       "outcome": "Follow-up Required",
       "complaintStatus": null,
       "createdAt": "2026-09-15T14:00:00.000Z",
@@ -492,7 +402,7 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000001",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Call",
+      "type": "General Enquiry",
       "channel": "Phone",
       "goalId": null,
       "notes": "Discussed property goal progress and reviewed savings plan.",
@@ -598,9 +508,9 @@ Response:
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
       "type": "Goal Discussion",
-      "channel": "Chat",
+      "channel": "Video Call",
       "goalId": "b0000000-0000-4000-8000-000000000001",
-      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "notes": "Reviewed HDB savings progress.",
       "outcome": "Resolved",
       "complaintStatus": null,
       "createdAt": "2026-10-01T11:00:00.000Z",
@@ -623,10 +533,10 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000002",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Meeting",
-      "channel": "In-person",
+      "type": "General Enquiry",
+      "channel": "In-Person",
       "goalId": null,
-      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "notes": "Annual review conducted. Action items identified.",
       "outcome": "Follow-up Required",
       "complaintStatus": null,
       "createdAt": "2026-09-15T14:00:00.000Z",
@@ -636,7 +546,7 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000001",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Call",
+      "type": "General Enquiry",
       "channel": "Phone",
       "goalId": null,
       "notes": "Discussed property goal progress and reviewed savings plan.",
@@ -714,9 +624,9 @@ Response:
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
       "type": "Goal Discussion",
-      "channel": "Chat",
+      "channel": "Video Call",
       "goalId": "b0000000-0000-4000-8000-000000000001",
-      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "notes": "Reviewed HDB savings progress.",
       "outcome": "Resolved",
       "complaintStatus": null,
       "createdAt": "2026-10-01T11:00:00.000Z",
@@ -739,10 +649,10 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000002",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Meeting",
-      "channel": "In-person",
+      "type": "General Enquiry",
+      "channel": "In-Person",
       "goalId": null,
-      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "notes": "Annual review conducted. Action items identified.",
       "outcome": "Follow-up Required",
       "complaintStatus": null,
       "createdAt": "2026-09-15T14:00:00.000Z",
@@ -752,7 +662,7 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000001",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Call",
+      "type": "General Enquiry",
       "channel": "Phone",
       "goalId": null,
       "notes": "Discussed property goal progress and reviewed savings plan.",
@@ -898,55 +808,10 @@ Response:
         "amount": "2200.00",
         "date": "2026-09-18T00:00:00.000Z",
         "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000008",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Withdrawal",
-        "amount": "750.00",
-        "date": "2026-09-17T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000012",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000002",
-        "transactionType": "Withdrawal",
-        "amount": "3000.00",
-        "date": "2026-09-17T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000007",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Deposit",
-        "amount": "1500.00",
-        "date": "2026-09-16T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000006",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Withdrawal",
-        "amount": "2000.00",
-        "date": "2026-09-15T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000011",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000002",
-        "transactionType": "Deposit",
-        "amount": "10000.00",
-        "date": "2026-09-15T00:00:00.000Z",
-        "status": "Completed"
       }
     ],
     "page": 1,
-    "pageSize": 10,
+    "pageSize": 5,
     "totalItems": 15
   },
   "recentInteractions": [
@@ -955,9 +820,9 @@ Response:
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
       "type": "Goal Discussion",
-      "channel": "Chat",
+      "channel": "Video Call",
       "goalId": "b0000000-0000-4000-8000-000000000001",
-      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "notes": "Reviewed HDB savings progress.",
       "outcome": "Resolved",
       "complaintStatus": null,
       "createdAt": "2026-10-01T11:00:00.000Z",
@@ -980,10 +845,10 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000002",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Meeting",
-      "channel": "In-person",
+      "type": "General Enquiry",
+      "channel": "In-Person",
       "goalId": null,
-      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "notes": "Annual review conducted. Action items identified.",
       "outcome": "Follow-up Required",
       "complaintStatus": null,
       "createdAt": "2026-09-15T14:00:00.000Z",
@@ -993,7 +858,7 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000001",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Call",
+      "type": "General Enquiry",
       "channel": "Phone",
       "goalId": null,
       "notes": "Discussed property goal progress and reviewed savings plan.",
@@ -1136,55 +1001,10 @@ Response:
         "amount": "2200.00",
         "date": "2026-09-18T00:00:00.000Z",
         "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000008",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Withdrawal",
-        "amount": "750.00",
-        "date": "2026-09-17T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000012",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000002",
-        "transactionType": "Withdrawal",
-        "amount": "3000.00",
-        "date": "2026-09-17T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000007",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Deposit",
-        "amount": "1500.00",
-        "date": "2026-09-16T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000006",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000001",
-        "transactionType": "Withdrawal",
-        "amount": "2000.00",
-        "date": "2026-09-15T00:00:00.000Z",
-        "status": "Completed"
-      },
-      {
-        "transactionId": "t0000000-0000-4000-8000-000000000011",
-        "clientId": "c0000000-0000-4000-8000-000000000001",
-        "accountId": "ac000000-0000-4000-8000-000000000002",
-        "transactionType": "Deposit",
-        "amount": "10000.00",
-        "date": "2026-09-15T00:00:00.000Z",
-        "status": "Completed"
       }
     ],
     "page": 1,
-    "pageSize": 10,
+    "pageSize": 5,
     "totalItems": 15
   },
   "recentInteractions": [
@@ -1193,9 +1013,9 @@ Response:
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
       "type": "Goal Discussion",
-      "channel": "Chat",
+      "channel": "Video Call",
       "goalId": "b0000000-0000-4000-8000-000000000001",
-      "notes": "Reviewed HDB savings progress. Client is on track for target date.",
+      "notes": "Reviewed HDB savings progress.",
       "outcome": "Resolved",
       "complaintStatus": null,
       "createdAt": "2026-10-01T11:00:00.000Z",
@@ -1218,10 +1038,10 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000002",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Meeting",
-      "channel": "In-person",
+      "type": "General Enquiry",
+      "channel": "In-Person",
       "goalId": null,
-      "notes": "Annual review conducted. Action items identified, follow-up needed.",
+      "notes": "Annual review conducted. Action items identified.",
       "outcome": "Follow-up Required",
       "complaintStatus": null,
       "createdAt": "2026-09-15T14:00:00.000Z",
@@ -1231,7 +1051,7 @@ Response:
       "interactionId": "e0000000-0000-4000-8000-000000000001",
       "clientId": "c0000000-0000-4000-8000-000000000001",
       "agentId": "a0000000-0000-4000-8000-000000000001",
-      "type": "Call",
+      "type": "General Enquiry",
       "channel": "Phone",
       "goalId": null,
       "notes": "Discussed property goal progress and reviewed savings plan.",

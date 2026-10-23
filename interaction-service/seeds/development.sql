@@ -1,25 +1,8 @@
--- interaction-service dev seed — all 20 clients from mock-core-banking/fixtures/accounts.json
+-- interaction-service development seed — all 20 clients from mock-core-banking/fixtures/accounts.json
 -- Run against the `interactions` schema (port 5432).
 -- Agent UUID: b97a35ec-80a1-70e9-a38b-e208a7677d60
 
 SET search_path TO interactions, public;
-
--- ─── MOCK CLIENT (unit-test only) ───────────────────────────────────────────
--- ALICE_ID c0000000-... and agent a0000000-... exist only in snapshot.test.js.
--- Tests 1 and 8 assert recentInteractions.length === 4 and goals.length === 2
--- from the real DB, so these rows must be present.
-
-INSERT INTO client_goal (goal_id, client_id, account_id, goal_type, goal_name, current_amount, target_amount, target_date, status, created_at, updated_at)
-VALUES
-('b9000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-000000000001', NULL, 'Property',   'Buy HDB Flat',    40000.00, 180000.00, '2030-12-31', 'Active', '2026-01-10T08:00:00Z', '2026-09-01T08:00:00Z'),
-('b9000000-0000-4000-8000-000000000002', 'c0000000-0000-4000-8000-000000000001', NULL, 'Retirement', 'Retirement Fund', 80000.00, 400000.00, '2040-01-01', 'Active', '2026-01-10T08:00:00Z', '2026-09-01T08:00:00Z');
-
-INSERT INTO interaction (interaction_id, client_id, agent_id, type, channel, goal_id, notes, outcome, complaint_status, created_at, updated_at)
-VALUES
-('e9000000-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'General Enquiry',            'Phone',     NULL, 'Discussed property savings progress.',          'Resolved',          NULL, '2026-09-01T10:00:00Z', '2026-09-01T10:00:00Z'),
-('e9000000-0000-4000-8000-000000000002', 'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'General Enquiry',         'In-Person', NULL, 'Annual review completed.',                      'Follow-up Required', NULL, '2026-09-10T14:00:00Z', '2026-09-10T14:00:00Z'),
-('e9000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'General Enquiry',           'Email',     NULL, 'Sent product comparison as requested.',         'Resolved',          NULL, '2026-09-15T08:00:00Z', '2026-09-15T08:00:00Z'),
-('e9000000-0000-4000-8000-000000000004', 'c0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'Goal Discussion', 'Video Call',      NULL, 'Reviewed retirement fund. On track.',           'Resolved',          NULL, '2026-09-20T11:00:00Z', '2026-09-20T11:00:00Z');
 
 -- ─── GOALS ──────────────────────────────────────────────────────────────────
 

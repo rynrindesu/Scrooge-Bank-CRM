@@ -61,7 +61,7 @@ describe('GET /api/clients/:clientId/case-summary', () => {
 before(async () => {
   pool = await shared.getPool();
   await pool.query('TRUNCATE client_insight, task, interaction, client_goal, idempotency_key RESTART IDENTITY CASCADE');
-  const seed = fs.readFileSync(path.join(__dirname, 'snapshot/seed.sql'), 'utf8');
+  const seed = fs.readFileSync(path.join(__dirname, 'fixtures/seed.sql'), 'utf8');
   for (const stmt of seed.split(';').map(s => s.trim()).filter(Boolean)) {
     await pool.query(stmt);
   }
