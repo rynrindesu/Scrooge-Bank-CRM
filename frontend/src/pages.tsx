@@ -740,7 +740,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
 
         {/* Client workspace cards */}
         {/* Read-only view (admin drill-down) shows the workspace cards without any edit controls */}
-        {!isAdmin && <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Goals */}
           <DashCard title="Goals" count={goals.length} tone="violet" onClick={() => setOpen('goals')} headerAction={canEdit ? (
             <span role="button" tabIndex={0} aria-label="Create new goal" title="Create new goal" className="font-mono text-[15px] leading-none text-violet hover:text-fg cursor-pointer" onClick={(event) => { event.stopPropagation(); setShowGoalCreate(true) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setShowGoalCreate(true) } }}>+</span>
@@ -830,7 +830,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
               </div>
             )}
           </DashCard>
-        </div>}
+        </div>
 
       {detailsMode && (
         <ClientFullDetailsModal
@@ -2230,7 +2230,7 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
     if (!canSubmit) return
     let goal: GoalDiscussionInput | undefined
     if (isGoal && goalMode === 'existing' && linked) goal = { mode: 'existing', goalId: linked.id, currentAmount: updatedAmount.trim() === '' ? undefined : amount(updatedAmount) }
-    if (isGoal && goalMode === 'new') goal = { mode: 'new', goalType: newGoal.goalType, goalName: newGoal.goalName.trim(), targetAmount: amount(newGoal.targetAmount), currentAmount: amount(newGoal.currentAmount) || 0, targetDate: new Date(`${newGoal.targetDate}T00:00:00`).toISOString(), accountId: newGoal.accountId || null }
+    if (isGoal && goalMode === 'new') goal = { mode: 'new', goalType: newGoal.goalType, goalName: newGoal.goalName.trim(), targetAmount: amount(newGoal.targetAmount), currentAmount: amount(newGoal.currentAmount) || 0, targetDate: newGoal.targetDate, accountId: newGoal.accountId || null }
     onSubmit(f, goal)
   }
 
@@ -2273,7 +2273,7 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
                   )}
                   <div>
                     <Field label="Update Amount Allocated to Goal (SGD)" hint="optional">
-                      <Input type="number" min={0} step={1000} value={updatedAmount} onChange={(e) => setUpdatedAmount(e.target.value)} />
+                      <Input type="number" min={0} step={0.01} value={updatedAmount} onChange={(e) => setUpdatedAmount(e.target.value)} />
                     </Field>
                     {linked && (
                       <div className="mt-1.5 font-mono text-[10px] text-fg-faint">Enter the client's latest total allocated amount.</div>
@@ -2293,8 +2293,8 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
                     {clientAccounts.map((a) => <option key={a.id} value={a.id}>{a.id} · {a.type}</option>)}
                   </Select>
                 </Field>
-                <Field label="Amount Allocated to Goal (SGD)"><Input type="number" min={0} step={1000} value={newGoal.currentAmount} onChange={(e) => setNG('currentAmount', e.target.value)} /></Field>
-                <Field label="Target Amount (SGD)"><Input type="number" min={1} step={1000} value={newGoal.targetAmount} onChange={(e) => setNG('targetAmount', e.target.value)} /></Field>
+                <Field label="Amount Allocated to Goal (SGD)"><Input type="number" min={0} step={0.01} value={newGoal.currentAmount} onChange={(e) => setNG('currentAmount', e.target.value)} /></Field>
+                <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step={0.01} value={newGoal.targetAmount} onChange={(e) => setNG('targetAmount', e.target.value)} /></Field>
                 <Field label="Target Date"><Input type="date" value={newGoal.targetDate} onChange={(e) => setNG('targetDate', e.target.value)} /></Field>
               </div>
             )}

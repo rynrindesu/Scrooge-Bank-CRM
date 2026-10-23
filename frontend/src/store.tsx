@@ -2,7 +2,8 @@ import React, { createContext, useContext, useMemo, useReducer } from 'react'
 import * as auth from './api/users.js'
 import { canViewClient, scopeClientState } from './client-access.js'
 import { COMPLAINT_STATUSES as INTERACTION_COMPLAINT_STATUSES, completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask as interactionNeedsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction } from './interaction-rules.js'
-import { normalizeLegacyInteraction } from './interaction-rules.js';
+import { createGoalRecord, goalProgress as computeGoalProgress, updateGoalProgress, validateGoalInput } from './goal-rules.js'
+import { normalizeLegacyInteraction } from './interaction-rules.js'
 
 /* ------------------------------------------------------------------ *
  * Types — mirrors the data model in the Feature 1–6 specifications
@@ -279,7 +280,7 @@ export interface ClientGoal {
 }
 
 // Progress is always computed at read time: currentAmount / targetAmount × 100 (never stored)
-export const goalProgress = (g: Pick<ClientGoal, 'currentAmount' | 'targetAmount'>) => (g.targetAmount > 0 ? Math.min(100, (g.currentAmount / g.targetAmount) * 100) : 0)
+export const goalProgress = computeGoalProgress
 
 // Goal Discussion: either reference an existing goal (optionally updating currentAmount) or create a new one
 export type GoalDiscussionInput =
@@ -1267,17 +1268,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const agentId = currentUser?.id ?? '—'
       if (goal.mode === 'new') {
         const goalId = nextId('GOL', 8000 + gen())
-        const reached = goal.currentAmount >= goal.targetAmount
-        dispatch({ t: 'mutate', fn: (s) => ({ goals: [...s.goals, { id: goalId, clientId, accountId: goal.accountId, goalType: goal.goalType, goalName: goal.goalName, currentAmount: goal.currentAmount, targetAmount: goal.targetAmount, targetDate: goal.targetDate, status: reached ? 'Completed' : 'Active', createdAt: now() }] }) })
-        log({ action: 'GOAL_CREATED', category: 'GOAL', target: goalId, after: `currentAmount=${goal.currentAmount}; status=${reached ? 'Completed' : 'Active'}`, detail: `client=${clientId} goal="${goal.goalName}" target=${goal.targetAmount} via=${interactionId} agent=${agentId}` })
+        const input = { ...goal, clientId }
+        if (validateGoalInput(input)) return null
+        const record = createGoalRecord(input, goalId, now()) as ClientGoal
+        dispatch({ t: 'mutate', fn: (s) => ({ goals: [...s.goals, record] }) })
+        log({ action: 'GOAL_CREATED', category: 'GOAL', target: goalId, after: 'currentAmount=0; status=Active', detail: `client=${clientId} goal="${record.goalName}" target=${record.targetAmount} via=${interactionId} agent=${agentId}` })
         return goalId
       }
       const existing = stateRef.current.goals.find((g) => g.id === goal.goalId)
       if (!existing) return null
       if (goal.currentAmount !== undefined && goal.currentAmount !== existing.currentAmount) {
-        const status: ClientGoal['status'] = existing.status === 'Active' && goal.currentAmount >= existing.targetAmount ? 'Completed' : existing.status
-        dispatch({ t: 'mutate', fn: (s) => ({ goals: s.goals.map((g) => (g.id === existing.id ? { ...g, currentAmount: goal.currentAmount!, status } : g)) }) })
-        log({ action: 'GOAL_UPDATED', category: 'GOAL', target: existing.id, before: `currentAmount=${existing.currentAmount}; status=${existing.status}`, after: `currentAmount=${goal.currentAmount}; status=${status}`, detail: `client=${clientId} goal="${existing.goalName}" via=${interactionId} agent=${agentId}` })
+        const updated = updateGoalProgress(existing, { currentAmount: goal.currentAmount })
+        dispatch({ t: 'mutate', fn: (s) => ({ goals: s.goals.map((g) => (g.id === existing.id ? updated : g)) }) })
+        log({ action: 'GOAL_UPDATED', category: 'GOAL', target: existing.id, before: `currentAmount=${existing.currentAmount}; status=${existing.status}`, after: `currentAmount=${updated.currentAmount}; status=${updated.status}`, detail: `client=${clientId} goal="${existing.goalName}" via=${interactionId} agent=${agentId}` })
       }
       return existing.id
     }
