@@ -54,8 +54,8 @@ function mapGoal(row) {
   };
 }
 
-// Helper function that filters for only the top 10 transactions 
-function filterRecentTransactions(data, limit = 10) {
+// Helper function that filters for only the top 5 transactions
+function filterRecentTransactions(data, limit = 5) {
   if (!data || !Array.isArray(data.items)) return data;
   const sorted = [...data.items].sort((a, b) => new Date(b.date) - new Date(a.date));
   return { ...data, items: sorted.slice(0, limit) };
@@ -87,7 +87,7 @@ function createSnapshotHandler(deps = {}) {
         { timeoutMs: 3000, retries: 1 },
       ),
       callService(
-        `${process.env.TRANSACTION_SERVICE_URL}/api/clients/${clientId}/transactions?page=1&pageSize=10`,
+        `${process.env.TRANSACTION_SERVICE_URL}/api/clients/${clientId}/transactions?page=1&pageSize=5`,
         { timeoutMs: 3000, retries: 1 },
       ),
       pool.query(
