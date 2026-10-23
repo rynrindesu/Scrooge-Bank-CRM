@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --env-file=.env --watch src/server.js",
-    "migrate": "node --env-file=.env --env-file-if-exists=.env.migrations scripts/migrate.js",
+    "migrate": "node --env-file=.env scripts/migrate.js",
     "audit:replay": "node --env-file=.env scripts/replay-cloudtrail.js",
     "bootstrap": "node --env-file=.env scripts/bootstrap-root.js",
     "test": "node --test tests/*.test.js"

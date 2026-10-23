@@ -5,7 +5,7 @@ The users schema has three separate roles:
 | Role | Purpose | Access |
 |---|---|---|
 | `users_owner` | Non-login object owner | Owns schema, tables, indexes and trigger functions |
-| `users_migrator` | Deployment/migration login | Can `SET ROLE users_owner`; never supplied to the running API |
+| `users_migrator` | Deployment/migration login | Can `SET ROLE users_owner`; used by the migration command |
 | `users_svc` | Runtime login | Schema USAGE; explicit table permissions below; no role memberships |
 
 Runtime receives SELECT/INSERT/UPDATE on users and jobs; SELECT/INSERT on audit records
@@ -19,7 +19,7 @@ compromised administrator. It is not an external WORM archive.
 
 ## Fresh local installation
 
-Use Node 22.9+ and Docker Desktop. From the repository root, set three separate local
+Use Node 22+ and Docker Desktop. From the repository root, set three separate local
 passwords interactively (zsh):
 
 ```sh
@@ -36,17 +36,18 @@ It does not create service tables. SQL loading works on Docker Desktop mounts wh
 executing a shell initializer is disallowed. `init-users-local.sh` is a manual psql wrapper
 for the same SQL, if needed; it is not the Compose entrypoint.
 
-Put the runtime credential in ignored `user-service/.env`, following `.env.example`.
-Put the migration credential separately in ignored `user-service/.env.migrations`:
+Put both runtime and migration credentials in ignored `user-service/.env`, following
+`.env.example`. Keep the separate `users_migrator` credential under these variables:
 
 ```dotenv
 MIGRATION_DB_SECRET_ARN=local:MIGRATION_DB_SECRET_JSON
 MIGRATION_DB_SECRET_JSON='{"username":"users_migrator","password":"YOUR_SEPARATE_MIGRATION_PASSWORD"}'
 ```
 
-Set both files to mode 0600. Never load `.env.migrations` when starting the API.
-From the repo root, run `npm run migrate --workspace user-service`. The migration command
-loads the optional migration file; it refuses to fall back to runtime credentials. The
+Set `.env` to mode 0600. Both local commands load this file; the API connects as
+`users_svc`, while the migration command uses `MIGRATION_DB_SECRET_ARN` and refuses
+to fall back to runtime credentials. From the repo root, run
+`npm run migrate --workspace user-service`. The
 runner checks the session login, assumes `users_owner`, takes the migration advisory lock,
 and commits all pending migrations plus their history entries in one transaction.
 
@@ -69,7 +70,7 @@ Changing Compose environment variables does not change existing database passwor
    and be able to grant/assume `users_owner`; a managed database's administrator may need
    the existing owner's membership assigned by its infrastructure owner first.
 3. Set a separate `users_migrator` password through an administrative session, save it in
-   `.env.migrations` as above, and run the migration command. Schedule steps 2–3 together:
+   `MIGRATION_DB_SECRET_JSON` in `.env` as above, and run the migration command. Schedule steps 2–3 together:
    transferring ownership may temporarily remove runtime access before 002 restores the
    explicit grants. If migration fails, retain the database and repair/retry; do not restore
    broad runtime ownership as a workaround.
