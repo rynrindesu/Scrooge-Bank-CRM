@@ -1,0 +1,675 @@
+import { Children, type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { useStore } from './store'
+import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Empty, KeyVal, DashCard, ConfirmDialog } from './ui'
+import * as clientApi from './api/clients.js'
+import * as interactionApi from './api/interactions.js'
+import { formatMoney } from './money.js'
+import { COMPLAINT_STATUSES, needsFollowUpTask, nextComplaintStatus } from './interaction-rules.js'
+import { NewClientForm } from './NewClientForm'
+import { ClientAccounts } from './ClientAccounts'
+import { IngestionPage } from './IngestionPage'
+import { AdminTransactionsPage } from './AdminTransactionsPage'
+import { EditClientForm } from './EditClientForm'
+import { ReasonDialog } from './ReasonDialog'
+import { canManageClient, canViewAllClients } from './client-actions.js'
+import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
+
+type Agent = { id: string; name: string; role: string }
+type Props = {
+  initialClientId?: string | null
+  initialReturn?: 'risk' | 'tasks'
+  initialInteractionId?: string | null
+  initialJobId?: string | null
+  onInitialClientConsumed?: () => void
+  onReturn?: (to: 'risk' | 'tasks') => void
+  onViewChurnDetails?: (clientId: string) => void
+}
+type ClientSummary = {
+  clientId: string; fullName: string; assignedAgentId: string; email: string
+  phoneNumber: string; status: 'Active' | 'Deactivated'
+  verificationStatus: 'Pending' | 'Verified' | 'Rejected'; createdAt: string
+}
+type ClientProfile = ClientSummary & {
+  firstName: string | null; lastName: string | null; dateOfBirth: string
+  gender: string; countryOfBirth: string | null; nationality: string | null
+  address: string; city: string; state: string; country: string; postalCode: string
+  employmentStatus: string; occupation: string | null; employerName: string | null
+  sourceOfIncome: string; annualIncomeBracket: string; identityType: string; identityNumber: string
+  deactivationReason: string | null
+}
+type ClientPage = { items: ClientSummary[]; page: number; pageSize: number; totalItems: number }
+type StatusFilter = '' | 'Active' | 'Deactivated'
+const PAGE_SIZE = 20
+
+function errorMessage(error: unknown) {
+  const status = (error as { status?: number })?.status
+  if (status === 401) return 'This service rejected your session. Sign in again, then retry.'
+  if (status === 403) return 'Your account cannot access this client view.'
+  if (status === 404) return 'This client is unavailable or is no longer assigned to you.'
+  return 'Unable to load client information. Please try again.'
+}
+
+function useClientResource<T>(load: (signal: AbortSignal) => Promise<T>) {
+  const [data, setData] = useState<T | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    setData(null)
+    setError('')
+    async function fetchData() {
+      try {
+        const result = await load(controller.signal)
+        if (!controller.signal.aborted) setData(result)
+      } catch (error) {
+        if (!controller.signal.aborted) setError(errorMessage(error))
+      }
+    }
+    fetchData()
+    return () => controller.abort()
+  }, [load])
+  return { data, error, loading: !data && !error }
+}
+
+export function ClientsPage(props: Props) {
+  const { currentUser } = useStore()
+  if (!currentUser) return <Empty label="Sign in to view clients." />
+  return <AssignedClients key={`${currentUser.id}:${currentUser.role}`} agent={currentUser} {...props} />
+}
+
+// API dependency injection lets the screen be exercised with isolated test fixtures.
+// Production always receives the authenticated API module above.
+export function AssignedClients({ agent, api = clientApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn }: Props & { agent: Agent; api?: typeof clientApi }) {
+  const [selected, setSelected] = useState(initialClientId)
+  const [returnTo] = useState(initialClientId ? initialReturn : null)
+  const [page, setPage] = useState(1)
+  const [revision, setRevision] = useState(0)
+  const [creating, setCreating] = useState(false)
+  // Automated onboarding page: null = closed; jobId null = a new job.
+  // A job opened from the dashboard's Pending Verification starts open here.
+  const [onboarding, setOnboarding] = useState<{ jobId: string | null } | null>(initialJobId ? { jobId: initialJobId } : null)
+  const [showIngestion, setShowIngestion] = useState(false)
+  const [showTransactions, setShowTransactions] = useState(false)
+  const [status, setStatus] = useState<StatusFilter>('')
+  // Admins get the All clients view; Agents keep their own assigned list.
+  const allClients = canViewAllClients(agent)
+  useEffect(() => {
+    if (initialClientId || initialJobId) onInitialClientConsumed?.()
+  }, [initialClientId, initialJobId, onInitialClientConsumed])
+
+  if (agent.role !== 'agent' && !allClients) return <Panel title="Clients">
+    <Empty label="Your account cannot access this client view." />
+  </Panel>
+
+  function back() {
+    if (returnTo && onReturn) onReturn(returnTo)
+    else {
+      setRevision(value => value + 1)
+      setSelected(null)
+    }
+  }
+  if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
+
+  if (creating && !allClients) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
+
+  if (onboarding && !allClients) return <AutomatedOnboarding key={onboarding.jobId ?? 'new'} agent={agent} jobId={onboarding.jobId}
+    onBack={() => { setOnboarding(null); setRevision(value => value + 1) }}
+    onConfirmed={clientId => { setOnboarding(null); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
+
+  return <>
+    <ClientList key={`${page}:${status}:${revision}`} api={api} admin={allClients} status={status}
+      onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
+      onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)}
+      onStartOnboarding={() => setOnboarding({ jobId: null })} onReview={jobId => setOnboarding({ jobId })}
+      onTransactions={() => setShowTransactions(true)} onIngestion={() => setShowIngestion(true)} />
+    {showTransactions && <Modal title="Transactions" onClose={() => setShowTransactions(false)} wide centered viewport><AdminTransactionsPage /></Modal>}
+    {showIngestion && <Modal title="Transaction Ingestion" onClose={() => setShowIngestion(false)} wide centered viewport><IngestionPage /></Modal>}
+  </>
+}
+
+function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onStartOnboarding, onReview, onTransactions, onIngestion }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onStartOnboarding: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void }) {
+  const [query, setQuery] = useState('')
+  const load = useCallback((signal: AbortSignal) => admin
+    ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, signal })
+    : api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, admin, page, status])
+  const { data, error, loading } = useClientResource<ClientPage>(load)
+  const clients = data?.items ?? []
+  const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
+
+  return <div className="enter">
+    <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>↻ Transaction Ingestion</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
+      {!admin && <div className="border-b border-line bg-panel-2 px-3 py-3">
+        <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs</div>
+        <OnboardingJobsSection onStart={onStartOnboarding} onReview={onReview} />
+      </div>}
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
+        <div className="w-full max-w-md"><Field label="Search this page"><Input placeholder="name / id / email…" value={query} disabled={loading || !!error} onChange={event => setQuery(event.target.value)} /></Field></div>
+        {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>
+          <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
+        </Select></Field></div>}
+        {data && <span className="font-mono text-[10px] text-fg-faint">Showing {filtered.length} of {clients.length} on this page</span>}
+      </div>
+      {loading && <p role="status" className="p-6 text-sm text-fg-dim">Loading clients…</p>}
+      {error && <LoadError message={error} onRetry={onRetry} />}
+      {data && <div className="overflow-x-auto"><table className={`w-full ${admin ? 'min-w-[820px]' : 'min-w-[640px]'} table-fixed text-[13px]`}>
+        <colgroup><col />{admin && <col className="w-80" />}<col className="w-28" /><col className="w-36" /><col className="w-10" /></colgroup>
+        <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line">
+          <th className="text-left font-normal px-4 py-2.5">Client</th>{admin && <th className="text-left font-normal px-4 py-2.5">Assigned agent</th>}<th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
+        </tr></thead>
+        <tbody>
+          {filtered.length === 0 && <tr><td colSpan={admin ? 5 : 4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
+          {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
+            <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
+            {admin && <td className="px-4 py-3 font-mono text-[11px] text-fg-dim break-all">{client.assignedAgentId}</td>}
+            <td className="px-4 py-3 text-center text-fg-dim" aria-label="Account count not available yet" title="Not available yet">—</td>
+            <td className="px-4 py-3"><Status status={client.status} /></td><td className="px-4 py-3 text-fg-faint" aria-hidden="true">▸</td>
+          </tr>)}
+        </tbody>
+      </table></div>}
+      <div className="flex justify-between items-center gap-3 px-4 py-3 border-t border-line">
+        <Button size="sm" disabled={loading || page === 1} onClick={() => onPage(Math.max(1, page - 1))}>Previous</Button>
+        <span className="font-mono text-[11px] text-fg-dim">Page {page}</span>
+        <Button size="sm" disabled={loading || !!error || !data || data.page >= Math.ceil(data.totalItems / data.pageSize)} onClick={() => onPage(page + 1)}>Next</Button>
+      </div>
+    </Panel>
+  </div>
+}
+
+function Placeholder({ title }: { title: string }) {
+  return <DashCard title={title}><div className="font-mono text-[11px] text-fg-faint">Not available yet</div></DashCard>
+}
+
+type WorkspaceKind = 'goal' | 'interaction' | 'task'
+type GoalRecord = { goalId: string; accountId: string | null; goalName: string; goalType: string; currentAmount: string; targetAmount: string; targetDate: string; status: string }
+type InteractionRecord = { interactionId: string; goalId: string | null; type: string; channel: string; notes: string; outcome: string; complaintStatus: string | null; createdAt: string }
+type TaskRecord = { taskId: string; interactionId: string | null; interactionType: string | null; interactionOutcome: string | null; complaintStatus: string | null; dueDate: string; priority: string; status: string; notes: string | null }
+type AccountRecord = { accountId: string; type: string; status: string }
+type PageResult<T> = { items: T[] }
+type WorkspaceDetail = { kind: 'goal' | 'interaction' | 'task'; id: string }
+type ComplaintChange = { interactionId: string; nextStatus: string; resume: boolean }
+
+function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate: boolean }) {
+  const [revision, setRevision] = useState(0)
+  const [form, setForm] = useState<WorkspaceKind | null>(null)
+  const [goalDraft, setGoalDraft] = useState(initialGoalDraft)
+  const [interactionDraft, setInteractionDraft] = useState(initialInteractionDraft)
+  const [taskDraft, setTaskDraft] = useState(initialTaskDraft)
+  const [goalMode, setGoalMode] = useState<'existing' | 'new'>('existing')
+  const [selectedGoalId, setSelectedGoalId] = useState('')
+  const [updatedAmount, setUpdatedAmount] = useState('')
+  const [discussionGoal, setDiscussionGoal] = useState(initialGoalDraft)
+  const [detail, setDetail] = useState<WorkspaceDetail | null>(null)
+  const [taskUpdating, setTaskUpdating] = useState(false)
+  const [taskUpdateError, setTaskUpdateError] = useState('')
+  const [complaintChange, setComplaintChange] = useState<ComplaintChange | null>(null)
+  const [complaintUpdating, setComplaintUpdating] = useState(false)
+  const [complaintUpdateError, setComplaintUpdateError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const keys = useRef(createIdempotencyKeys())
+  const loadGoals = useCallback((signal: AbortSignal) => interactionApi.listClientGoals(clientId, { signal }), [clientId, revision])
+  const loadInteractions = useCallback((signal: AbortSignal) => interactionApi.listClientInteractions(clientId, { signal }), [clientId, revision])
+  const loadTasks = useCallback((signal: AbortSignal) => interactionApi.listClientTasks(clientId, { signal }), [clientId, revision])
+  const loadAccounts = useCallback((signal: AbortSignal) => clientApi.listAccounts(clientId, { signal }), [clientId, revision])
+  const goals = useClientResource<PageResult<GoalRecord>>(loadGoals)
+  const interactions = useClientResource<PageResult<InteractionRecord>>(loadInteractions)
+  const tasks = useClientResource<PageResult<TaskRecord>>(loadTasks)
+  const accounts = useClientResource<PageResult<AccountRecord>>(loadAccounts)
+  const goalItems = goals.data?.items ?? []
+  const availableGoals = goalItems.filter(goal => goal.status !== 'Cancelled')
+  const activeAccounts = (accounts.data?.items ?? []).filter(account => account.status === 'Active')
+  const linkedGoal = availableGoals.find(goal => goal.goalId === selectedGoalId)
+  const followUpRequired = needsFollowUpTask(interactionDraft)
+
+  async function updateTaskStatus(status: 'In-progress' | 'Done') {
+    const task = detail?.kind === 'task' ? tasks.data?.items.find(item => item.taskId === detail.id) : undefined
+    if (!task || taskUpdating) return
+    setTaskUpdating(true)
+    setTaskUpdateError('')
+    try {
+      await interactionApi.updateClientTaskStatus(task.taskId, { status })
+      setDetail(null)
+      setRevision(current => current + 1)
+    } catch (error) {
+      setTaskUpdateError(error instanceof Error ? error.message : 'The task could not be updated. Try again.')
+    } finally {
+      setTaskUpdating(false)
+    }
+  }
+
+  async function updateComplaintStatus() {
+    if (!complaintChange || complaintUpdating) return
+    setComplaintUpdating(true)
+    setComplaintUpdateError('')
+    try {
+      await interactionApi.updateClientComplaintStatus(clientId, complaintChange.interactionId, complaintChange.nextStatus)
+      setComplaintChange(null)
+      setRevision(current => current + 1)
+    } catch (error) {
+      setComplaintChange(null)
+      setComplaintUpdateError(error instanceof Error ? error.message : 'The complaint stage could not be updated. Try again.')
+    } finally {
+      setComplaintUpdating(false)
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!form || saving) return
+    setSaving(true)
+    setSaveError('')
+    try {
+      if (form === 'goal') {
+        const goal = await interactionApi.createClientGoal(clientId, goalPayload(goalDraft), { key: keys.current.goal })
+        await interactionApi.createClientInteraction(clientId, {
+          type: 'Goal Discussion', channel: 'In-Person', outcome: 'Resolved',
+          goalId: goal.goalId, notes: `Recorded financial goal: ${goal.goalName}`,
+        }, { key: keys.current.interaction })
+      } else if (form === 'interaction') {
+        let goalId: string | undefined
+        let updateLinkedGoal = false
+        if (interactionDraft.type === 'Goal Discussion' && goalMode === 'existing' && linkedGoal) {
+          goalId = linkedGoal.goalId
+          updateLinkedGoal = true
+        } else if (interactionDraft.type === 'Goal Discussion') {
+          const goal = await interactionApi.createClientGoal(clientId, goalPayload(discussionGoal), { key: keys.current.goal })
+          goalId = goal.goalId
+        }
+        await interactionApi.createClientInteraction(clientId, {
+          ...interactionDraft, goalId,
+        }, { key: keys.current.interaction })
+        if (updateLinkedGoal && linkedGoal && updatedAmount.trim()) {
+          const nextAmount = Number(updatedAmount)
+          await interactionApi.updateClientGoal(linkedGoal.goalId, {
+            currentAmount: updatedAmount,
+            ...(linkedGoal.status === 'Active' && nextAmount >= Number(linkedGoal.targetAmount) ? { status: 'Completed' } : {}),
+          })
+        }
+      } else {
+        await interactionApi.createClientTask(clientId, taskDraft, { key: keys.current.task })
+      }
+      setForm(null)
+      setRevision(current => current + 1)
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'The record could not be saved. Try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function openForm(kind: WorkspaceKind, goalId?: string) {
+    setSaveError('')
+    keys.current = createIdempotencyKeys()
+    setGoalDraft(initialGoalDraft())
+    setDiscussionGoal(initialGoalDraft())
+    setInteractionDraft(goalId ? { ...initialInteractionDraft(), type: 'Goal Discussion' } : initialInteractionDraft())
+    setTaskDraft(initialTaskDraft())
+    setGoalMode(availableGoals.length ? 'existing' : 'new')
+    setSelectedGoalId(goalId ?? availableGoals[0]?.goalId ?? '')
+    setUpdatedAmount('')
+    setDetail(null)
+    setForm(kind)
+  }
+
+  return <>
+    <Panel title="Goals" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-violet">{goalItems.length}</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('goal')}>+ Add</Button>}</div>}>
+      <WorkspaceList loading={goals.loading} error={goals.error} empty="No goals recorded." onRetry={() => setRevision(value => value + 1)}>
+        {goalItems.slice(0, 5).map(goal => <button key={goal.goalId} type="button" onClick={() => setDetail({ kind: 'goal', id: goal.goalId })} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet last:border-0">
+          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{goal.goalName}</strong><Badge tone={goal.status === 'Active' ? 'signal' : 'neutral'}>{goal.status}</Badge></div>
+          <div className="mt-1 font-mono text-[10px] text-fg-faint">{goal.goalType} · {formatMoney(goal.currentAmount, 'SGD')} / {formatMoney(goal.targetAmount, 'SGD')} · by {dateText(goal.targetDate)}</div>
+          <div className="mt-1.5 h-1 bg-line-soft"><div className="h-full bg-violet" style={{ width: `${goalProgressPercent(goal.currentAmount, goal.targetAmount)}%` }} /></div>
+        </button>)}
+      </WorkspaceList>
+    </Panel>
+    <Panel title="Interactions" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-cyan">{interactions.data?.items.length ?? 0}</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('interaction')}>+ Add</Button>}</div>}>
+      <WorkspaceList loading={interactions.loading} error={interactions.error} empty="No interactions recorded." onRetry={() => setRevision(value => value + 1)}>
+        {(interactions.data?.items ?? []).slice(0, 5).map(item => <button key={item.interactionId} type="button" onClick={() => { setComplaintUpdateError(''); setDetail({ kind: 'interaction', id: item.interactionId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan last:border-0">
+          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg">{item.type}</strong><Badge tone={item.outcome === 'Resolved' ? 'signal' : item.outcome === 'Escalated' ? 'danger' : 'amber'}>{item.outcome}</Badge></div>
+          <div className="mt-1 font-mono text-[10px] text-fg-faint">{item.channel} · {dateText(item.createdAt)}</div>
+          <p className="mt-1 text-xs text-fg-dim whitespace-pre-line break-words">{item.notes}</p>
+          {item.type === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={item.complaintStatus ?? 'Open'} compact /></div>}
+        </button>)}
+      </WorkspaceList>
+    </Panel>
+    <Panel title="Tasks" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-amber">{tasks.data?.items.filter(task => task.status !== 'Done').length ?? 0} open</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('task')}>+ Add</Button>}</div>}>
+      <WorkspaceList loading={tasks.loading} error={tasks.error} empty="No tasks recorded." onRetry={() => setRevision(value => value + 1)}>
+        {(tasks.data?.items ?? []).slice(0, 5).map(task => {
+          return <button key={task.taskId} type="button" onClick={() => { setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
+          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{task.notes || 'Follow-up task'}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
+          <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · {task.priority} priority</div>
+          {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
+        </button>})}
+      </WorkspaceList>
+    </Panel>
+    {detail?.kind === 'goal' && (() => {
+      const goal = goalItems.find(item => item.goalId === detail.id)
+      if (!goal) return null
+      return <Modal title={`Goal Details · ${goal.goalName}`} onClose={() => setDetail(null)} wide centered>
+        <div className="space-y-4">
+          <div className="grid sm:grid-cols-2 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
+            <KeyVal k="Goal Type" v={goal.goalType} mono={false} />
+            <KeyVal k="Status" v={goal.status} mono={false} />
+            <KeyVal k="Current Amount" v={formatMoney(goal.currentAmount, 'SGD')} />
+            <KeyVal k="Target Amount" v={formatMoney(goal.targetAmount, 'SGD')} />
+            <KeyVal k="Target Date" v={dateText(goal.targetDate)} />
+            <KeyVal k="Funding Account" v={goal.accountId ?? 'Not linked'} />
+          </div>
+          <div>
+            <div className="h-1.5 bg-line-soft"><div className="h-full bg-violet" style={{ width: `${goalProgressPercent(goal.currentAmount, goal.targetAmount)}%` }} /></div>
+            <div className="mt-1.5 font-mono text-[11px] text-fg-dim">{goalProgressPercent(goal.currentAmount, goal.targetAmount)}% of target</div>
+          </div>
+          <div className="flex justify-end gap-2"><Button onClick={() => setDetail(null)}>Close</Button>{canCreate && goal.status !== 'Cancelled' && <Button variant="primary" onClick={() => openForm('interaction', goal.goalId)}>Log Goal Discussion</Button>}</div>
+        </div>
+      </Modal>
+    })()}
+    {detail?.kind === 'interaction' && (() => {
+      const item = interactions.data?.items.find(record => record.interactionId === detail.id)
+      if (!item) return null
+      const goal = goalItems.find(record => record.goalId === item.goalId)
+      return <Modal title={`Interaction · ${item.type}`} onClose={() => setDetail(null)} wide centered>
+        <div className="space-y-4">
+          <div className="grid sm:grid-cols-2 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
+            <KeyVal k="Channel" v={item.channel} mono={false} />
+            <KeyVal k="Outcome" v={item.outcome} mono={false} />
+            <KeyVal k="Date" v={dateText(item.createdAt)} />
+            {item.goalId && <KeyVal k="Linked Goal" v={goal?.goalName ?? item.goalId} mono={false} />}
+          </div>
+          {item.type === 'Complaint' && <ComplaintStageFlow status={item.complaintStatus ?? 'Open'} />}
+          <div><h3 className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">Notes</h3><p className="mt-1 whitespace-pre-line break-words text-sm text-fg-dim">{item.notes}</p></div>
+          <div className="flex justify-end"><Button onClick={() => setDetail(null)}>Close</Button></div>
+        </div>
+      </Modal>
+    })()}
+    {detail?.kind === 'task' && (() => {
+      const task = tasks.data?.items.find(item => item.taskId === detail.id)
+      if (!task) return null
+      const linkedInteraction = task.interactionId && task.interactionType === 'Complaint'
+        ? { interactionId: task.interactionId, complaintStatus: task.complaintStatus }
+        : undefined
+      return <Modal title="Task Details" onClose={() => !taskUpdating && setDetail(null)} centered>
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-x-6 border border-line-soft bg-panel-2 px-4 py-1">
+            <KeyVal k="Status" v={task.status} mono={false} />
+            <KeyVal k="Priority" v={task.priority} mono={false} />
+            <KeyVal k="Due Date" v={dateText(task.dueDate)} />
+          </div>
+          <div><h3 className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">Notes</h3><p className="mt-1 whitespace-pre-line break-words text-sm text-fg-dim">{task.notes || 'No notes recorded.'}</p></div>
+          {linkedInteraction && <ComplaintLifecycleControls interaction={linkedInteraction} canUpdate={canCreate} busy={complaintUpdating} error={complaintUpdateError} onRequest={change => setComplaintChange(change)} />}
+          {taskUpdateError && <p role="alert" className="text-sm text-danger">{taskUpdateError}</p>}
+          <div className="flex justify-end gap-2"><Button onClick={() => setDetail(null)} disabled={taskUpdating || complaintUpdating}>Close</Button>{canCreate && !linkedInteraction && task.status !== 'Done' && <Button variant="primary" onClick={() => updateTaskStatus('Done')} disabled={taskUpdating}>{taskUpdating ? 'Saving…' : 'Complete Task'}</Button>}</div>
+        </div>
+      </Modal>
+    })()}
+    {complaintChange && <ConfirmDialog
+      title={`${complaintChange.resume ? 'Resume Investigation' : complaintChange.nextStatus === 'Closed' ? 'Close Complaint' : complaintChange.nextStatus === 'Resolved' ? 'Mark Complaint Resolved' : 'Start Investigation'}`}
+      message={complaintChange.resume
+        ? <>Resume investigation from <strong>Resolved</strong> to <strong>Investigating</strong>? The interaction outcome will return to Follow-up Required.</>
+        : <>Advance the complaint to <strong>{complaintChange.nextStatus}</strong>?{complaintChange.nextStatus === 'Closed' && ' Its interaction outcome will be Resolved and all linked open tasks will be completed.'}</>}
+      confirmLabel={complaintChange.resume ? 'Resume Investigation' : complaintChange.nextStatus === 'Closed' ? 'Mark as Closed' : complaintChange.nextStatus === 'Resolved' ? 'Mark as Resolved' : 'Start Investigation'}
+      onClose={() => setComplaintChange(null)}
+      onConfirm={() => { void updateComplaintStatus() }}
+    />}
+    {form && <Modal title={form === 'goal' ? 'Create Financial Goal' : form === 'interaction' ? 'Log Interaction' : 'Create Task'} onClose={() => !saving && setForm(null)} wide={form !== 'task'} centered>
+      <form className="space-y-4" onSubmit={submit} noValidate>
+        {form === 'goal' && <fieldset disabled={saving} className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Goal Type"><Select value={goalDraft.goalType} onChange={event => setGoalDraft({ ...goalDraft, goalType: event.target.value })}><option>Property</option><option>Retirement</option><option>Education</option><option>Other</option></Select></Field>
+            <Field label="Goal Name"><Input value={goalDraft.goalName} onChange={event => setGoalDraft({ ...goalDraft, goalName: event.target.value })} placeholder="e.g. HDB downpayment" maxLength={120} /></Field>
+            <Field label="Current Amount (SGD)"><Input type="number" min={0} step="0.01" value={goalDraft.currentAmount} onChange={event => setGoalDraft({ ...goalDraft, currentAmount: event.target.value })} /></Field>
+            <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step="0.01" value={goalDraft.targetAmount} onChange={event => setGoalDraft({ ...goalDraft, targetAmount: event.target.value })} /></Field>
+            <Field label="Target Date"><Input type="date" value={goalDraft.targetDate} onChange={event => setGoalDraft({ ...goalDraft, targetDate: event.target.value })} /></Field>
+            <Field label="Funding Account" hint="optional"><Select value={goalDraft.accountId} onChange={event => setGoalDraft({ ...goalDraft, accountId: event.target.value })}><option value="">Not designated</option>{activeAccounts.map(account => <option key={account.accountId} value={account.accountId}>{account.accountId} · {account.type}</option>)}</Select></Field>
+          </div>
+          {accounts.error && <p className="text-xs text-amber">Funding accounts are unavailable; you can still create the goal without linking one.</p>}
+        </fieldset>}
+        {form === 'interaction' && <fieldset disabled={saving} className="space-y-4">
+          <div className="grid grid-cols-3 gap-4">
+            <Field label="Type"><Select value={interactionDraft.type} onChange={event => setInteractionDraft({ ...interactionDraft, type: event.target.value })}><option>General Enquiry</option><option>Account Servicing</option><option>Financial Planning/Product Review</option><option>Goal Discussion</option><option>Complaint</option></Select></Field>
+            <Field label="Channel"><Select value={interactionDraft.channel} onChange={event => setInteractionDraft({ ...interactionDraft, channel: event.target.value })}><option>Email</option><option>In-Person</option><option>Phone</option><option>Video Call</option></Select></Field>
+            <Field label="Outcome"><Select value={interactionDraft.outcome} onChange={event => setInteractionDraft({ ...interactionDraft, outcome: event.target.value })}><option>Resolved</option><option>Follow-up Required</option><option>Escalated</option></Select></Field>
+          </div>
+          {interactionDraft.type === 'Goal Discussion' && <section className="border border-line-soft">
+            <div className="flex items-center justify-between gap-3 border-b border-line-soft bg-panel-2 px-4 py-2">
+              <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint">Goal</span>
+              <div className="flex border border-line" role="group" aria-label="Goal option">
+                {([['existing', 'Link Existing Goal'], ['new', 'Create New Goal']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={goalMode === value} disabled={value === 'existing' && availableGoals.length === 0} onClick={() => setGoalMode(value)} className={`h-7 px-2.5 border-r border-line last:border-r-0 font-mono text-[10px] uppercase tracking-[0.1em] transition-colors cursor-pointer disabled:opacity-40 ${goalMode === value ? 'bg-signal-dim/60 text-signal font-semibold' : 'bg-panel-2 text-fg-dim hover:text-fg'}`}>{label}</button>)}
+              </div>
+            </div>
+            <div className="space-y-4 p-4">
+              {goalMode === 'existing' ? <>
+                {availableGoals.length === 0 ? <p className="font-mono text-[11px] text-fg-faint">This client has no active goals yet. Create one instead.</p> : <>
+                  <Field label="Goal"><Select aria-label="Goal" value={selectedGoalId} onChange={event => { setSelectedGoalId(event.target.value); setUpdatedAmount('') }}>{availableGoals.map(goal => <option key={goal.goalId} value={goal.goalId}>{goal.goalName} · {goal.status}</option>)}</Select></Field>
+                  {linkedGoal && <div className="grid grid-cols-3 gap-x-6 border border-line-soft bg-panel-2 px-4 py-1">
+                    <KeyVal k="Allocated to Goal" v={formatMoney(linkedGoal.currentAmount, 'SGD')} />
+                    <KeyVal k="Target Amount" v={formatMoney(linkedGoal.targetAmount, 'SGD')} />
+                    <KeyVal k="Progress" v={`${goalProgressPercent(updatedAmount || linkedGoal.currentAmount, linkedGoal.targetAmount)}%`} />
+                    <KeyVal k="Target Date" v={dateText(linkedGoal.targetDate)} />
+                    <div className="col-span-2"><KeyVal k="Funding Account" v={activeAccounts.find(account => account.accountId === linkedGoal.accountId)?.type ?? (linkedGoal.accountId ? linkedGoal.accountId : 'Not designated')} /></div>
+                  </div>}
+                  <Field label="Update Amount Allocated to Goal (SGD)" hint="optional"><Input type="number" min={0} step="1000" value={updatedAmount} onChange={event => setUpdatedAmount(event.target.value)} /><span className="mt-1.5 block font-mono text-[10px] text-fg-faint">Enter the client's latest total allocated amount.</span></Field>
+                </>}
+              </> : <>
+                <div className="grid grid-cols-2 items-end gap-4">
+                  <Field label="Goal Type"><Select value={discussionGoal.goalType} onChange={event => setDiscussionGoal({ ...discussionGoal, goalType: event.target.value })}><option>Property</option><option>Retirement</option><option>Education</option><option>Other</option></Select></Field>
+                  <Field label="Goal Name"><Input value={discussionGoal.goalName} onChange={event => setDiscussionGoal({ ...discussionGoal, goalName: event.target.value })} placeholder="e.g. HDB downpayment" maxLength={120} /></Field>
+                  <Field label="Funding Account" hint="optional"><Select value={discussionGoal.accountId} onChange={event => setDiscussionGoal({ ...discussionGoal, accountId: event.target.value })}><option value="">Not designated</option>{activeAccounts.map(account => <option key={account.accountId} value={account.accountId}>{account.accountId} · {account.type}</option>)}</Select></Field>
+                  <Field label="Amount Allocated to Goal (SGD)"><Input type="number" min={0} step="1000" value={discussionGoal.currentAmount} onChange={event => setDiscussionGoal({ ...discussionGoal, currentAmount: event.target.value })} /></Field>
+                  <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step="1000" value={discussionGoal.targetAmount} onChange={event => setDiscussionGoal({ ...discussionGoal, targetAmount: event.target.value })} /></Field>
+                  <Field label="Target Date"><Input type="date" value={discussionGoal.targetDate} onChange={event => setDiscussionGoal({ ...discussionGoal, targetDate: event.target.value })} /></Field>
+                </div>
+                {Number(discussionGoal.targetAmount) > 0 && <div className="flex items-center justify-between font-mono text-[11px]"><span className="uppercase tracking-[0.12em] text-fg-faint">Progress</span><span className="text-violet">{goalProgressPercent(discussionGoal.currentAmount, discussionGoal.targetAmount)}%</span></div>}
+              </>}
+            </div>
+          </section>}
+          <Field label="Notes"><Textarea rows={3} value={interactionDraft.notes} onChange={event => setInteractionDraft({ ...interactionDraft, notes: event.target.value })} required maxLength={2000} autoFocus placeholder="Summary of the interaction…" /></Field>
+          {followUpRequired && <div className="font-mono text-[11px] text-amber border border-amber/40 bg-amber-dim/40 px-3 py-2">A follow-up task will be created and assigned to you.</div>}
+        </fieldset>}
+        {form === 'task' && <fieldset disabled={saving} className="space-y-4">
+          <Field label="Due Date"><Input type="date" value={taskDraft.dueDate} onChange={event => setTaskDraft({ ...taskDraft, dueDate: event.target.value })} required /></Field>
+          <Field label="Priority"><Select value={taskDraft.priority} onChange={event => setTaskDraft({ ...taskDraft, priority: event.target.value })}><option>Low</option><option>Med</option><option>High</option></Select></Field>
+          <Field label="Notes"><Textarea rows={4} value={taskDraft.notes} onChange={event => setTaskDraft({ ...taskDraft, notes: event.target.value })} required maxLength={2000} placeholder="What needs to be followed up?" /></Field>
+        </fieldset>}
+        {saveError && <p role="alert" className="text-sm text-danger">{saveError}</p>}
+        <div className="flex justify-end gap-2"><Button type="button" onClick={() => setForm(null)} disabled={saving}>Cancel</Button><Button type="submit" variant="primary" disabled={saving || (form === 'goal' && !isValidGoal(goalDraft)) || (form === 'interaction' && !isValidInteraction(interactionDraft, goalMode, discussionGoal, linkedGoal, updatedAmount)) || (form === 'task' && !isValidTask(taskDraft))}>{saving ? 'Saving…' : form === 'goal' ? 'Create Goal' : form === 'interaction' ? 'Log Interaction' : 'Create Task'}</Button></div>
+      </form>
+    </Modal>}
+  </>
+}
+
+function ComplaintStageFlow({ status, compact = false }: { status: string; compact?: boolean }) {
+  const tone = status === 'Open' ? 'danger' : status === 'Investigating' ? 'amber' : status === 'Resolved' ? 'signal' : 'neutral'
+  const activeIndex = COMPLAINT_STATUSES.indexOf(status)
+  return <div aria-label={`Complaint stage: ${status}`} className={`flex flex-wrap items-center gap-1.5 font-mono ${compact ? 'text-[9px]' : 'text-[10px]'} uppercase tracking-[0.08em]`}>
+    <span className="text-fg-faint">Complaint stage</span>
+    {COMPLAINT_STATUSES.map((stage, index) => <span key={stage} className="flex items-center gap-1.5">
+      {index > 0 && <span aria-hidden="true" className="text-fg-faint">›</span>}
+      {stage === status ? <Badge tone={tone} dot>{stage}</Badge> : <span className={index < activeIndex ? 'text-fg-dim' : 'text-fg-faint'}>{stage}</span>}
+    </span>)}
+  </div>
+}
+
+function ComplaintLifecycleControls({ interaction, canUpdate, busy, error, onRequest }: {
+  interaction: Pick<InteractionRecord, 'interactionId' | 'complaintStatus'>
+  canUpdate: boolean
+  busy: boolean
+  error: string
+  onRequest: (change: ComplaintChange) => void
+}) {
+  const status = interaction.complaintStatus ?? 'Open'
+  const nextStatus = nextComplaintStatus(status)
+  const nextAction = status === 'Open' ? 'Start Investigation' : status === 'Investigating' ? 'Mark as Resolved' : status === 'Resolved' ? 'Mark as Closed' : null
+  return <section className="space-y-3 border border-line-soft px-4 py-3">
+    <ComplaintStageFlow status={status} />
+    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    {canUpdate && (nextStatus || status === 'Resolved') && <div className="flex justify-end gap-2">
+      {status === 'Resolved' && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRequest({ interactionId: interaction.interactionId, nextStatus: 'Investigating', resume: true })}>Resume Investigation</Button>}
+      {nextStatus && nextAction && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRequest({ interactionId: interaction.interactionId, nextStatus, resume: false })}>{nextAction} →</Button>}
+    </div>}
+  </section>
+}
+
+function WorkspaceList({ loading, error, empty, onRetry, children }: { loading: boolean; error: string; empty: string; onRetry: () => void; children: React.ReactNode }) {
+  if (loading) return <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
+  if (error) return <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{error}</p><Button size="sm" onClick={onRetry}>Retry</Button></div>
+  return <div className="p-4">{Children.count(children) ? children : <p className="text-xs text-fg-faint">{empty}</p>}</div>
+}
+
+function defaultTaskDate() {
+  const date = new Date()
+  date.setDate(date.getDate() + 2)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+type GoalDraft = { goalType: string; goalName: string; currentAmount: string; targetAmount: string; targetDate: string; accountId: string }
+type InteractionDraft = { type: string; channel: string; outcome: string; notes: string }
+type TaskDraft = { dueDate: string; priority: string; notes: string }
+
+function initialGoalDraft(): GoalDraft {
+  const target = new Date()
+  target.setDate(target.getDate() + 730)
+  return { goalType: 'Property', goalName: '', currentAmount: '0', targetAmount: '', targetDate: target.toISOString().slice(0, 10), accountId: '' }
+}
+
+function initialInteractionDraft(): InteractionDraft {
+  return { type: 'General Enquiry', channel: 'Phone', outcome: 'Follow-up Required', notes: '' }
+}
+
+function initialTaskDraft(): TaskDraft {
+  return { dueDate: defaultTaskDate(), priority: 'Med', notes: '' }
+}
+
+function createIdempotencyKeys() {
+  return { goal: crypto.randomUUID(), interaction: crypto.randomUUID(), task: crypto.randomUUID() }
+}
+
+function goalPayload(goal: GoalDraft) {
+  return {
+    goalType: goal.goalType, goalName: goal.goalName.trim(), currentAmount: goal.currentAmount,
+    targetAmount: goal.targetAmount, targetDate: goal.targetDate, accountId: goal.accountId || null,
+  }
+}
+
+function isValidGoal(goal: GoalDraft) {
+  return Boolean(goal.goalName.trim() && Number.isFinite(Number(goal.currentAmount)) && Number(goal.currentAmount) >= 0
+    && Number.isFinite(Number(goal.targetAmount)) && Number(goal.targetAmount) > 0 && goal.targetDate)
+}
+
+function isValidInteraction(interaction: InteractionDraft, goalMode: 'existing' | 'new', goal: GoalDraft, linkedGoal?: GoalRecord, updatedAmount = '') {
+  if (!interaction.notes.trim()) return false
+  if (interaction.type !== 'Goal Discussion') return true
+  return goalMode === 'existing'
+    ? Boolean(linkedGoal) && (!updatedAmount.trim() || (Number.isFinite(Number(updatedAmount)) && Number(updatedAmount) >= 0))
+    : isValidGoal(goal)
+}
+
+function isValidTask(task: TaskDraft) {
+  return Boolean(task.dueDate && task.notes.trim() && ['Low', 'Med', 'High'].includes(task.priority))
+}
+
+function goalProgressPercent(currentAmount: string, targetAmount: string) {
+  const current = Number(currentAmount)
+  const target = Number(targetAmount)
+  return Math.min(100, Math.max(0, target > 0 ? current / target * 100 : 0)).toFixed(0)
+}
+
+function Status({ status }: { status: ClientSummary['status'] }) {
+  return <Badge tone={status === 'Active' ? 'signal' : 'neutral'}>{status}</Badge>
+}
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return <div role="alert" className="p-5 space-y-3"><p className="text-sm text-danger">{message}</p><Button onClick={onRetry}>Retry</Button></div>
+}
+function dateText(value: string) {
+  // A birth date is a calendar day, not a timestamp in the viewer's timezone.
+  return new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientId: string; agent: Agent; api: typeof clientApi; onBack: () => void; onRetry: () => void; backLabel: string }) {
+  const load = useCallback((signal: AbortSignal) => api.getClient(clientId, { signal }), [api, clientId])
+  const { data: client, error, loading } = useClientResource<ClientProfile>(load)
+  const [showDetails, setShowDetails] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [deactivating, setDeactivating] = useState(false)
+  // Hidden for other roles and states; the API enforces the same rules.
+  const canEdit = canManageClient(agent, client)
+  useEffect(() => {
+    if (!showDetails) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowDetails(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showDetails])
+  const initials = client?.fullName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase()
+
+  return <div className="enter min-w-0 space-y-4">
+    <button onClick={onBack} className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← {backLabel}</button>
+    {loading && <p role="status" className="p-5 text-fg-dim">Loading client profile…</p>}
+    {error && <LoadError message={error} onRetry={onRetry} />}
+    {client && editing && <EditClientForm client={client} api={api} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRetry() }} />}
+    {client && !editing && <>
+      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button>{canEdit && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Edit</Button>}{canEdit && <Button size="sm" variant="danger" onClick={() => setDeactivating(true)}>Deactivate</Button>}</div>}>
+        <div className="p-5">
+          <div className="flex items-start gap-4">
+            <div className="w-16 h-16 shrink-0 border border-line bg-panel-2 flex items-center justify-center font-mono text-xl font-semibold text-signal">{initials}</div>
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h1 className="text-2xl font-mono font-semibold text-fg break-words">{client.fullName}</h1>
+                  <div className="font-mono text-[11px] text-fg-dim mt-1">{agent.role === 'agent' ? `Relationship agent: ${agent.name}` : `Assigned agent: ${client.assignedAgentId}`} · onboarded {dateText(client.createdAt)}</div>
+                </div>
+                {/* Sits on the right of the header; contents are left-aligned within it */}
+                <div className="flex flex-col items-start gap-1.5">
+                  <div className="flex flex-wrap gap-2"><Status status={client.status} /><Badge tone={client.verificationStatus === 'Verified' ? 'signal' : client.verificationStatus === 'Rejected' ? 'danger' : 'amber'}>{client.verificationStatus}</Badge></div>
+                  <span className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-fg-faint">Churn Risk · Not available yet</span>
+                </div>
+              </div>
+              {client.status === 'Deactivated' && client.deactivationReason && <p className="mt-2 text-xs text-fg-dim break-words whitespace-pre-line"><span className="font-mono uppercase tracking-[0.12em] text-fg-faint">Deactivation reason · </span>{client.deactivationReason}</p>}
+            </div>
+          </div>
+          <div className="mt-4"><Details client={client} personalOnly /></div>
+        </div>
+      </Panel>
+      {/* Client records stay owned by their respective services. */}
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <ClientWorkspace clientId={client.clientId} canCreate={agent.role === 'agent' && client.status === 'Active'} />
+        <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
+        {['Transactions', 'Case Summary'].map(title => <Placeholder key={title} title={title} />)}
+      </div>
+      {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
+        explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}
+        onConfirm={reason => api.deactivateClient(client.clientId, reason)}
+        onDone={() => { setDeactivating(false); onRetry() }} onClose={() => setDeactivating(false)} />}
+      {showDetails && <Modal title={`Client Details · ${client.fullName}`} onClose={() => setShowDetails(false)} wide centered viewport>
+        <Details client={client} />
+        <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setShowDetails(false)}>Close</Button>{canEdit && <Button variant="primary" onClick={() => { setShowDetails(false); setEditing(true) }}>Edit</Button>}</div>
+      </Modal>}
+    </>}
+  </div>
+}
+
+type DetailField = { key: keyof ClientProfile; label: string; date?: boolean; wide?: boolean }
+const SECTIONS: { title: string; fields: DetailField[] }[] = [
+  { title: 'Personal Details', fields: [
+    { key: 'fullName', label: 'Full Name', wide: true }, { key: 'lastName', label: 'Last Name' }, { key: 'firstName', label: 'First Name' },
+    { key: 'dateOfBirth', label: 'Date of Birth', date: true }, { key: 'gender', label: 'Gender' }, { key: 'countryOfBirth', label: 'Country of Birth' }, { key: 'nationality', label: 'Nationality' }
+  ] },
+  { title: 'Contact Information', fields: [{ key: 'email', label: 'Email Address' }, { key: 'phoneNumber', label: 'Mobile Number' }] },
+  { title: 'Residential Address', fields: [{ key: 'address', label: 'Address', wide: true }, { key: 'city', label: 'City' }, { key: 'state', label: 'State' }, { key: 'country', label: 'Country' }, { key: 'postalCode', label: 'Postal Code' }] },
+  { title: 'Employment & Income Information', fields: [{ key: 'employmentStatus', label: 'Employment Status' }, { key: 'occupation', label: 'Occupation' }, { key: 'employerName', label: 'Employer Name' }, { key: 'sourceOfIncome', label: 'Source of Income' }, { key: 'annualIncomeBracket', label: 'Annual Income Bracket' }] },
+  { title: 'Identity Document', fields: [{ key: 'identityType', label: 'Document Type' }, { key: 'identityNumber', label: 'NRIC / Passport Number' }] }
+]
+
+function Details({ client, personalOnly = false }: { client: ClientProfile; personalOnly?: boolean }) {
+  function display(field: DetailField) {
+    const value = client[field.key]
+    if (!value) return '—'
+    if (field.date) return dateText(value)
+    return value
+  }
+  return <div className="space-y-4">
+    {SECTIONS.filter(section => !personalOnly || section.title === 'Personal Details').map(section => <section key={section.title} className="border border-line-soft">
+      <h4 className="border-b border-line-soft bg-panel-2 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint">{section.title}</h4>
+      <div className="grid sm:grid-cols-2 gap-x-8 px-4 py-1">
+        {section.fields.map(field => <div key={field.key} className={field.wide ? 'sm:col-span-2 break-words' : 'min-w-0 break-words'}><KeyVal k={field.label} v={display(field)} mono={false} /></div>)}
+        {section.title === 'Identity Document' && client.identityType === 'Passport' && ['Country of Issue', 'Date of Issue', 'Expiry Date'].map(label => <KeyVal key={label} k={label} v="Not available yet" />)}
+      </div>
+    </section>)}
+  </div>
+}

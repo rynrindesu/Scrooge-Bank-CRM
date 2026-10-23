@@ -1,0 +1,722 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  crm-compute. ECR repositories, ECS cluster on EC2 (2x t3.medium,
+  ECS-optimised AL2023), capacity provider, ALB with HTTPS listener, one target
+  group per service and routing table, WAF web ACL on the ALB,
+  app security groups and database access. Deploy with --role-arn crm-cfn-deploy and CAPABILITY_NAMED_IAM.
+
+Parameters:
+  CertificateExport:
+    Type: String
+    Default: crm-security-AlbCertificateArn
+    Description: Export name of the ALB certificate ARN (api.itsag3t1.com) from crm-security.
+  HostedZoneExport:
+    Type: String
+    Default: crm-security-HostedZoneId
+    Description: Export name of the itsag3t1.com hosted zone ID from crm-security. Leave empty to skip the DNS record.
+  ApiDomainName:
+    Type: String
+    Default: api.itsag3t1.com
+  InstanceType:
+    Type: String
+    Default: t3.medium
+    AllowedValues: [t3.medium]
+  EcsAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ecs/optimized-ami/amazon-linux-2023/recommended/image_id
+    Description: ECS-optimised AL2023 AMI, resolved from the public SSM parameter on each deploy.
+  MinHosts:
+    Type: Number
+    Default: 2
+  MaxHosts:
+    Type: Number
+    Default: 3
+  ImagesToKeep:
+    Type: Number
+    Default: 10
+    Description: Images kept per ECR repository; older ones expire.
+
+Conditions:
+  CreateDnsRecord: !Not [!Equals [!Ref HostedZoneExport, '']]
+
+Resources:
+  # ---------------------------------------------------------------- ECR
+  UserServiceRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: user-service
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      EncryptionConfiguration: { EncryptionType: AES256 }
+      LifecyclePolicy:
+        LifecyclePolicyText: !Sub '{"rules":[{"rulePriority":1,"description":"Keep last ${ImagesToKeep} images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":${ImagesToKeep}},"action":{"type":"expire"}}]}'
+
+  ClientServiceRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: client-service
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      EncryptionConfiguration: { EncryptionType: AES256 }
+      LifecyclePolicy:
+        LifecyclePolicyText: !Sub '{"rules":[{"rulePriority":1,"description":"Keep last ${ImagesToKeep} images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":${ImagesToKeep}},"action":{"type":"expire"}}]}'
+
+  TransactionServiceRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: transaction-service
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      EncryptionConfiguration: { EncryptionType: AES256 }
+      LifecyclePolicy:
+        LifecyclePolicyText: !Sub '{"rules":[{"rulePriority":1,"description":"Keep last ${ImagesToKeep} images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":${ImagesToKeep}},"action":{"type":"expire"}}]}'
+
+  ScoringServiceRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: scoring-service
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      EncryptionConfiguration: { EncryptionType: AES256 }
+      LifecyclePolicy:
+        LifecyclePolicyText: !Sub '{"rules":[{"rulePriority":1,"description":"Keep last ${ImagesToKeep} images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":${ImagesToKeep}},"action":{"type":"expire"}}]}'
+
+  InteractionServiceRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: interaction-service
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      EncryptionConfiguration: { EncryptionType: AES256 }
+      LifecyclePolicy:
+        LifecyclePolicyText: !Sub '{"rules":[{"rulePriority":1,"description":"Keep last ${ImagesToKeep} images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":${ImagesToKeep}},"action":{"type":"expire"}}]}'
+
+  DocumentsServiceRepository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: documents-service
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      EncryptionConfiguration: { EncryptionType: AES256 }
+      LifecyclePolicy:
+        LifecyclePolicyText: !Sub '{"rules":[{"rulePriority":1,"description":"Keep last ${ImagesToKeep} images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":${ImagesToKeep}},"action":{"type":"expire"}}]}'
+
+  # ---------------------------------------------------------------- Security groups
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: crm-compute ALB - HTTPS and HTTP (redirect) from the internet
+      VpcId: !ImportValue crm-network-VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: HTTP redirect to HTTPS }
+      Tags:
+        - { Key: Name, Value: crm-alb-sg }
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: crm-compute ECS hosts - dynamic container ports from the ALB only
+      VpcId: !ImportValue crm-network-VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 32768
+          ToPort: 65535
+          SourceSecurityGroupId: !Ref AlbSecurityGroup
+          Description: Bridge-mode dynamic host ports from the ALB
+      Tags:
+        - { Key: Name, Value: crm-app-sg }
+
+  # Database SG (crm-database) has no inbound rules; compute adds its own.
+  AppToDatabaseIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !ImportValue crm-database-DbSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref AppSecurityGroup
+      Description: PostgreSQL from ECS hosts (crm-compute)
+
+  # ---------------------------------------------------------------- IAM (boundary on every role, no names)
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: ECS container instance role for crm-compute hosts
+      PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  # Shared task execution role: pull from ECR and write container logs.
+  # Services fetch DB secrets at runtime with their own task role (crm-<service> stack).
+  TaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Shared ECS task execution role (image pull, logs) for crm services
+      PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  # ---------------------------------------------------------------- ECS cluster and hosts
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: crm-cluster
+      ClusterSettings:
+        - { Name: containerInsights, Value: disabled }
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref EcsAmiId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile: { Arn: !GetAtt InstanceProfile.Arn }
+        SecurityGroupIds: [!Ref AppSecurityGroup]
+        MetadataOptions:
+          HttpTokens: required
+          HttpPutResponseHopLimit: 1   # bridged containers cannot reach the instance role
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 30
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        TagSpecifications:
+          - ResourceType: volume
+            Tags:
+              - { Key: Name, Value: crm-ecs-host }
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            cat >> /etc/ecs/ecs.config <<EOF
+            ECS_CLUSTER=${Cluster}
+            ECS_ENABLE_TASK_IAM_ROLE=true
+            EOF
+
+  AutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 1
+        MaxBatchSize: 1
+        PauseTime: PT5M
+    Properties:
+      MinSize: !Ref MinHosts
+      MaxSize: !Ref MaxHosts
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      VPCZoneIdentifier:
+        - !ImportValue crm-network-PrivateSubnetA
+        - !ImportValue crm-network-PrivateSubnetB
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 120
+      Tags:
+        - { Key: Name, Value: crm-ecs-host, PropagateAtLaunch: true }
+        - { Key: AmazonECSManaged, Value: '', PropagateAtLaunch: true }
+
+  CapacityProvider:
+    Type: AWS::ECS::CapacityProvider
+    Properties:
+      Name: crm-ec2-capacity
+      AutoScalingGroupProvider:
+        AutoScalingGroupArn: !Ref AutoScalingGroup
+        ManagedDraining: ENABLED
+        ManagedTerminationProtection: DISABLED
+        ManagedScaling:
+          Status: ENABLED
+          TargetCapacity: 100
+
+  ClusterCapacityProviders:
+    Type: AWS::ECS::ClusterCapacityProviderAssociations
+    Properties:
+      Cluster: !Ref Cluster
+      CapacityProviders: [!Ref CapacityProvider]
+      DefaultCapacityProviderStrategy:
+        - { CapacityProvider: !Ref CapacityProvider, Weight: 1, Base: 0 }
+
+  # ---------------------------------------------------------------- Load balancer
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: crm-alb
+      Type: application
+      Scheme: internet-facing
+      IpAddressType: ipv4
+      Subnets:
+        - !ImportValue crm-network-PublicSubnetA
+        - !ImportValue crm-network-PublicSubnetB
+      SecurityGroups: [!Ref AlbSecurityGroup]
+      LoadBalancerAttributes:
+        - { Key: routing.http.drop_invalid_header_fields.enabled, Value: 'true' }
+        - { Key: idle_timeout.timeout_seconds, Value: '60' }
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig: { Protocol: HTTPS, Port: '443', StatusCode: HTTP_301 }
+
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 443
+      Protocol: HTTPS
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates:
+        - CertificateArn:
+            Fn::ImportValue: !Ref CertificateExport
+      DefaultActions:
+        - Type: fixed-response
+          FixedResponseConfig:
+            StatusCode: '404'
+            ContentType: application/json
+            MessageBody: '{"error":{"code":"NOT_FOUND","message":"The requested resource was not found."}}'
+
+  ApiDnsRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: CreateDnsRecord
+    Properties:
+      HostedZoneId:
+        Fn::ImportValue: !Ref HostedZoneExport
+      Name: !Ref ApiDomainName
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt LoadBalancer.DNSName
+        HostedZoneId: !GetAtt LoadBalancer.CanonicalHostedZoneID
+        EvaluateTargetHealth: false
+
+  # ---------------------------------------------------------------- WAF on the ALB
+  # Service-to-service calls leave through the NAT gateways and come back through
+  # this ALB, so the NAT IPs are allowed first. Otherwise the rate limit and the
+  # managed rules would also apply to internal traffic such as scoring runs.
+  InternalIpSet:
+    Type: AWS::WAFv2::IPSet
+    Properties:
+      Name: crm-internal-nat-ips
+      Description: crm-network NAT gateway public IPs - internal service-to-service traffic
+      Scope: REGIONAL
+      IPAddressVersion: IPV4
+      Addresses:
+        - !Join ['', [!ImportValue crm-network-NatEipA, '/32']]
+        - !Join ['', [!ImportValue crm-network-NatEipB, '/32']]
+
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: crm-api-waf
+      Description: crm-compute ALB - api.itsag3t1.com
+      Scope: REGIONAL
+      DefaultAction: { Allow: {} }
+      VisibilityConfig:
+        SampledRequestsEnabled: true
+        CloudWatchMetricsEnabled: true
+        MetricName: crm-api-waf
+      Rules:
+        - Name: allow-internal-nat
+          Priority: 0
+          Action: { Allow: {} }
+          Statement:
+            IPSetReferenceStatement:
+              Arn: !GetAtt InternalIpSet.Arn
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: allow-internal-nat
+        - Name: aws-ip-reputation
+          Priority: 1
+          OverrideAction: { None: {} }
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesAmazonIpReputationList
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: aws-ip-reputation
+        - Name: rate-limit-per-ip
+          Priority: 2
+          Action: { Block: {} }
+          Statement:
+            RateBasedStatement:
+              Limit: 2000            # requests per IP per 5 minutes
+              AggregateKeyType: IP
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: rate-limit-per-ip
+        - Name: aws-common
+          Priority: 3
+          OverrideAction: { None: {} }
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+              RuleActionOverrides:
+                # Identity-document uploads exceed the 8 KB body limit; count instead of block.
+                - Name: SizeRestrictions_BODY
+                  ActionToUse: { Count: {} }
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: aws-common
+        - Name: aws-known-bad-inputs
+          Priority: 4
+          OverrideAction: { None: {} }
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesKnownBadInputsRuleSet
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: aws-known-bad-inputs
+
+  WebAclAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      ResourceArn: !Ref LoadBalancer
+      WebACLArn: !GetAtt WebAcl.Arn
+
+  # ---------------------------------------------------------------- Target groups (one per service)
+  # Bridge networking: ECS registers each container's dynamic host port. Port 3000 is a placeholder.
+  UserServiceTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !ImportValue crm-network-VpcId
+      TargetType: instance
+      Protocol: HTTP
+      Port: 3000
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '30' }
+      Tags:
+        - { Key: Name, Value: crm-user-service }
+
+  ClientServiceTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !ImportValue crm-network-VpcId
+      TargetType: instance
+      Protocol: HTTP
+      Port: 3000
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '30' }
+      Tags:
+        - { Key: Name, Value: crm-client-service }
+
+  TransactionServiceTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !ImportValue crm-network-VpcId
+      TargetType: instance
+      Protocol: HTTP
+      Port: 3000
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '30' }
+      Tags:
+        - { Key: Name, Value: crm-transaction-service }
+
+  ScoringServiceTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !ImportValue crm-network-VpcId
+      TargetType: instance
+      Protocol: HTTP
+      Port: 3000
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '30' }
+      Tags:
+        - { Key: Name, Value: crm-scoring-service }
+
+  InteractionServiceTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !ImportValue crm-network-VpcId
+      TargetType: instance
+      Protocol: HTTP
+      Port: 3000
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '30' }
+      Tags:
+        - { Key: Name, Value: crm-interaction-service }
+
+  DocumentsServiceTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !ImportValue crm-network-VpcId
+      TargetType: instance
+      Protocol: HTTP
+      Port: 3000
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '30' }
+      Tags:
+        - { Key: Name, Value: crm-documents-service }
+
+  # ---------------------------------------------------------------- Routing
+  RouteTransaction10:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 10
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /api/clients/*/transactions*
+              - /api/accounts/*/transactions*
+      Actions:
+        - { Type: forward, TargetGroupArn: !Ref TransactionServiceTargetGroup }
+
+  # ALB allows at most 6 wildcards per rule, so priority 10 is split like 30/31.
+  RouteTransaction11:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 11
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /api/transactions*
+              - /api/admin/transactions*
+              - /api/admin/ingestion-batches*
+      Actions:
+        - { Type: forward, TargetGroupArn: !Ref TransactionServiceTargetGroup }
+
+  RouteScoring20:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 20
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /api/clients/*/churn-score*
+              - /api/scoring/*
+              - /api/agents/*/churn-scores*
+              - /api/admin/churn-scores*
+      Actions:
+        - { Type: forward, TargetGroupArn: !Ref ScoringServiceTargetGroup }
+
+  RouteInteraction30:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 30
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /api/clients/*/interactions*
+              - /api/clients/*/goals*
+              - /api/clients/*/tasks*
+              - /api/tasks/*/status
+              - /api/clients/*/snapshot
+              - /api/clients/*/case-summary
+      Actions:
+        - { Type: forward, TargetGroupArn: !Ref InteractionServiceTargetGroup }
+
+  RouteInteraction31:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 31
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /api/interactions*
+              - /api/tasks*
+              - /api/goals*
+              - /api/agents/*/tasks*
+              - /api/admin/interactions*
+      Actions:
+        - { Type: forward, TargetGroupArn: !Ref InteractionServiceTargetGroup }
+
+  RouteDocuments40:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 40
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /api/onboarding/*
+      Actions:
+        - { Type: forward, TargetGroupArn: !Ref DocumentsServiceTargetGroup }
+
+  RouteUser50:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 50
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /api/users*
+              - /api/auth/*
+      Actions:
+        - { Type: forward, TargetGroupArn: !Ref UserServiceTargetGroup }
+
+  RouteClient100:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 100
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
+              - /api/clients*
+              - /api/accounts*
+              - /api/agents/*/clients*
+              - /api/admin/clients*
+      Actions:
+        - { Type: forward, TargetGroupArn: !Ref ClientServiceTargetGroup }
+
+Outputs:
+  ClusterName:
+    Value: !Ref Cluster
+    Export: { Name: !Sub '${AWS::StackName}-ClusterName' }
+  ClusterArn:
+    Value: !GetAtt Cluster.Arn
+    Export: { Name: !Sub '${AWS::StackName}-ClusterArn' }
+  CapacityProviderName:
+    Value: !Ref CapacityProvider
+    Export: { Name: !Sub '${AWS::StackName}-CapacityProviderName' }
+  TaskExecutionRoleArn:
+    Value: !GetAtt TaskExecutionRole.Arn
+    Export: { Name: !Sub '${AWS::StackName}-TaskExecutionRoleArn' }
+  AppSecurityGroupId:
+    Value: !Ref AppSecurityGroup
+    Export: { Name: !Sub '${AWS::StackName}-AppSecurityGroupId' }
+  AlbSecurityGroupId:
+    Value: !Ref AlbSecurityGroup
+    Export: { Name: !Sub '${AWS::StackName}-AlbSecurityGroupId' }
+  AlbArn:
+    Value: !Ref LoadBalancer
+    Export: { Name: !Sub '${AWS::StackName}-AlbArn' }
+  AlbDnsName:
+    Value: !GetAtt LoadBalancer.DNSName
+    Export: { Name: !Sub '${AWS::StackName}-AlbDnsName' }
+  AlbHostedZoneId:
+    Value: !GetAtt LoadBalancer.CanonicalHostedZoneID
+    Export: { Name: !Sub '${AWS::StackName}-AlbHostedZoneId' }
+  HttpsListenerArn:
+    Value: !Ref HttpsListener
+    Export: { Name: !Sub '${AWS::StackName}-HttpsListenerArn' }
+  WebAclArn:
+    Value: !GetAtt WebAcl.Arn
+    Export: { Name: !Sub '${AWS::StackName}-WebAclArn' }
+  ApiUrl:
+    Description: Base URL for <NAME>_SERVICE_URL variables (STD-S2S-01)
+    Value: !Sub 'https://${ApiDomainName}'
+    Export: { Name: !Sub '${AWS::StackName}-ApiUrl' }
+
+  UserServiceTargetGroupArn:
+    Value: !Ref UserServiceTargetGroup
+    Export: { Name: !Sub '${AWS::StackName}-UserServiceTargetGroupArn' }
+  ClientServiceTargetGroupArn:
+    Value: !Ref ClientServiceTargetGroup
+    Export: { Name: !Sub '${AWS::StackName}-ClientServiceTargetGroupArn' }
+  TransactionServiceTargetGroupArn:
+    Value: !Ref TransactionServiceTargetGroup
+    Export: { Name: !Sub '${AWS::StackName}-TransactionServiceTargetGroupArn' }
+  ScoringServiceTargetGroupArn:
+    Value: !Ref ScoringServiceTargetGroup
+    Export: { Name: !Sub '${AWS::StackName}-ScoringServiceTargetGroupArn' }
+  InteractionServiceTargetGroupArn:
+    Value: !Ref InteractionServiceTargetGroup
+    Export: { Name: !Sub '${AWS::StackName}-InteractionServiceTargetGroupArn' }
+  DocumentsServiceTargetGroupArn:
+    Value: !Ref DocumentsServiceTargetGroup
+    Export: { Name: !Sub '${AWS::StackName}-DocumentsServiceTargetGroupArn' }
+
+  UserServiceRepositoryUri:
+    Value: !GetAtt UserServiceRepository.RepositoryUri
+    Export: { Name: !Sub '${AWS::StackName}-UserServiceRepositoryUri' }
+  ClientServiceRepositoryUri:
+    Value: !GetAtt ClientServiceRepository.RepositoryUri
+    Export: { Name: !Sub '${AWS::StackName}-ClientServiceRepositoryUri' }
+  TransactionServiceRepositoryUri:
+    Value: !GetAtt TransactionServiceRepository.RepositoryUri
+    Export: { Name: !Sub '${AWS::StackName}-TransactionServiceRepositoryUri' }
+  ScoringServiceRepositoryUri:
+    Value: !GetAtt ScoringServiceRepository.RepositoryUri
+    Export: { Name: !Sub '${AWS::StackName}-ScoringServiceRepositoryUri' }
+  InteractionServiceRepositoryUri:
+    Value: !GetAtt InteractionServiceRepository.RepositoryUri
+    Export: { Name: !Sub '${AWS::StackName}-InteractionServiceRepositoryUri' }
+  DocumentsServiceRepositoryUri:
+    Value: !GetAtt DocumentsServiceRepository.RepositoryUri
+    Export: { Name: !Sub '${AWS::StackName}-DocumentsServiceRepositoryUri' }

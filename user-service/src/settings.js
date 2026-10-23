@@ -18,6 +18,7 @@ function settings() {
     throw new Error('Production requires DB_SSL=true and DB_SSL_CA');
   return { region: c.region, poolId: requireEnv('COGNITO_USER_POOL_ID'), clientId,
     domain: domain.origin, callback, logout, port: c.port, host: process.env.HOST || '0.0.0.0',
+    trustedProxyCidrs: (process.env.TRUST_PROXY_CIDRS || '').split(',').map(x => x.trim()).filter(Boolean),
     recoveryQueueUrl: process.env.RECOVERY_AUDIT_QUEUE_URL || '' };
 }
 module.exports = { settings };
