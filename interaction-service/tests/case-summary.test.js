@@ -73,6 +73,7 @@ before(async () => {
 
 after(async () => {
   await new Promise(resolve => server.close(resolve));
+  await pool.query('TRUNCATE client_insight, task, interaction, client_goal, idempotency_key RESTART IDENTITY CASCADE');
   await shared.closePool();
 });
 
