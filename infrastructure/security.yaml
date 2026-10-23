@@ -87,7 +87,6 @@ Resources:
   # The stack will pause here until you update the name servers on the domain.
   AlbCertificate:
     Type: AWS::CertificateManager::Certificate
-    DependsOn: HostedZone
     Properties:
       DomainName: !Sub 'api.${DomainName}'
       ValidationMethod: DNS
