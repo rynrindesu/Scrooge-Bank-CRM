@@ -15,6 +15,8 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   const batches = createIngestionBatchRoutes({ db });
   const { createTransactionRoutes } = require('./routes/transactions');
   const transactions = createTransactionRoutes({ db, ...(clientAccess && { clientAccess }) });
+  const { createAccountSummaryRoutes } = require('./routes/account-summaries');
+  const accountSummaries = createAccountSummaryRoutes({ db });
   // A signed-in Agent or an internal service. Admins have no per-client access, so they are refused.
   const agentOrService = (req, res, next) => {
     if (req.caller && req.caller.type === 'service') return next();
@@ -27,8 +29,12 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   app.get('/health', shared.health());
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
-    // Routes that accept service tokens: the client snapshot reads a client's transactions.
-    serviceRoutes: [{ method: 'GET', path: '/api/clients/:clientId/transactions' }],
+    // Routes that accept service tokens: the client snapshot reads a client's transactions, and
+    // client-service asks for account totals to work out balances.
+    serviceRoutes: [
+      { method: 'GET', path: '/api/clients/:clientId/transactions' },
+      { method: 'POST', path: '/api/transactions/account-summaries' },
+    ],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive }),
   }));
@@ -41,6 +47,8 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   app.get('/api/clients/:clientId/transactions/summary', shared.requireRole('Agent'), shared.asyncHandler(transactions.summary));
   app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent'), shared.asyncHandler(transactions.accountList));
   app.get('/api/transactions/:transactionId', shared.requireRole('Agent'), shared.asyncHandler(transactions.detail));
+  // Internal: service tokens only. User tokens get 403.
+  app.post('/api/transactions/account-summaries', shared.requireService(), shared.asyncHandler(accountSummaries.summarise));
 
   app.use(shared.notFoundHandler());
   app.use(shared.errorHandler());
