@@ -788,6 +788,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
   const [deactivating, setDeactivating] = useState(false)
   // Hidden for other roles and states; the API enforces the same rules.
   const canEdit = canManageClient(agent, client)
+  const isAgent = agent.role === 'agent'
   useEffect(() => {
     if (!showDetails) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowDetails(false) }
@@ -824,13 +825,13 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
           <div className="mt-4"><Details client={client} personalOnly /></div>
         </div>
       </Panel>
-      {/* Client records stay owned by their respective services. */}
-      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <ClientWorkspace clientId={client.clientId} canCreate={agent.role === 'agent' && client.status === 'Active'} />
+      {/* Client workspace cards — agents only; admins see the header panel above only */}
+      {isAgent && <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <ClientWorkspace clientId={client.clientId} canCreate={client.status === 'Active'} />
         <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
         <SnapshotTransactionsCard clientId={client.clientId} />
         <CaseSummaryCard clientId={client.clientId} />
-      </div>
+      </div>}
       {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
         explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}
         onConfirm={reason => api.deactivateClient(client.clientId, reason)}
