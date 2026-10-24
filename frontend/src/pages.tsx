@@ -573,10 +573,26 @@ function TransactionsView({ accounts, initialAccountId = null, showClient = fals
 }
 
 /* Dashboard card shell — clickable, opens full detail */
+function DashCard({ title, count, tone = 'neutral', onClick, headerAction, children }: { title: string; count?: React.ReactNode; tone?: Tone; onClick: () => void; headerAction?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <button onClick={onClick} className="group text-left bg-panel border border-line hover:border-fg-dim transition-colors flex flex-col cursor-pointer">
+      <header className="flex items-center justify-between gap-3 px-4 h-10 border-b border-line">
+        <h2 className="font-mono text-[11px] tracking-[0.18em] uppercase text-fg-dim">{title}</h2>
+        <div className="flex items-center gap-2">
+          {headerAction}
+          {count !== undefined && <span className={`font-mono text-[11px] tnum ${TEXT[tone] ?? 'text-fg-dim'}`}>{count}</span>}
+          <span className="font-mono text-[11px] text-fg-faint group-hover:text-signal transition-colors">↗</span>
+        </div>
+      </header>
+      <div className="p-4 flex-1">{children}</div>
+    </button>
+  )
+}
+
 /* Full client detail — card-grid dashboard; each card expands to full view */
 type CardId = 'goals' | 'interactions' | 'tasks' | 'accounts' | 'txns' | 'summary'
 function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: readOnlyView = false, onViewChurnDetails, initialInteractionId = null }: { client: Client; onBack: () => void; backLabel?: string; readOnly?: boolean; onViewChurnDetails?: (clientId: string) => void; initialInteractionId?: string | null }) {
-  const { state, currentUser, log, updateClient, verifyClient, requestIdentityVerification, submitIdentityDocument, deleteClient, createAccount, closeAccount, logInteraction, completeTask, requestCaseSummary } = useStore()
+  const { state, currentUser, log, updateClient, verifyClient, requestIdentityVerification, submitIdentityDocument, deleteClient, createAccount, closeAccount, logInteraction, createTask, completeTask, requestCaseSummary } = useStore()
   const [verifying, setVerifying] = useState(false)
   const [submitDoc, setSubmitDoc] = useState<null | { docType: 'NRIC' | 'Passport'; fileName: string }>(null) // record the document the client sent in
   const isAdmin = currentUser?.role !== 'agent'
@@ -586,6 +602,8 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
   const [detailsMode, setDetailsMode] = useState<null | 'view' | 'edit'>(null)
   const [showAcct, setShowAcct] = useState(false)
   const [showLog, setShowLog] = useState(false)
+  const [showGoalCreate, setShowGoalCreate] = useState(false)
+  const [showTaskCreate, setShowTaskCreate] = useState(false)
   const [confirmDeleteClient, setConfirmDeleteClient] = useState(false)
   const [accountToClose, setAccountToClose] = useState<string | null>(null)
   const [closeReason, setCloseReason] = useState('')
@@ -722,9 +740,11 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
 
         {/* Client workspace cards */}
         {/* Read-only view (admin drill-down) shows the workspace cards without any edit controls */}
-        {!isAdmin && <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Goals */}
-          <DashCard title="Goals" count={goals.length} tone="violet" onClick={() => setOpen('goals')}>
+          <DashCard title="Goals" count={goals.length} tone="violet" onClick={() => setOpen('goals')} headerAction={canEdit ? (
+            <span role="button" tabIndex={0} aria-label="Create new goal" title="Create new goal" className="font-mono text-[15px] leading-none text-violet hover:text-fg cursor-pointer" onClick={(event) => { event.stopPropagation(); setShowGoalCreate(true) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setShowGoalCreate(true) } }}>+</span>
+          ) : undefined}>
             {goals.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No goals tracked</div> : (
               <div className="space-y-3">
                 {goals.slice(0, 2).map((g) => (
@@ -739,7 +759,9 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           </DashCard>
 
           {/* Interactions */}
-          <DashCard title="Interactions" count={interactions.length} tone="cyan" onClick={() => setOpen('interactions')}>
+          <DashCard title="Interactions" count={interactions.length} tone="cyan" onClick={() => setOpen('interactions')} headerAction={canEdit ? (
+            <span role="button" tabIndex={0} aria-label="Log interaction" title="Log interaction" className="font-mono text-[15px] leading-none text-cyan hover:text-fg cursor-pointer" onClick={(event) => { event.stopPropagation(); setShowLog(true) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setShowLog(true) } }}>+</span>
+          ) : undefined}>
             {interactions.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No interactions logged</div> : (
               <div className="space-y-2">
                 {interactions.slice(0, 2).map((i) => (
@@ -754,7 +776,9 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           </DashCard>
 
           {/* Tasks */}
-          <DashCard title="Tasks" count={`${openTasks.length} open`} tone={openTasks.some((t) => t.priority === 'High') ? 'danger' : 'signal'} onClick={() => setOpen('tasks')}>
+          <DashCard title="Tasks" count={`${openTasks.length} open`} tone={openTasks.some((t) => t.priority === 'High') ? 'danger' : 'signal'} onClick={() => setOpen('tasks')} headerAction={canEdit ? (
+            <span role="button" tabIndex={0} aria-label="Create task" title="Create task" className="font-mono text-[15px] leading-none text-signal hover:text-fg cursor-pointer" onClick={(event) => { event.stopPropagation(); setShowTaskCreate(true) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); setShowTaskCreate(true) } }}>+</span>
+          ) : undefined}>
             {tasks.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No tasks</div> : (
               <div className="space-y-2">
                 {(openTasks.length ? openTasks : tasks).slice(0, 2).map((t) => (
@@ -806,7 +830,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
               </div>
             )}
           </DashCard>
-        </div>}
+        </div>
 
       {detailsMode && (
         <ClientFullDetailsModal
@@ -904,7 +928,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           {!readOnly && <div className="flex justify-end mb-3"><Button size="sm" variant="primary" onClick={() => { setOpen(null); setShowLog(true) }}>+ Log Interaction</Button></div>}
           {interactions.length === 0 ? <Empty label="No interactions logged" /> : (
             <ul className="space-y-3">
-              {interactions.map((i) => <InteractionRow key={i.id} interaction={i} canManageComplaint={canEdit} highlighted={i.id === initialInteractionId} />)}
+              {interactions.map((i) => <InteractionRow key={i.id} interaction={i} highlighted={i.id === initialInteractionId} />)}
             </ul>
           )}
         </Modal>
@@ -920,6 +944,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
                     <div className="flex items-center gap-2 flex-wrap"><span className="font-mono text-[11px] text-fg-dim">{t.id}</span><Badge tone={pTone(t.priority)}>{t.priority}</Badge><Badge tone={t.source === 'system' ? 'violet' : 'cyan'}>{t.source}</Badge></div>
                     <div className="text-[13px] text-fg-dim mt-1">{t.notes}</div>
                     <div className="font-mono text-[10px] text-fg-faint mt-0.5">due {fmtDate(t.dueDate)}</div>
+                    {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} readOnly={readOnly} /></div>}
                   </div>
                   {t.status === 'Done'
                     ? <Badge tone="signal">Completed</Badge>
@@ -1036,6 +1061,8 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
         </Modal>
       )}
       {showLog && <Modal title={`Log Interaction · ${client.id}`} onClose={() => { setShowLog(false); setLogGoalId(null) }} wide centered><LogInteractionForm clients={[client]} presetGoalId={logGoalId} onSubmit={(d, goal) => { logInteraction(d, goal); setShowLog(false); setLogGoalId(null) }} /></Modal>}
+      {showGoalCreate && <Modal title={`Create Financial Goal · ${client.id}`} onClose={() => setShowGoalCreate(false)} wide centered><CreateGoalForm client={client} onSubmit={(goal) => { logInteraction({ clientId: client.id, type: 'Goal Discussion', channel: 'In-Person', outcome: 'Resolved', notes: `Recorded financial goal: ${goal.goalName}` }, goal); setShowGoalCreate(false) }} /></Modal>}
+      {showTaskCreate && <Modal title={`Create Task · ${client.id}`} onClose={() => setShowTaskCreate(false)} centered><CreateTaskForm onSubmit={(task) => { createTask({ ...task, clientId: client.id }); setShowTaskCreate(false) }} /></Modal>}
       {confirmDeleteClient && (
         <ConfirmDialog
           title="Deactivate Client"
@@ -1650,7 +1677,43 @@ function TaskRow({ task: t, readOnly = false, onViewClient }: { task: Task; read
   )
 }
 
-function InteractionRow({ interaction: i, showClient = false, onViewClient, canManageComplaint = false, highlighted = false }: { interaction: Interaction; showClient?: boolean; onViewClient?: (clientId: string) => void; canManageComplaint?: boolean; highlighted?: boolean }) {
+function ComplaintTaskLifecycle({ interactionId, readOnly = false }: { interactionId: string; readOnly?: boolean }) {
+  const { state, advanceComplaintStatus, resumeInvestigation } = useStore()
+  const [confirmAction, setConfirmAction] = useState<'advance' | 'resume' | null>(null)
+  const [toast, setToast] = useState('')
+  const interaction = state.interactions.find((item) => item.id === interactionId)
+  if (!interaction || interaction.type !== 'Complaint') return null
+  const status = interaction.complaintStatus ?? 'Open'
+  const nextStatus = COMPLAINT_STATUSES[COMPLAINT_STATUSES.indexOf(status) + 1]
+  const nextAction = COMPLAINT_NEXT_ACTION[status]
+  const isResuming = confirmAction === 'resume'
+  const targetStatus = isResuming ? 'Investigating' : nextStatus
+  const actionLabel = isResuming ? 'Resume Investigation' : nextAction
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-fg-faint">Complaint stage</span>
+        <Badge tone={complaintTone(status)} dot>{status}</Badge>
+        {!readOnly && nextStatus && nextAction && <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); setConfirmAction('advance') }}>{nextAction} →</Button>}
+        {!readOnly && status === 'Resolved' && <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); setConfirmAction('resume') }}>Resume Investigation</Button>}
+      </div>
+      {confirmAction && targetStatus && actionLabel && (
+        <ConfirmDialog
+          title={`${actionLabel} · ${interaction.id}`}
+          message={isResuming
+            ? <>Resume investigation from <strong>Resolved</strong> to <strong>Investigating</strong>? Its outcome will return to Follow-up Required. This change is regulator-facing and audited.</>
+            : <>Advance the complaint from <strong>{status}</strong> to <strong>{targetStatus}</strong>? This change is regulator-facing and audited.</>}
+          confirmLabel={actionLabel}
+          onClose={() => setConfirmAction(null)}
+          onConfirm={() => { const result = isResuming ? resumeInvestigation(interaction.id) : advanceComplaintStatus(interaction.id); setConfirmAction(null); if (result) setToast(`Complaint ${interaction.id} moved to ${result}.`) }}
+        />
+      )}
+      {toast && <Toast message={toast} onClose={() => setToast('')} />}
+    </>
+  )
+}
+
+function InteractionRow({ interaction: i, showClient = false, onViewClient, highlighted = false }: { interaction: Interaction; showClient?: boolean; onViewClient?: (clientId: string) => void; highlighted?: boolean }) {
   const { state } = useStore()
   const [expanded, setExpanded] = useState(false)
   const c = showClient ? state.clients.find((x) => x.id === i.clientId) : null
@@ -1695,19 +1758,15 @@ function InteractionRow({ interaction: i, showClient = false, onViewClient, canM
           {onViewClient && <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); onViewClient(i.clientId) }}>View Client →</Button>}
         </div>
       </li>
-      {expanded && <InteractionDetailModal interaction={i} canManageComplaint={canManageComplaint} onClose={() => setExpanded(false)} />}
+      {expanded && <InteractionDetailModal interaction={i} onClose={() => setExpanded(false)} />}
     </>
   )
 }
 
-function InteractionDetailModal({ interaction: i, canManageComplaint, onClose }: { interaction: Interaction; canManageComplaint: boolean; onClose: () => void }) {
-  const { state, advanceComplaintStatus } = useStore()
-  const [confirmStep, setConfirmStep] = useState(false)
-  const [toast, setToast] = useState('')
+function InteractionDetailModal({ interaction: i, onClose }: { interaction: Interaction; onClose: () => void }) {
+  const { state } = useStore()
   const complaintStatus = i.type === 'Complaint' ? i.complaintStatus ?? 'Open' : null
   const linkedGoal = i.goalId ? state.goals.find((g) => g.id === i.goalId) ?? null : null
-  const nextStatus = complaintStatus ? COMPLAINT_STATUSES[COMPLAINT_STATUSES.indexOf(complaintStatus) + 1] : undefined
-  const nextAction = complaintStatus ? COMPLAINT_NEXT_ACTION[complaintStatus] : null
   return (
     <>
       <Modal title={`${i.type} · ${i.id}`} onClose={onClose} wide centered viewport>
@@ -1738,26 +1797,11 @@ function InteractionDetailModal({ interaction: i, canManageComplaint, onClose }:
                   </React.Fragment>
                 ))}
               </div>
-              {canManageComplaint && nextAction && (
-                <div className="flex justify-end">
-                  <Button size="sm" onClick={() => setConfirmStep(true)}>{nextAction} →</Button>
-                </div>
-              )}
             </div>
           )}
           <div className="font-mono text-[10px] text-fg-faint">{i.id} · {fmtTime(i.createdAt)} · {userName(state.users, i.agentId)}</div>
         </div>
       </Modal>
-      {confirmStep && complaintStatus && nextStatus && (
-        <ConfirmDialog
-          title={`${nextAction} · ${i.id}`}
-          message={<>Move this complaint from <strong>{complaintStatus}</strong> to <strong>{nextStatus}</strong>? Complaint status changes are regulator-facing and recorded in the audit trail.</>}
-          confirmLabel={nextAction!}
-          onClose={() => setConfirmStep(false)}
-          onConfirm={() => { const next = advanceComplaintStatus(i.id); setConfirmStep(false); if (next) setToast(`Complaint ${i.id} moved to ${next}.`) }}
-        />
-      )}
-      {toast && <Toast message={toast} onClose={() => setToast('')} />}
     </>
   )
 }
@@ -1767,7 +1811,6 @@ const completionMessage = (taskId: string, r: TaskCompletionResult | null) => [
   `${taskId} marked as completed.`,
   r?.loggedInteractionId ? `Interaction ${r.loggedInteractionId} logged and linked.` : '',
   r?.cascadedInteractionId ? `Linked interaction ${r.cascadedInteractionId} auto-resolved.` : '',
-  r?.complaintNotCascaded ? `Complaint ${r.complaintNotCascaded} still needs explicit resolution.` : '',
 ].filter(Boolean).join(' ')
 type TaskSourceFilter = 'all' | Task['source']
 
@@ -1917,6 +1960,9 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                               Generated from interaction {sourceInteraction(t)!.id}
                             </div>
                           )}
+                          {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
+                          {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
+                          {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
                         </>
                       )}
                     </td>
@@ -2049,6 +2095,9 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
                 <KeyVal k="Outcome" v={<Badge tone={oTone(interaction.outcome)}>{interaction.outcome}</Badge>} />
               </div>
               <KeyVal k="Interaction Notes" v={<span className="whitespace-pre-line leading-relaxed">{interaction.notes}</span>} mono={false} />
+              {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
+              {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
+              {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
             </div>
           </section>
         )}
@@ -2064,7 +2113,7 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
 /* Two-step completion for tasks without a linked interaction */
 function CompleteTaskModal({ task, clientName, onClose, onComplete }: { task: Task; clientName: string; onClose: () => void; onComplete: (interaction?: InteractionInput) => void }) {
   const [step, setStep] = useState<'ask' | 'log'>('ask')
-  const [f, setF] = useState<InteractionInput>({ type: 'Call', channel: 'Phone', outcome: 'Resolved', notes: '' })
+  const [f, setF] = useState<InteractionInput>({ type: 'General Enquiry', channel: 'Phone', outcome: 'Resolved', notes: '' })
   const set = <K extends keyof InteractionInput>(k: K, v: InteractionInput[K]) => setF((p) => ({ ...p, [k]: v }))
   const willTask = needsFollowUpTask(f as Pick<Interaction, 'type' | 'outcome'>)
   const summary = (
@@ -2099,8 +2148,8 @@ function CompleteTaskModal({ task, clientName, onClose, onComplete }: { task: Ta
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (f.notes.trim()) onComplete({ ...f, notes: f.notes.trim() }) }}>
         {summary}
         <div className="grid grid-cols-3 gap-4">
-          <Field label="Type"><Select value={f.type} onChange={(e) => set('type', e.target.value as InteractionInput['type'])}><option>Call</option><option>Meeting</option><option>Email</option><option>Complaint</option><option>Goal Discussion</option></Select></Field>
-          <Field label="Channel"><Select value={f.channel} onChange={(e) => set('channel', e.target.value as InteractionInput['channel'])}><option>Phone</option><option>Email</option><option>In-Person</option><option>Chat</option></Select></Field>
+          <Field label="Type"><Select value={f.type} onChange={(e) => set('type', e.target.value as InteractionInput['type'])}><option>General Enquiry</option><option>Account Servicing</option><option>Financial Planning/Product Review</option><option>Goal Discussion</option><option>Complaint</option></Select></Field>
+          <Field label="Channel"><Select value={f.channel} onChange={(e) => set('channel', e.target.value as InteractionInput['channel'])}><option>Email</option><option>In-Person</option><option>Phone</option><option>Video Call</option></Select></Field>
           <Field label="Outcome"><Select value={f.outcome} onChange={(e) => set('outcome', e.target.value as InteractionInput['outcome'])}><option>Resolved</option><option>Follow-up Required</option><option>Escalated</option></Select></Field>
         </div>
         <Field label="Notes"><Textarea rows={3} value={f.notes} onChange={(e) => set('notes', e.target.value)} required autoFocus placeholder="Summary of the interaction…" /></Field>
@@ -2114,9 +2163,43 @@ function CompleteTaskModal({ task, clientName, onClose, onComplete }: { task: Ta
   )
 }
 
+function CreateGoalForm({ client, onSubmit }: { client: Client; onSubmit: (goal: Extract<GoalDiscussionInput, { mode: 'new' }>) => void }) {
+  const { state } = useStore()
+  const accounts = state.accounts.filter((account) => account.clientId === client.id && account.status === 'Active')
+  const [goal, setGoal] = useState({ goalType: 'Property' as ClientGoal['goalType'], goalName: '', currentAmount: '0', targetAmount: '', targetDate: new Date(Date.now() + 730 * 864e5).toISOString().slice(0, 10), accountId: '' })
+  const set = (key: keyof typeof goal, value: string) => setGoal((current) => ({ ...current, [key]: value }))
+  const valid = goal.goalName.trim() && Number(goal.targetAmount) > 0 && Number(goal.currentAmount) >= 0 && goal.targetDate
+  return (
+    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!valid) return; onSubmit({ mode: 'new', goalType: goal.goalType, goalName: goal.goalName.trim(), currentAmount: Number(goal.currentAmount), targetAmount: Number(goal.targetAmount), targetDate: goal.targetDate, accountId: goal.accountId || null }) }}>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="Goal Type"><Select value={goal.goalType} onChange={(event) => set('goalType', event.target.value)}><option>Property</option><option>Retirement</option><option>Education</option><option>Other</option></Select></Field>
+        <Field label="Goal Name"><Input value={goal.goalName} onChange={(event) => set('goalName', event.target.value)} placeholder="e.g. HDB downpayment" /></Field>
+        <Field label="Current Amount (SGD)"><Input type="number" min={0} step={0.01} value={goal.currentAmount} onChange={(event) => set('currentAmount', event.target.value)} /></Field>
+        <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step={0.01} value={goal.targetAmount} onChange={(event) => set('targetAmount', event.target.value)} /></Field>
+        <Field label="Target Date"><Input type="date" value={goal.targetDate} onChange={(event) => set('targetDate', event.target.value)} /></Field>
+        <Field label="Funding Account" hint="optional"><Select value={goal.accountId} onChange={(event) => set('accountId', event.target.value)}><option value="">Not designated</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.id} · {account.type}</option>)}</Select></Field>
+      </div>
+      <div className="flex justify-end"><Button variant="primary" type="submit" disabled={!valid}>Create Goal</Button></div>
+    </form>
+  )
+}
+
+function CreateTaskForm({ onSubmit }: { onSubmit: (task: { dueDate: string; priority: Task['priority']; notes: string }) => void }) {
+  const [task, setTask] = useState({ dueDate: new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10), priority: 'Med' as Task['priority'], notes: '' })
+  const set = (key: keyof typeof task, value: string) => setTask((current) => ({ ...current, [key]: value }))
+  return (
+    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (task.notes.trim()) onSubmit({ ...task, notes: task.notes.trim() }) }}>
+      <Field label="Due Date"><Input type="date" value={task.dueDate} onChange={(event) => set('dueDate', event.target.value)} /></Field>
+      <Field label="Priority"><Select value={task.priority} onChange={(event) => set('priority', event.target.value)}><option>Low</option><option>Med</option><option>High</option></Select></Field>
+      <Field label="Notes"><Textarea rows={4} value={task.notes} onChange={(event) => set('notes', event.target.value)} placeholder="What needs to be followed up?" /></Field>
+      <div className="flex justify-end"><Button variant="primary" type="submit" disabled={!task.notes.trim()}>Create Task</Button></div>
+    </form>
+  )
+}
+
 function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Client[]; onSubmit: (d: any, goal?: GoalDiscussionInput) => void; presetGoalId?: string | null }) {
   const { state } = useStore()
-  const [f, setF] = useState({ clientId: clients[0]?.id ?? '', type: presetGoalId ? 'Goal Discussion' : 'Call', channel: 'Phone', outcome: 'Resolved', notes: '' })
+  const [f, setF] = useState({ clientId: clients[0]?.id ?? '', type: presetGoalId ? 'Goal Discussion' : 'General Enquiry', channel: 'Phone', outcome: 'Follow-up Required', notes: '' })
   const set = (k: string, v: any) => setF((p) => ({ ...p, [k]: v }))
   const willTask = needsFollowUpTask(f as Pick<Interaction, 'type' | 'outcome'>)
 
@@ -2147,7 +2230,7 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
     if (!canSubmit) return
     let goal: GoalDiscussionInput | undefined
     if (isGoal && goalMode === 'existing' && linked) goal = { mode: 'existing', goalId: linked.id, currentAmount: updatedAmount.trim() === '' ? undefined : amount(updatedAmount) }
-    if (isGoal && goalMode === 'new') goal = { mode: 'new', goalType: newGoal.goalType, goalName: newGoal.goalName.trim(), targetAmount: amount(newGoal.targetAmount), currentAmount: amount(newGoal.currentAmount) || 0, targetDate: new Date(`${newGoal.targetDate}T00:00:00`).toISOString(), accountId: newGoal.accountId || null }
+    if (isGoal && goalMode === 'new') goal = { mode: 'new', goalType: newGoal.goalType, goalName: newGoal.goalName.trim(), targetAmount: amount(newGoal.targetAmount), currentAmount: amount(newGoal.currentAmount) || 0, targetDate: newGoal.targetDate, accountId: newGoal.accountId || null }
     onSubmit(f, goal)
   }
 
@@ -2155,8 +2238,8 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
     <form className="space-y-4" onSubmit={submit} noValidate>
       <Field label="Client"><Select value={f.clientId} onChange={(e) => set('clientId', e.target.value)}>{clients.map((c) => <option key={c.id} value={c.id}>{c.firstName} {c.lastName} · {c.id}</option>)}</Select></Field>
       <div className="grid grid-cols-3 gap-4">
-        <Field label="Type"><Select value={f.type} onChange={(e) => set('type', e.target.value)}><option>Call</option><option>Meeting</option><option>Email</option><option>Complaint</option><option>Goal Discussion</option></Select></Field>
-        <Field label="Channel"><Select value={f.channel} onChange={(e) => set('channel', e.target.value)}><option>Phone</option><option>Email</option><option>In-Person</option><option>Chat</option></Select></Field>
+        <Field label="Type"><Select value={f.type} onChange={(e) => set('type', e.target.value)}><option>General Enquiry</option><option>Account Servicing</option><option>Financial Planning/Product Review</option><option>Goal Discussion</option><option>Complaint</option></Select></Field>
+        <Field label="Channel"><Select value={f.channel} onChange={(e) => set('channel', e.target.value)}><option>Email</option><option>In-Person</option><option>Phone</option><option>Video Call</option></Select></Field>
         <Field label="Outcome"><Select value={f.outcome} onChange={(e) => set('outcome', e.target.value)}><option>Resolved</option><option>Follow-up Required</option><option>Escalated</option></Select></Field>
       </div>
       {isGoal && (
@@ -2190,7 +2273,7 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
                   )}
                   <div>
                     <Field label="Update Amount Allocated to Goal (SGD)" hint="optional">
-                      <Input type="number" min={0} step={1000} value={updatedAmount} onChange={(e) => setUpdatedAmount(e.target.value)} />
+                      <Input type="number" min={0} step={0.01} value={updatedAmount} onChange={(e) => setUpdatedAmount(e.target.value)} />
                     </Field>
                     {linked && (
                       <div className="mt-1.5 font-mono text-[10px] text-fg-faint">Enter the client's latest total allocated amount.</div>
@@ -2210,8 +2293,8 @@ function LogInteractionForm({ clients, onSubmit, presetGoalId }: { clients: Clie
                     {clientAccounts.map((a) => <option key={a.id} value={a.id}>{a.id} · {a.type}</option>)}
                   </Select>
                 </Field>
-                <Field label="Amount Allocated to Goal (SGD)"><Input type="number" min={0} step={1000} value={newGoal.currentAmount} onChange={(e) => setNG('currentAmount', e.target.value)} /></Field>
-                <Field label="Target Amount (SGD)"><Input type="number" min={1} step={1000} value={newGoal.targetAmount} onChange={(e) => setNG('targetAmount', e.target.value)} /></Field>
+                <Field label="Amount Allocated to Goal (SGD)"><Input type="number" min={0} step={0.01} value={newGoal.currentAmount} onChange={(e) => setNG('currentAmount', e.target.value)} /></Field>
+                <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step={0.01} value={newGoal.targetAmount} onChange={(e) => setNG('targetAmount', e.target.value)} /></Field>
                 <Field label="Target Date"><Input type="date" value={newGoal.targetDate} onChange={(e) => setNG('targetDate', e.target.value)} /></Field>
               </div>
             )}

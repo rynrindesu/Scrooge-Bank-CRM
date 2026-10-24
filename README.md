@@ -1,1 +1,156 @@
 # project-2026-27T1-g3-t1
+
+## CI
+
+GitHub Actions runs CI on pull requests targeting `main` and pushes to `main`. It installs all npm workspaces, runs their tests, validates the CloudFormation templates, and builds the frontend. Changes to `shared/` run every package's
+tests, including the frontend's Node.js tests. Packages without a test script are skipped.
+
+To run the same checks locally, install Node.js 22 and Python 3.12, then run these commands from the repository root:
+
+```sh
+npm ci
+npm test --workspaces --if-present
+python -m pip install cfn-lint
+cfn-lint "infrastructure/**/*.yaml"
+npm run build --workspace frontend
+```
+
+## Setup Guide
+#### 1. Open docker desktop
+#### 2. Start the existing infrastructure
+```
+docker start crm-users-local-postgres-1
+docker compose -f documents-service/lambdas/extraction/test-env/docker-compose.yml up -d --wait
+docker start crm-ingestion-local-minio crm-mock-core-banking-sftp
+```
+#### 3. Align `.env` files
+
+```sh
+# Run from repo root; preserve existing .env files
+for dir in user-service client-service transaction-service documents-service interaction-service frontend documents-service/lambdas/extraction transaction-service/lambdas/ingestion; do
+  [ -f "$dir/.env" ] || cp "$dir/.env.example" "$dir/.env"
+done
+```
+
+Keep the updated templates' local ports, database schemas, storage and service URLs. Replace these placeholders:
+
+| Files | Values to configure |
+|---|---|
+| All API `.env` files | `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, authorized `COGNITO_SERVICE_CLIENT_IDS` |
+| `user-service/.env` | `COGNITO_DOMAIN`, runtime password in `DB_SECRET_JSON`, migration password in `MIGRATION_DB_SECRET_JSON`, your `AWS_PROFILE` |
+| Client, Transaction, Documents and Interaction `.env` files | `COGNITO_TOKEN_URL`, service credentials in `SERVICE_CLIENT_SECRET_JSON` |
+| `frontend/.env` | Matching `VITE_COGNITO_USER_POOL_ID`, `VITE_COGNITO_CLIENT_ID`, `VITE_COGNITO_DOMAIN` |
+
+Use the team's development Cognito configuration and approved service credentials. Users database passwords must match those chosen during database creation.
+
+Check `frontend/.env.local` for conflicting overrides, then restart the APIs and frontend. Do not commit `.env` files.
+
+#### 4. Apply database migrations
+Run these commands from the **repository root**, after PostgreSQL is ready and before starting the applications. **If you have already carried out migrations, skip this step.** Run migrations when initializing a fresh database or applying new migration files.
+
+Check database readiness:
+
+```sh
+docker exec crm-users-local-postgres-1 pg_isready -h 127.0.0.1 -U postgres -d crm
+docker exec crm-extraction-test-postgres-1 pg_isready -h 127.0.0.1 -U postgres -d postgres
+```
+
+Both should report `accepting connections`.
+
+
+##### User Service
+
+Ensure `user-service/.env` contains the database configuration, runtime credentials and separate `MIGRATION_DB_SECRET_*` credentials for `users_migrator`.
+
+```sh
+npm run migrate --workspace user-service
+```
+
+The User Service migration runner tracks applied migrations and applies only pending files. It is safe to rerun.
+
+##### Client, Transaction and Interaction Services
+
+These are for **fresh feature database** whose service tables have not been created. **Do not rerun the entire block against an existing migrated database.** For an existing database, apply only the new, unapplied migration files in order.
+
+```sh
+(
+  set -e
+
+  # Client Service — fresh database only
+  PGPASSWORD=localdev psql -h 127.0.0.1 -p 5432 -U clients_svc -d postgres \
+    -v ON_ERROR_STOP=1 --single-transaction \
+    -f client-service/migrations/001_clients.sql \
+    -f client-service/migrations/002_client_deactivation.sql \
+    -f client-service/migrations/003_account_deposit_and_closure.sql \
+    -f client-service/migrations/004_autofill_document.sql
+
+  # Transaction Service — fresh database only
+  PGPASSWORD=localdev psql -h 127.0.0.1 -p 5432 -U transactions_svc -d postgres \
+    -v ON_ERROR_STOP=1 --single-transaction \
+    -f transaction-service/migrations/001_create_ingestion_batch.sql \
+    -f transaction-service/migrations/002_create_transaction.sql
+
+  # Interaction Service — fresh database only
+  PGPASSWORD=localdev psql -h 127.0.0.1 -p 5432 -U interactions_svc -d postgres \
+    -v ON_ERROR_STOP=1 --single-transaction \
+    -f interaction-service/migrations/001_interaction_tables.sql \
+    -f interaction-service/migrations/002_interaction_types_and_channels.sql
+)
+```
+These commands use the shared local database password `localdev`. If a command fails, the block stops; earlier successful service migrations remain applied. Apply only missing migrations when continuing.
+
+#### 5. Start each application
+Run the following in a separate terminal
+```sh
+# User Service
+npm run dev --workspace user-service
+
+#Client Service
+npm run dev --workspace client-service
+
+#Transaction Service
+npm run dev --workspace transaction-service
+
+#Documents Service
+npm run dev --workspace documents-service
+
+#Interactions Service
+npm run dev --workspace interaction-service
+
+#Frontend
+npm run dev --workspace frontend -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+Check Service health
+```sh
+for port in 3001 3002 3003 3000 3005; do
+  curl --fail --silent --show-error "http://localhost:$port/health"
+  printf '\n'
+done
+```
+If all services are healthy, should return:
+```sh
+{"status":"ok"}
+{"status":"ok"}
+{"status":"ok"}
+{"status":"ok"}
+{"status":"ok"}
+```
+
+Open `localhost:5173` and sign in using cognito
+
+
+#### Local Port Setup
+| Component | Local port |
+|---|---:|
+| Frontend | 5173 |
+| User API | 3001 |
+| Client API | 3002 |
+| Transaction API | 3003 |
+| Documents API | 3000 |
+| Interaction API | 3005 |
+| Existing users PostgreSQL | 5433 |
+| Shared integration PostgreSQL | 5432 |
+| Document S3 mock | 9090 |
+| Ingestion MinIO | 9100 |
+| Mock banking SFTP | 2222 |
