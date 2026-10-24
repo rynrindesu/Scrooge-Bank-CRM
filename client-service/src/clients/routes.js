@@ -28,6 +28,11 @@ function createClientsRouter(controller) {
         shared.requireRole("Agent"),
         controller.deactivate,
     );
+    router.put(
+        "/:clientId/reactivate",
+        shared.requireRole("Admin"),
+        controller.reactivate,
+    );
     router.get(
         "/:clientId/accounts",
         shared.requireRole("Agent", "Admin"),

@@ -172,6 +172,19 @@ function validateReason(raw) {
   return reason;
 }
 
+// Reactivation takes { reason, assignedAgentId? }; without an agent the previous one is kept.
+function validateReactivation(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid('reason', 'A reason is required.');
+  const { assignedAgentId, ...rest } = raw;
+  const reason = validateReason(rest);
+  if (assignedAgentId === undefined) return { reason };
+  if (typeof assignedAgentId !== 'string'
+    || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(assignedAgentId)) {
+    invalid('assignedAgentId', 'Choose an agent by their user ID.');
+  }
+  return { reason, assignedAgentId: assignedAgentId.toLowerCase() };
+}
+
 // Money arrives as a decimal string (never a JS number) and fits numeric(15,2).
 function depositValue(value) {
   const trimmed = typeof value === 'string' ? value.trim() : '';
@@ -233,5 +246,5 @@ function validateOnboardingInput(raw, now = new Date()) {
 
 module.exports = {
   choices, editableFields, validateClientInput, validateOnboardingInput, validateClientUpdate, checkClientUpdate,
-  validateReason, validateAccountInput
+  validateReason, validateReactivation, validateAccountInput
 };

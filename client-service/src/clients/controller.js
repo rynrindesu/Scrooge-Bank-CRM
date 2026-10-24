@@ -13,6 +13,7 @@ const {
     validateOnboardingInput,
     validateClientUpdate,
     validateReason,
+    validateReactivation,
     validateAccountInput,
 } = require("./validation");
 const { validateDocument } = require("../documents/service");
@@ -90,6 +91,23 @@ function createClientsController(service) {
                 agentId: req.user.userId,
                 clientId,
                 reason,
+            }),
+        );
+    }
+
+    async function reactivate(req, res) {
+        if (Object.keys(req.query).length)
+            invalid("query", "Query parameters are not accepted.");
+        if (!req.is("application/json"))
+            invalid("payload", "Submit the reason as application/json.");
+        const clientId = clientIdParameter(req.params.clientId).toLowerCase();
+        const { reason, assignedAgentId } = validateReactivation(req.body);
+        res.json(
+            await service.reactivateClient({
+                adminId: req.user.userId,
+                clientId,
+                reason,
+                assignedAgentId,
             }),
         );
     }
@@ -196,6 +214,7 @@ function createClientsController(service) {
         activeAccounts,
         update,
         deactivate,
+        reactivate,
         create,
         listAccounts,
         createAccount,
