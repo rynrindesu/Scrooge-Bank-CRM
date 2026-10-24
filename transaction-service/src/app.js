@@ -15,6 +15,8 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   const batches = createIngestionBatchRoutes({ db });
   const { createTransactionRoutes } = require('./routes/transactions');
   const transactions = createTransactionRoutes({ db, ...(clientAccess && { clientAccess }) });
+  const { createSignalRoutes } = require('./routes/signals');
+  const signals = createSignalRoutes({ db });
   // A signed-in Agent or an internal service. Admins have no per-client access, so they are refused.
   const agentOrService = (req, res, next) => {
     if (req.caller && req.caller.type === 'service') return next();
@@ -27,8 +29,12 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   app.get('/health', shared.health());
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
-    // Routes that accept service tokens: the client snapshot reads a client's transactions.
-    serviceRoutes: [{ method: 'GET', path: '/api/clients/:clientId/transactions' }],
+    // Routes that accept service tokens: the client snapshot reads a client's transactions, and the
+    // churn-scoring Lambda reads pooled signals (Feature 4).
+    serviceRoutes: [
+      { method: 'GET', path: '/api/clients/:clientId/transactions' },
+      { method: 'POST', path: '/api/transactions/signals' },
+    ],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive }),
   }));
@@ -40,6 +46,7 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   app.get('/api/clients/:clientId/transactions', agentOrService, shared.asyncHandler(transactions.clientList));
   app.get('/api/clients/:clientId/transactions/summary', shared.requireRole('Agent'), shared.asyncHandler(transactions.summary));
   app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent'), shared.asyncHandler(transactions.accountList));
+  app.post('/api/transactions/signals', shared.requireService(), shared.asyncHandler(signals.signals));
   app.get('/api/transactions/:transactionId', shared.requireRole('Agent'), shared.asyncHandler(transactions.detail));
 
   app.use(shared.notFoundHandler());
