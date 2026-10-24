@@ -24,10 +24,10 @@ deployment/verification order, see [Aurora auto-pause](../../user-service/AURORA
 - Cognito exports already exist in `crm-security`; no new pool or exports are
   needed. The latest deployment check confirms the production callback/logout
   URLs are now allowed by the existing frontend client.
-- The ALB routes `/api/users*` and `/api/auth/*` to user-service. Public audit
-  routing is deferred until the team standardises the path at the next meeting.
-  A missing `/api/user-audit` rule does not block this deployment; Audit Trail
-  remains unavailable through the public API until routing is agreed and deployed.
+- The ALB routes `/api/users*` and `/api/auth/*` to user-service. The standardized
+  audit path `/api/users/audit-logs` is covered by `/api/users*`; no additional
+  listener rule is needed. Deploy the matching API and frontend to use the new
+  contract. The legacy `/api/user-audit` endpoint has been removed from the source.
 - Aurora contains all eight expected users tables. Migration history confirms
   `001_users.sql`, `002_runtime_protection.sql` and `003_recovery_audit.sql` are applied.
   A read through the runtime secret authenticated as `users_svc` and found one active
@@ -51,8 +51,8 @@ exactly, including `/auth/callback`; otherwise Cognito returns `redirect_mismatc
 ## Shared changes before deployment
 
 1. Deploy using the existing `/api/auth/*` and `/api/users*` rules in `crm-compute`.
-   Do not add an audit listener path as part of this release. The team will
-   standardise audit routing separately; the existing application code is retained.
+   The standardized `/api/users/audit-logs` endpoint uses the existing users rule;
+   no separate audit listener rule is required.
 2. Update the existing Cognito stack using the added `ProductionFrontendOrigin`
    parameter. It preserves the current callback/logout URLs and adds production
    ones. Set `SignInUrl` to the production origin for invitation links. Review the
@@ -173,8 +173,8 @@ is `/health`; it need not be routed publicly by the ALB.
 
 Finally run the team's `/tests/auth-suite` against the imported `crm-compute-ApiUrl`.
 Also exercise browser login/callback/logout and real password recovery when the
-recovery pipeline is enabled. Audit Trail verification is deferred until the team
-standardises and deploys its public routing. The verification helper explicitly does not
+recovery pipeline is enabled. Exercise Audit Trail through `/api/users/audit-logs`
+after deploying the matching API and frontend. The verification helper explicitly does not
 claim those interactive or token-dependent acceptance checks have passed.
 
 For failures, inspect CloudFormation events, ECS stopped-task reasons, target health
