@@ -110,6 +110,35 @@ function createClientsController(service) {
         );
     }
 
+    // Service tokens only (the route is guarded in routes.js). The body is { accountIds: [...] }: UUID strings,
+    // at most 100 different ones. Repeats are fine and are looked up once.
+    async function lookupAccounts(req, res) {
+        if (Object.keys(req.query).length)
+            invalid("query", "Query parameters are not accepted.");
+        if (!req.is("application/json"))
+            invalid("payload", "Submit the account IDs as application/json.");
+        const body = req.body;
+        if (!body || typeof body !== "object" || Array.isArray(body))
+            invalid("payload", "Send an object with accountIds.");
+        for (const field of Object.keys(body)) {
+            if (field !== "accountIds") invalid(field, "Unsupported field.");
+        }
+        if (!Array.isArray(body.accountIds))
+            invalid("accountIds", "Must be a list of account IDs.");
+        const accountIds = [
+            ...new Set(
+                body.accountIds.map((id) =>
+                    typeof id === "string"
+                        ? uuidParameter(id, "accountIds").toLowerCase()
+                        : invalid("accountIds", "Every account ID must be a UUID."),
+                ),
+            ),
+        ];
+        if (accountIds.length < 1 || accountIds.length > 100)
+            invalid("accountIds", "Send between 1 and 100 different account IDs.");
+        res.json(await service.lookupAccounts(accountIds));
+    }
+
     async function closeAccount(req, res) {
         if (Object.keys(req.query).length)
             invalid("query", "Query parameters are not accepted.");
@@ -181,6 +210,7 @@ function createClientsController(service) {
         deactivate,
         create,
         listAccounts,
+        lookupAccounts,
         createAccount,
         closeAccount,
     };

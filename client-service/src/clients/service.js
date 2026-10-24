@@ -670,6 +670,18 @@ function createClients(
 
     // Agents list their assigned clients' accounts; Admins (no agentId) any client's,
     // read-only. The read is audited under whoever made it.
+    // Which client owns each account, for transaction ingestion's ownership check. Every existing account is
+    // returned, Closed ones and those of deactivated clients too, and unknown IDs are left out. It is a
+    // machine-to-machine check, not a user action, so it is not audited.
+    async function lookupAccounts(accountIds) {
+        const { rows } = await db.query(
+            `SELECT account_id AS "accountId", client_id AS "clientId", status AS "accountStatus"
+       FROM clients.account WHERE account_id = ANY($1::uuid[])`,
+            [accountIds],
+        );
+        return { accounts: rows };
+    }
+
     async function listAccounts({ clientId, agentId, actorId = agentId }) {
         const items = await db.withTransaction(async (tx) => {
             if (agentId) {
@@ -811,6 +823,7 @@ function createClients(
         createFromOnboarding,
         createAccount,
         listAccounts,
+        lookupAccounts,
         closeAccount,
     };
 }
