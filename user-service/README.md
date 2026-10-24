@@ -12,8 +12,9 @@ see [profile/recovery acceptance](PROFILE-RECOVERY-ACCEPTANCE.md) for completed 
 Authentication auditing and database protection have now been implemented and applied locally.
 See [authentication audit semantics and replay](AUTH-AUDIT.md) and the
 [database setup/upgrade guide](../infrastructure/sql/README.md). Confirmed hosted recovery uses the separate [post-confirmation queue pipeline](RECOVERY-AUDIT.md), requiring migration 003, its CloudFormation stack, the pool trigger and `RECOVERY_AUDIT_QUEUE_URL`. The runtime database credential
-cannot migrate or modify audit history. Migration credentials live separately in ignored
-`.env.migrations`; never load that file into the API process.
+cannot migrate or modify audit history. Local runtime and migration credentials live in the
+same ignored `.env`, under separate `DB_SECRET_*` and `MIGRATION_DB_SECRET_*` variables.
+In deployment, only the migration job receives migration credentials.
 
 ## Read the code in this order
 
@@ -54,7 +55,7 @@ npm install
 # Edit its placeholders; do not overwrite any existing configured file.
 ```
 
-Use Node 22.9 or newer; the optional migration environment-file flag requires it. Keep `.env` out of Git; the existing `.gitignore` already does this.
+Use Node 22 or newer. Keep `.env` out of Git; the existing `.gitignore` already does this.
 
 ## Step 2: Start local PostgreSQL
 
@@ -79,7 +80,7 @@ Put the same `USERS_DB_PASSWORD` in the `DB_SECRET_JSON` value in `user-service/
 
 Changing shell passwords later does not change passwords inside an already-initialized database volume. Use SQL to change them; do not delete a volume containing work merely to change credentials.
 
-Store the separate `users_migrator` credential in ignored `.env.migrations` as described in the SQL guide. Run the migration:
+Store the separate `users_migrator` credential in the same ignored `.env`, using `MIGRATION_DB_SECRET_ARN` and `MIGRATION_DB_SECRET_JSON` as described in the SQL guide. Run the migration:
 
 ```bash
 npm run migrate --workspace user-service
