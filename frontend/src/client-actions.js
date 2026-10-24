@@ -18,6 +18,11 @@ export function canManageClient(user, client) {
     return user?.role === 'agent' && client?.status === 'Active';
 }
 
+/** Reactivate: Admins and Root Admin only, on Deactivated clients. */
+export function canReactivateClient(user, client) {
+    return canViewAllClients(user) && client?.status === 'Deactivated';
+}
+
 /** A reason is ready once it has non-space text and fits the limit. */
 export function reasonReady(reason) {
     const trimmed = (reason ?? '').trim();
@@ -27,13 +32,16 @@ export function reasonReady(reason) {
 /** The message shown inside a reason dialog when the request fails. */
 export function reasonFailure(failure, {
     unavailable = 'This change could not be confirmed. Reload and check before trying again.',
-    notFound = 'This client is no longer assigned to you.'
+    notFound = 'This client is no longer assigned to you.',
+    forbidden = 'Only the assigned Agent can do this.'
 } = {}) {
     if (failure?.status === 401) return 'Sign in again, then retry.';
-    if (failure?.status === 403) return 'Only the assigned Agent can do this.';
+    if (failure?.status === 403) return forbidden;
     if (failure?.status === 404) return notFound;
     if (failure?.status === 400) {
-        const issue = failure.details?.find(detail => detail.field === 'reason')?.issue;
+        // The reason's issue first, then any other field's (e.g. the chosen agent).
+        const issue = failure.details?.find(detail => detail.field === 'reason')?.issue
+            ?? failure.details?.[0]?.issue;
         return issue || failure.message;
     }
     if (failure?.status === 409) return failure.message;
