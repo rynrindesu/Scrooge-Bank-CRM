@@ -19,6 +19,7 @@ Feature routes are added one at a time.
 | GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), or an internal service | One client's transactions across all their accounts, newest first by transaction date |
 | GET | `/api/clients/{clientId}/transactions/summary?days=&accountId=` | Agent (client assigned to them) | One client's money in and out over the last `days` Singapore days (default 30, at most 90): `totalDeposits`, `totalWithdrawals`, `netFlow` and a `daily` list with every day of the window. Completed transactions only. Service tokens are refused |
 | POST | `/api/transactions/account-summaries` | Service token only (client-service) | Body `{ "accountIds": [...] }` (1 to 100 UUIDs). Per account, the totals client-service needs to work out a balance: `netFlow` (Completed deposits minus Completed withdrawals, 2 decimals), `pendingCount` and `lastTransactionDate`, plus `asOf` (the end of the Singapore day of the newest Successful or PartiallySuccessful file). Accounts with no transactions are left out. No audit entry: only totals leave this service |
+| POST | `/api/transactions/ingest` | Admin | Manually re-trigger ingestion (recovery). Puts the same message the daily schedule sends on the ingestion queue, with `triggeredBy: "Admin"` and the Admin's user ID as `requestedBy`, and answers `202 { "status": "queued", "requestId": "..." }`. The Lambda does the work exactly as for a scheduled run: files already ingested are skipped, failed ones are retried, and the batch is recorded as `Admin`. Needs `INGESTION_QUEUE_URL`. The request is audited |
 
 Each successful read writes a `Read` entry to the audit log (who looked, and the batch ID,
 `ingestion-batches:list`, `transactions:list`, the transaction ID, the client ID or the account ID), in the same transaction as the read. Refused or failed requests write none.
@@ -38,7 +39,8 @@ List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults 
 | `src/app.js` | Express app. `createApp()` wires shared middleware in the required order. Register routes here. |
 | `src/server.js` | Entry point: settings, startup table check, listen, graceful shutdown on SIGTERM |
 | `src/settings.js` | Service settings; requires `DB_SCHEMA=transactions`, and SSL with a CA bundle in production |
-| `src/routes/` | One file per feature: the handlers for its endpoints (`ingestion-batches.js`, `transactions.js`, `account-summaries.js`) |
+| `src/routes/` | One file per feature: the handlers for its endpoints (`ingestion-batches.js`, `transactions.js`, `account-summaries.js`, `ingestion-trigger.js`) |
+| `src/lib/ingestion-queue.js` | Sends the "ingest now" message to the ingestion queue (SQS), with one safe error if it cannot |
 | `src/lib/account-summary.js` | Checks the account-summaries body, shapes a result row, and works out `asOf` from a file day |
 | `src/lib/pagination.js` | Validates a list request's `page`, `pageSize`, filters and `from`/`to` |
 | `src/lib/mappers.js` | Turns database rows into the API's JSON (camelCase, ISO UTC dates) |
