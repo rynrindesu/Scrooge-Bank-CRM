@@ -7,6 +7,8 @@ const { createDocumentRecord } = require("../documents/service");
 const { checkClientUpdate } = require("./validation");
 const { maskAuditValue } = require("./audit-mask");
 const { getAccountBalances } = require("../accounts/balances");
+const { isActiveAgent } = require("./agents");
+const { invalid } = require("../validation/params");
 
 const SUMMARY_COLUMNS = `
   client_id AS "clientId",
@@ -358,6 +360,68 @@ function createClients(
             throw new shared.AppError(
                 "DEPENDENCY_UNAVAILABLE",
                 "Deactivation could not be confirmed. Reload the client and try again.",
+            );
+        }
+    }
+
+    // Admins only. Accounts are left as they are: closed accounts stay Closed.
+    async function reactivateClient({ adminId, clientId, reason, assignedAgentId }) {
+        try {
+            return await db.withTransaction(async (tx) => {
+                await tx.query("SET LOCAL lock_timeout = '5s'");
+                const { rows } = await tx.query(
+                    `SELECT ${PROFILE_COLUMNS}
+                    FROM clients.client
+                    WHERE client_id = $1
+                    FOR UPDATE`,
+                    [clientId],
+                );
+                const before = rows[0];
+                if (!before)
+                    throw new shared.AppError("NOT_FOUND", "Client not found");
+                if (before.status !== "Deactivated")
+                    throw new shared.AppError(
+                        "INVALID_STATE",
+                        "This client is already active.",
+                    );
+                // The previous agent may have left since, so whoever is assigned is checked.
+                const agentId = assignedAgentId ?? before.assignedAgentId;
+                if (!(await isActiveAgent(agentId, { callService })))
+                    invalid(
+                        "assignedAgentId",
+                        assignedAgentId
+                            ? "Choose an active Agent."
+                            : "The previous agent is no longer active. Choose an active Agent.",
+                    );
+                // Email and phone stay unique across deactivated clients, so nothing can clash here.
+                const updated = await tx.query(
+                    `UPDATE clients.client
+                    SET status = 'Active', deactivation_reason = NULL, assigned_agent_id = $2
+                    WHERE client_id = $1 RETURNING ${PROFILE_COLUMNS}`,
+                    [clientId, agentId],
+                );
+                const after = updated.rows[0];
+                // The cleared deactivationReason keeps its old value in the audit row.
+                // There is no column for the reactivation reason, so only the audit records it.
+                await shared.auditChanges(tx, {
+                    entityId: clientId,
+                    agentId: adminId,
+                    before: { ...before, reactivationReason: null },
+                    after: { ...after, reactivationReason: reason },
+                    fields: [
+                        "status",
+                        "assignedAgentId",
+                        "deactivationReason",
+                        "reactivationReason",
+                    ],
+                });
+                return after;
+            });
+        } catch (error) {
+            if (error instanceof shared.AppError) throw error;
+            throw new shared.AppError(
+                "DEPENDENCY_UNAVAILABLE",
+                "Reactivation could not be confirmed. Reload the client and try again.",
             );
         }
     }
@@ -807,6 +871,7 @@ function createClients(
         getProfile,
         updateClient,
         deactivateClient,
+        reactivateClient,
         createManual,
         createFromOnboarding,
         createAccount,
