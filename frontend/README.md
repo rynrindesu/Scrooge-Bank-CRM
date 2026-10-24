@@ -26,9 +26,9 @@ Recovery stays on Cognito's sign-in page via “Forgot your password?”. See [t
 
 ## Audit Trail
 
-`src/AuditPage.jsx` reads real user-account and authentication records from `GET /api/user-audit`; it never falls back to browser audit data. Root Admin sees all user-service records. Ordinary Admins see their own activity, records about themselves, and records whose actor or target is an Agent. Unattributed system/authentication records are Root-only unless their target is in the Admin's permitted scope. Agents and service clients cannot access the endpoint.
+`src/AuditPage.jsx` reads real user-account and authentication records from `GET /api/users/audit-logs`; it never falls back to browser audit data. Admin and Root Admin have identical visibility across all user-service audit records. Agents and service clients cannot access the endpoint.
 
-The page provides action, exact actor/target ID and local-date filters, cursor-based Previous/Next pagination, Refresh, and record details with before/after values. Names are current display names; IDs are the recorded identities. Cognito's `Observed` result appears as “Outcome unconfirmed”, never as successful authentication. SQL audit reads are themselves logged. Client/transaction/other-service audit records are not included until those backends are connected.
+The page provides action, exact actor/target ID, changed-field and local-date filters, an option to include general audit reads, page-number Previous/Next pagination, matching totals, Refresh, and record details with before/after values. Query fields use `crudAction`, `agentId`, `entityId`, `attributeName`, `from`, `to`, `includeAuditReads`, `page` and `pageSize`. Date bounds are inclusive; the final selected day ends at its last microsecond. IDs are displayed as stored; the endpoint does not return display names. Cognito's `Observed` result appears as “Outcome unconfirmed”, never as successful authentication. Successful reads are audited after fetching results. New matching records can shift results between pages. Other services' audit records are not included until those backends are connected.
 
 Verify from the repository root:
 
