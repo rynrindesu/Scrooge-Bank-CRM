@@ -4,10 +4,10 @@ import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from
 import { listAudit } from './api/users.js';
 import { parsedValue, displayValue, auditSummary, auditOutcome, auditQuery } from './api/audit-view.js';
 
-const blankFilters = { action: '', actorId: '', targetId: '', from: '', to: '' };
+const blankFilters = { crudAction: '', agentId: '', entityId: '', attributeName: '', from: '', to: '', includeAuditReads: false };
 const time = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
-const actorLabel = entry => entry.actorName || (entry.actorId.startsWith('unknown:') ? 'Unknown actor' : entry.actorId.startsWith('system:') ? 'System' : 'Unmapped actor');
-const targetLabel = entry => entry.targetName || (entry.targetId === 'audit:list' ? 'Audit trail' : entry.targetId === 'users:list' ? 'User directory' : entry.targetId.startsWith('auth:') ? 'Authentication event' : 'User record');
+const actorLabel = entry => entry.agentId.startsWith('unknown:') ? 'Unknown actor' : entry.agentId.startsWith('system:') ? 'System' : 'Recorded actor';
+const targetLabel = entry => entry.entityId === 'audit_log' || entry.entityId === 'audit:list' ? 'Audit trail' : entry.entityId === 'users:list' ? 'User directory' : entry.entityId.startsWith('auth:') ? 'Authentication event' : 'User record';
 const errorMessage = error => error.status === 401 ? 'Your session ended. Sign in again to view audit records.' :
     error.status === 403 ? 'You do not have permission to view these audit records.' :
     error.details?.length ? error.details.map(item => `${item.field}: ${item.issue}`).join('. ') :
@@ -16,19 +16,18 @@ const errorMessage = error => error.status === 401 ? 'Your session ended. Sign i
 export function AuditPage() {
     const { currentUser } = useStore();
     if (!currentUser || !['admin', 'root_admin'].includes(currentUser.role)) return <Empty label="Audit records are available to administrators only." />;
-    return <AuditDirectory key={`${currentUser.id}:${currentUser.role}`} root={currentUser.role === 'root_admin'} />;
+    return <AuditDirectory key={`${currentUser.id}:${currentUser.role}`} />;
 }
 
-function AuditDirectory({ root }) {
+function AuditDirectory() {
     const [draft, setDraft] = useState(blankFilters);
     const [filters, setFilters] = useState(blankFilters);
-    const [cursors, setCursors] = useState([null]);
-    const [page, setPage] = useState(0);
+    const [page, setPage] = useState(1);
     const [reload, setReload] = useState(0);
     const [response, setResponse] = useState(null);
     const [error, setError] = useState('');
     const [selected, setSelected] = useState(null);
-    const query = auditQuery(filters, cursors[page]);
+    const query = auditQuery(filters, page);
     const requestKey = `${query}:${reload}`;
     const data = response?.key === requestKey ? response.data : null;
     const [finishedKey, setFinishedKey] = useState(null);
@@ -42,21 +41,25 @@ function AuditDirectory({ root }) {
         return () => { cancelled = true; };
     }, [query, requestKey]);
     function restart(nextFilters = filters) {
-        setFilters(nextFilters); setCursors([null]); setPage(0); setSelected(null);
+        setFilters(nextFilters); setPage(1); setSelected(null);
         setReload(value => value + 1);
     }
     function change(field, value) { setDraft(previous => ({ ...previous, [field]: value })); }
     return <div className="enter space-y-4">
-        <p className="text-sm text-fg-dim">User-account and authentication records. {root ? 'You can view all user-service records.' : 'You can view your own activity and records involving Agents.'} Other services’ audit records are not connected here yet.</p>
+        <p className="text-sm text-fg-dim">User-account and authentication records. Admins and Root Admins can view all user-service records. Other services’ audit records are not connected here yet.</p>
         <Panel title="Audit Trail" right={<Button size="sm" disabled={loading} onClick={() => restart()}>Refresh</Button>}>
             <form className="p-4 flex flex-wrap items-end gap-3 border-b border-line" onSubmit={event => { event.preventDefault(); restart({ ...draft }); }}>
-                <Field label="Action"><Select value={draft.action} onChange={event => change('action', event.target.value)}>
+                <Field label="Action"><Select value={draft.crudAction} onChange={event => change('crudAction', event.target.value)}>
                     <option value="">All actions</option>{['Create', 'Read', 'Update', 'Delete'].map(action => <option key={action}>{action}</option>)}
                 </Select></Field>
-                <Field label="Actor ID"><Input value={draft.actorId} maxLength={160} onChange={event => change('actorId', event.target.value)} placeholder="Exact actor ID" /></Field>
-                <Field label="Target ID"><Input value={draft.targetId} maxLength={160} onChange={event => change('targetId', event.target.value)} placeholder="Exact target ID" /></Field>
+                <Field label="Actor ID"><Input value={draft.agentId} maxLength={255} onChange={event => change('agentId', event.target.value)} placeholder="Exact actor ID" /></Field>
+                <Field label="Target ID"><Input value={draft.entityId} maxLength={255} onChange={event => change('entityId', event.target.value)} placeholder="Exact target ID" /></Field>
+                <Field label="Changed field"><Input value={draft.attributeName} onChange={event => change('attributeName', event.target.value)} placeholder="Exact field name" /></Field>
                 <Field label="From"><Input type="date" value={draft.from} max={draft.to || undefined} onChange={event => change('from', event.target.value)} /></Field>
                 <Field label="Through"><Input type="date" value={draft.to} min={draft.from || undefined} onChange={event => change('to', event.target.value)} /></Field>
+                <Field label="Audit trail reads"><Select value={String(draft.includeAuditReads)} onChange={event => change('includeAuditReads', event.target.value === 'true')}>
+                    <option value="false">Hide general audit reads</option><option value="true">Include general audit reads</option>
+                </Select></Field>
                 <Button type="submit" disabled={loading}>Apply filters</Button>
                 <Button type="button" variant="ghost" onClick={() => { setDraft(blankFilters); restart(blankFilters); }}>Clear</Button>
             </form>
@@ -68,27 +71,27 @@ function AuditDirectory({ root }) {
                             {['Timestamp', 'Actor', 'Action / Event', 'Target', 'Details'].map(label => <th key={label} className="px-4 py-3 font-normal">{label}</th>)}
                         </tr></thead>
                         <tbody>{data.items.length === 0 ? <tr><td colSpan={5}><Empty label="No audit records match these filters." /></td></tr> : data.items.map(entry => <tr key={entry.logId} className="border-b border-line-soft align-top">
-                            <td className="px-4 py-3 whitespace-nowrap text-fg-dim"><time dateTime={entry.timestamp}>{time(entry.timestamp)}</time></td>
-                            <td className="px-4 py-3"><div>{actorLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.actorId}</div></td>
-                            <td className="px-4 py-3"><Badge tone="cyan">{entry.action}</Badge><div className="mt-1">{auditSummary(entry)}</div>{auditOutcome(entry) && <div className={auditOutcome(entry) === 'Failure' ? 'text-danger' : 'text-fg-dim'}>{auditOutcome(entry)}</div>}</td>
-                            <td className="px-4 py-3"><div>{targetLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.targetId}</div></td>
+                            <td className="px-4 py-3 whitespace-nowrap text-fg-dim"><time dateTime={entry.dateTime}>{time(entry.dateTime)}</time></td>
+                            <td className="px-4 py-3"><div>{actorLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.agentId}</div></td>
+                            <td className="px-4 py-3"><Badge tone="cyan">{entry.crudAction}</Badge><div className="mt-1">{auditSummary(entry)}</div>{auditOutcome(entry) && <div className={auditOutcome(entry) === 'Failure' ? 'text-danger' : 'text-fg-dim'}>{auditOutcome(entry)}</div>}</td>
+                            <td className="px-4 py-3"><div>{targetLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.entityId}</div></td>
                             <td className="px-4 py-3"><Button size="sm" onClick={() => setSelected(entry)} aria-label={`View audit record ${entry.logId}`}>View record</Button></td>
                         </tr>)}</tbody>
                     </table>
                 </div>
                 <div className="p-4 flex items-center justify-between gap-3">
-                    <span className="text-xs text-fg-dim">Page {page + 1} · {data.items.length} records · newest first</span>
-                    <div className="flex gap-2"><Button size="sm" disabled={page === 0} onClick={() => { setSelected(null); setPage(value => value - 1); }}>Previous</Button>
-                        <Button size="sm" disabled={!data.nextCursor} onClick={() => { setSelected(null); setCursors(previous => [...previous.slice(0, page + 1), data.nextCursor]); setPage(value => value + 1); }}>Next</Button></div>
+                    <span className="text-xs text-fg-dim">Page {data.page} · {data.items.length} of {data.totalItems} records · newest first</span>
+                    <div className="flex gap-2"><Button size="sm" disabled={page === 1} onClick={() => { setSelected(null); setPage(value => value - 1); }}>Previous</Button>
+                        <Button size="sm" disabled={data.page * data.pageSize >= data.totalItems} onClick={() => { setSelected(null); setPage(value => value + 1); }}>Next</Button></div>
                 </div>
             </>}
         </Panel>
-        <p className="text-xs text-fg-faint">Times use your local timezone. Names reflect current user details. Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>
+        <p className="text-xs text-fg-faint">Times use your local timezone. IDs are shown as recorded. New records can shift results between pages. Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>
         {selected && <Modal title="Audit Record" onClose={() => setSelected(null)} wide centered>
             <div className="grid sm:grid-cols-2 gap-x-6">
-                <KeyVal k="Record ID" v={selected.logId} /><KeyVal k="Recorded time (UTC)" v={selected.timestamp} />
-                <KeyVal k="Actor" v={`${actorLabel(selected)} · ${selected.actorId}`} /><KeyVal k="Target" v={`${targetLabel(selected)} · ${selected.targetId}`} />
-                <KeyVal k="Action" v={selected.action} /><KeyVal k="Event" v={auditSummary(selected)} />
+                <KeyVal k="Record ID" v={selected.logId} /><KeyVal k="Recorded time (UTC)" v={selected.dateTime} />
+                <KeyVal k="Actor" v={`${actorLabel(selected)} · ${selected.agentId}`} /><KeyVal k="Target" v={`${targetLabel(selected)} · ${selected.entityId}`} />
+                <KeyVal k="Action" v={selected.crudAction} /><KeyVal k="Event" v={auditSummary(selected)} />
             </div>
             {selected.attributeName ? <div className="mt-4">
                 <h3 className="text-sm mb-2">Changed field: {selected.attributeName}</h3>
