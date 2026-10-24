@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --env-file=.env --watch src/server.js",
-    "test": "node --env-file=.env --test --test-concurrency=1 tests/*.test.js"
+    "test": "node --test tests/app.test.js tests/case-summary-deduplication.test.js tests/validation.test.js",
+    "test:integration": "node --env-file=.env --test --test-concurrency=1 tests/admin-interactions.test.js tests/case-summary.test.js tests/snapshot.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-sqs": "^3.1148.0",
