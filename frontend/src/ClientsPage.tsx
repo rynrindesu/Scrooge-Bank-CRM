@@ -453,7 +453,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
       const linkedInteraction = task.interactionId && task.interactionType === 'Complaint'
         ? { interactionId: task.interactionId, complaintStatus: task.complaintStatus }
         : undefined
-      return <Modal title="Task Details" onClose={() => !taskUpdating && setDetail(null)} centered>
+      return <Modal title="Task Details" onClose={() => !taskUpdating && setDetail(null)} centered hideClose>
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-x-6 border border-line-soft bg-panel-2 px-4 py-1">
             <KeyVal k="Status" v={task.status} mono={false} />

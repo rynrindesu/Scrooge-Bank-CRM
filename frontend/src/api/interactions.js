@@ -49,6 +49,11 @@ export function updateClientComplaintStatus(clientId, interactionId, complaintSt
     return authenticatedPut(base, clientPath(clientId, `interactions/${encodeURIComponent(interactionId)}/complaint-status`), { complaintStatus }, { signal });
 }
 
+export function listAgentTasks(agentId, { signal, page = 1, pageSize = 100 } = {}) {
+    const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    return authenticatedGet(base, `/api/agents/${encodeURIComponent(agentId)}/tasks?${query}`, { signal });
+}
+
 export function listAdminInteractions(filters = {}, { signal } = {}) {
     const params = new URLSearchParams();
     if (filters.agentId) params.set('agentId', filters.agentId);
