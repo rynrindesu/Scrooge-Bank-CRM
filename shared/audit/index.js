@@ -34,7 +34,9 @@ function validate(entry) {
             `writeAudit: crudAction must be one of ${[...CRUD_ACTIONS].join(", ")}`,
         );
     }
-    if (!entityId) throw new Error("writeAudit: entityId is required");
+    // An exact-match read filter may explicitly target an empty text entity ID.
+    if (!entityId && !(crudAction === "Read" && entityId === ""))
+        throw new Error("writeAudit: entityId is required");
     if (!agentId)
         throw new Error(
             'writeAudit: agentId is required (userId, or e.g. "system:ingestion")',
@@ -114,4 +116,63 @@ async function auditChanges(
     return written;
 }
 
-module.exports = { writeAudit, auditChanges, CRUD_ACTIONS };
+/**
+ * Create an audit-log list handler. Mount after requireRole('Admin').
+ * The default pool's search_path selects the current service's own schema.
+ * An optional getPool provider follows the shared middleware testing convention.
+ */
+function listAuditLogs(options = {}) {
+    // Load reader dependencies here so importing audit writers stays lightweight.
+    const { asyncHandler } = require("../errors");
+    const { parseAuditLogQuery } = require("./validation");
+    const { buildAuditLogQueries } = require("./query");
+    const poolProvider = options.getPool || require("../db").getPool;
+
+    return asyncHandler(async (req, res) => {
+        // Validate before entering database with methods to parse query and then build
+        const filters = parseAuditLogQuery(req.query);
+        const { list, count } = buildAuditLogQueries(filters);
+
+        //execute the queries
+        const pool = await poolProvider();
+
+        const { rows } = await pool.query(list.text, list.values);
+        const { rows: countRows } = await pool.query(count.text, count.values);
+
+        //convert the database items into API items
+        const items = rows.map(row => ({
+            logId: row.log_id,
+            crudAction: row.crud_action,
+            entityId: row.entity_id,
+            attributeName: row.attribute_name,
+            beforeValue: row.before_value,
+            afterValue: row.after_value,
+            agentId: row.agent_id,
+            dateTime: new Date(row.date_time).toISOString(),
+        }));
+
+        // Audit only after both reads succeed, and finish the INSERT before replying.
+        // Record validated filters and the page's result count, never returned rows.
+        await writeAudit(pool, {
+            crudAction: "Read",
+            agentId: req.user.userId,
+            entityId: filters.entityId !== undefined ? filters.entityId : "audit_log",
+            afterValue: {
+                resource: "audit_log",
+                filters,
+                resultCount: items.length,
+            },
+        });
+
+        // Send the built response
+        return res.status(200).json({
+            items,
+            page: filters.page,
+            pageSize: filters.pageSize,
+            // Postgres COUNT(*) returns an int8, which pg normally exposes as a string.
+            totalItems: Number(countRows[0].total_items),
+        });
+    });
+}
+
+module.exports = { writeAudit, auditChanges, CRUD_ACTIONS, listAuditLogs };
