@@ -21,6 +21,7 @@ const modules = {
     health: "./health",
     idempotency: "./idempotency",
     httpClient: "./http-client",
+    countries: "./countries",
 };
 
 const exportsMap = {
@@ -72,6 +73,10 @@ const exportsMap = {
     // http-client
     callService: "httpClient",
     getServiceToken: "httpClient",
+    // countries
+    COUNTRIES: "countries",
+    findCountry: "countries",
+    toCountryName: "countries",
 };
 
 for (const [name, mod] of Object.entries(exportsMap)) {

@@ -15,6 +15,7 @@ Shared code for every Scrooge Global Bank CRM service and Lambda. It implements 
 | `health` | `GET /health` | STD-HEALTH |
 | `idempotency` | `Idempotency-Key` handling | STD-IDEM |
 | `http-client` | Service-to-service calls | STD-S2S |
+| `countries` | The standard country list for nationality and country fields | |
 
 ## Install
 
@@ -241,6 +242,20 @@ DB_SECRET_JSON={"username":"clients_svc","password":"localdev"}
 ```
 
 Only use this in local `.env` files, which are never committed.
+
+## Countries
+
+`countries/countries.json` is the one country list (ISO 3166-1, plus Kosovo) for `nationality`, `countryOfBirth` and the address `country`. The database stores the list's `name`. `toCountryName()` accepts any spelling on the list (name, ISO alpha-2 or alpha-3 code, alias or nationality word), ignoring case, accents and punctuation, and returns that name, or `null` when the value is not a country:
+
+```js
+const { toCountryName } = require('@crm/shared');
+toCountryName('sgp');          // 'Singapore'
+toCountryName('Singaporean');  // 'Singapore'
+toCountryName('D');            // 'Germany' (passport MRZ code)
+toCountryName('Utopia');       // null
+```
+
+The frontend imports the same JSON, so the form and the API accept the same spellings. Add a spelling to a country's `aliases` rather than writing a mapping elsewhere.
 
 ## Tests
 

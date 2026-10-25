@@ -1,5 +1,6 @@
 'use strict';
 
+const { toCountryName } = require('@crm/shared');
 const { invalid } = require('../validation/params');
 
 const choices = {
@@ -65,6 +66,19 @@ function checkChoices(input) {
   }
 }
 
+// Country fields take any spelling on the shared list ("SG", "sgp", "Singaporean")
+// and store its one standard name, so the same country is never stored two ways.
+const countryFields = ['countryOfBirth', 'nationality', 'country'];
+
+function checkCountries(input) {
+  for (const field of countryFields) {
+    if (!(field in input) || input[field] === null) continue;
+    const name = toCountryName(input[field]);
+    if (!name) invalid(field, 'Choose a country from the list.');
+    input[field] = name;
+  }
+}
+
 function checkIdentity(input) {
   input.identityNumber = input.identityNumber.toUpperCase();
   const identityPattern = input.identityType === 'NRIC' ? /^[STFGM]\d{7}[A-Z]$/ : /^[A-Z0-9]{5,32}$/;
@@ -96,7 +110,9 @@ function checkContact(input) {
 }
 
 function checkPostalCode(record) {
-  const postalPattern = postalPatterns[record.country.toLowerCase()] || /^[A-Za-z0-9 -]+$/;
+  // Clients saved before the country list may hold another spelling of their country.
+  const country = toCountryName(record.country) || record.country;
+  const postalPattern = postalPatterns[country.toLowerCase()] || /^[A-Za-z0-9 -]+$/;
   if (!postalPattern.test(record.postalCode)) invalid('postalCode', 'Enter a valid postal code for this country.');
 }
 
@@ -115,6 +131,7 @@ function validateClientInput(raw, now = new Date()) {
   const input = {};
   for (const field of Object.keys(fieldRules)) input[field] = textValue(field, raw[field]);
   checkChoices(input);
+  checkCountries(input);
   checkIdentity(input);
   checkNationality(input);
   const today = now.toISOString().slice(0, 10);
@@ -146,6 +163,7 @@ function validateClientUpdate(raw, now = new Date()) {
   }
   if (!Object.keys(changes).length) invalid('payload', 'Provide at least one field to update.');
   checkChoices(changes);
+  checkCountries(changes);
   checkDateOfBirth(changes, now.toISOString().slice(0, 10));
   checkContact(changes);
   return changes;

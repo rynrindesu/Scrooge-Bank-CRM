@@ -152,6 +152,26 @@ test('cross-field rules are checked against the stored client', async t => {
   assert.equal((await put(call, { nationality: '' })).body.error.details[0].field, 'nationality');
 });
 
+test('country updates store the standard name and reject values not on the list', async t => {
+  const state = clientDb();
+  const call = await serve(t, createApp({ ...auth, db: state.db }));
+  const result = await put(call, { nationality: 'sgp', countryOfBirth: 'MALAYSIAN' });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.nationality, 'Singapore');
+  assert.equal(result.body.countryOfBirth, 'Malaysia');
+  const rejected = await put(call, { country: 'Utopia' });
+  assert.equal(rejected.status, 400);
+  assert.deepEqual(rejected.body.error.details, [{ field: 'country', issue: 'Choose a country from the list.' }]);
+});
+
+test('a client saved before the country list keeps its postal-code rule', async t => {
+  // An older spelling of the stored country still selects that country's postal format.
+  const state = clientDb(storedClient({ country: 'SG' }));
+  const call = await serve(t, createApp({ ...auth, db: state.db }));
+  assert.equal((await put(call, { postalCode: '654321' })).status, 200);
+  assert.equal((await put(call, { postalCode: '12345' })).body.error.details[0].field, 'postalCode');
+});
+
 test('a deactivated client returns 409 INVALID_STATE', async t => {
   const state = clientDb(storedClient({ status: 'Deactivated' }));
   const call = await serve(t, createApp({ ...auth, db: state.db }));
