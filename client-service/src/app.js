@@ -25,10 +25,12 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
     activeCacheSeconds: 0,
     // An internal service may read a client's profile: the transaction-service access check asks who the client
     // is assigned to. Documents Service creates clients from onboarding jobs (Feature 6 confirm, Path 2).
+    // The ingestion Lambda asks which client owns each account in a file (POST /api/accounts/lookup).
     // Every other route still rejects service tokens.
     serviceRoutes: [
       { method: 'GET', path: '/api/clients/:clientId' },
-      { method: 'POST', path: '/api/clients' }
+      { method: 'POST', path: '/api/clients' },
+      { method: 'POST', path: '/api/accounts/lookup' }
     ],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive })
