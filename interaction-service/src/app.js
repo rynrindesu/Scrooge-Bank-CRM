@@ -7,7 +7,14 @@ const {
   idempotency, notFoundHandler, requestId, requireRole, requireService,
   withTransaction, writeAudit, auditChanges, callService,
 } = db;
-const { validateGoal, validateInteraction, validateTask, nextComplaintStatus, resumeInvestigationStatus } = require('./validation');
+const {
+  validateGoal,
+  validateInteraction,
+  validateTask,
+  nextComplaintStatus,
+  resumeInvestigationStatus,
+} = require('./validation');
+const { createSnapshotHandler, createCaseSummaryHandler } = require('./snapshot');
 
 const PAGE_SIZE_DEFAULT = 20;
 const PAGE_SIZE_MAX = 100;
@@ -117,17 +124,29 @@ async function verifyClientAssignment(req, clientId, lookupClient) {
   if (req.user?.role !== 'Agent') return;
   const baseUrl = process.env.CLIENT_SERVICE_URL;
   if (!baseUrl) throw new AppError('DEPENDENCY_UNAVAILABLE', 'Client access could not be verified');
-  const { data: client } = await lookupClient(`${baseUrl.replace(/\/+$/, '')}/api/clients/${encodeURIComponent(clientId)}`, { timeoutMs: 3000, retries: 1 });
-  if (client?.assignedAgentId !== req.user.userId) throw new AppError('FORBIDDEN', 'This client is not assigned to you');
+  const { data: client } = await lookupClient(
+    `${baseUrl.replace(/\/+$/, '')}/api/clients/${encodeURIComponent(clientId)}`,
+    { timeoutMs: 3000, retries: 1 },
+  );
+  if (client?.assignedAgentId !== req.user.userId) {
+    throw new AppError('FORBIDDEN', 'This client is not assigned to you');
+  }
 }
 
-function createApp({ database = db, authenticateMiddleware, idempotencyMiddleware, lookupClient = callService } = {}) {
+function createApp({
+  database = db,
+  authOptions = {},
+  authenticateMiddleware,
+  idempotencyMiddleware,
+  lookupClient = callService,
+} = {}) {
   const app = express();
   app.use(cors());
   app.use(requestId());
   app.get('/health', health());
   app.use(express.json());
   app.use(authenticateMiddleware || authenticate({
+    ...authOptions,
     serviceRoutes: [
       { method: 'POST', path: '/api/tasks' },
       { method: 'POST', path: '/api/interactions/complaint-counts' },
@@ -375,6 +394,61 @@ function createApp({ database = db, authenticateMiddleware, idempotencyMiddlewar
     );
     res.json({ items: result.rows });
   }));
+
+  const VALID_INTERACTION_TYPES = new Set(['Complaint', 'Goal Discussion', 'Account Servicing', 'Financial Planning/Product Review', 'General Enquiry']);
+  const VALID_OUTCOMES = new Set(['Resolved', 'Follow-up Required', 'Escalated']);
+  const VALID_COMPLAINT_STATUSES = new Set(['Open', 'Investigating', 'Resolved', 'Closed']);
+
+  app.get('/api/admin/interactions', requireRole('Admin'), asyncHandler(async (req, res) => {
+    const details = [];
+    if (req.query.type && !VALID_INTERACTION_TYPES.has(req.query.type)) details.push({ field: 'type', issue: 'invalid value' });
+    if (req.query.status && !VALID_OUTCOMES.has(req.query.status)) details.push({ field: 'status', issue: 'invalid value' });
+    if (req.query.complaintStatus && !VALID_COMPLAINT_STATUSES.has(req.query.complaintStatus)) details.push({ field: 'complaintStatus', issue: 'invalid value' });
+    if (details.length) throw new AppError('VALIDATION_FAILED', 'Invalid filter values', details);
+
+    const { page, pageSize, offset } = pagination(req.query);
+    const conditions = [];
+    const params = [];
+
+    if (req.query.agentId) {
+      params.push(req.query.agentId);
+      conditions.push(`agent_id = $${params.length}`);
+    }
+    if (req.query.type) {
+      params.push(req.query.type);
+      conditions.push(`type = $${params.length}`);
+    }
+    if (req.query.status) {
+      params.push(req.query.status);
+      conditions.push(`outcome = $${params.length}`);
+    }
+    if (req.query.complaintStatus) {
+      params.push(req.query.complaintStatus);
+      conditions.push(`complaint_status = $${params.length}`);
+    }
+
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const pool = await database.getPool();
+    const [rows, count] = await Promise.all([
+      pool.query(
+        `SELECT * FROM interaction ${where} ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, pageSize, offset],
+      ),
+      pool.query(`SELECT count(*)::int AS total FROM interaction ${where}`, params),
+    ]);
+
+    await database.writeAudit(pool, {
+      crudAction: 'Read',
+      entityId: 'admin-interactions',
+      agentId: actorId(req),
+      afterValue: { resource: 'interaction', filters: req.query },
+    });
+
+    res.json(pageResult(rows.rows.map(mapInteraction), page, pageSize, count.rows[0].total));
+  }));
+
+  app.get('/api/clients/:clientId/snapshot', requireRole('Agent', 'Admin'), asyncHandler(createSnapshotHandler(database)));
+  app.get('/api/clients/:clientId/case-summary', requireRole('Agent', 'Admin'), asyncHandler(createCaseSummaryHandler(database)));
 
   app.use(notFoundHandler());
   app.use(errorHandler());
