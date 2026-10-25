@@ -2,12 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from './store';
 import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui';
 import { AUDIT_SERVICES, auditService, listServiceAudit, listAllAudit, anyHasMore } from './api/audit-logs.js';
-import { parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, mergeAuditRows } from './api/audit-view.js';
+import { actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, mergeAuditRows } from './api/audit-view.js';
 
 const blankFilters = { crudAction: '', agentId: '', entityId: '', attributeName: '', from: '', to: '', includeAuditReads: false };
 const ALL = '';
 const time = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
-const actorLabel = entry => entry.agentId.startsWith('unknown:') ? 'Unknown actor' : entry.agentId.startsWith('system:') ? 'System' : 'Recorded actor';
 const recordNames = { users: 'User record', clients: 'Client record', transactions: 'Transaction record', scoring: 'Scoring record', interactions: 'Interaction record', documents: 'Onboarding record' };
 const targetLabel = entry => {
     if (entry.entityId === 'audit_log' || entry.entityId === 'audit:list') return 'Audit trail';
@@ -114,7 +113,7 @@ function AuditDirectory() {
                         <tbody>{rows.length === 0 ? <tr><td colSpan={6}><Empty label="No audit records match these filters." /></td></tr> : rows.map(entry => <tr key={`${entry.service}:${entry.logId}`} className="border-b border-line-soft align-top">
                             <td className="px-4 py-3 whitespace-nowrap text-fg-dim"><time dateTime={entry.dateTime}>{time(entry.dateTime)}</time></td>
                             <td className="px-4 py-3"><Badge>{serviceLabel(entry.service)}</Badge></td>
-                            <td className="px-4 py-3"><div>{actorLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.agentId}</div></td>
+                            <td className="px-4 py-3"><AuditActor entry={entry} /></td>
                             <td className="px-4 py-3"><Badge tone="cyan">{entry.crudAction}</Badge><div className="mt-1">{auditSummary(entry)}</div>{auditOutcome(entry) && <div className={auditOutcome(entry) === 'Failure' ? 'text-danger' : 'text-fg-dim'}>{auditOutcome(entry)}</div>}</td>
                             <td className="px-4 py-3"><div>{targetLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.entityId}</div></td>
                             <td className="px-4 py-3"><Button size="sm" onClick={() => setSelected(entry)} aria-label={`View audit record ${entry.logId}`}>View record</Button></td>
@@ -131,12 +130,12 @@ function AuditDirectory() {
                 </div>}
             </>}
         </Panel>
-        <p className="text-xs text-fg-faint">Times use your local timezone. IDs are shown as recorded. New records can shift results between pages. User-service Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>
+        <p className="text-xs text-fg-faint">Times use your local timezone. Actor names and roles reflect current user profiles; unavailable names appear as Unknown actor. IDs are shown as recorded. New records can shift results between pages. User-service Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>
         {selected && <Modal title="Audit Record" onClose={() => setSelected(null)} wide centered>
             <div className="grid sm:grid-cols-2 gap-x-6">
                 <KeyVal k="Record ID" v={selected.logId} /><KeyVal k="Recorded time (UTC)" v={selected.dateTime} />
                 <KeyVal k="Service" v={serviceLabel(selected.service)} /><KeyVal k="Action" v={selected.crudAction} />
-                <KeyVal k="Actor" v={`${actorLabel(selected)} · ${selected.agentId}`} /><KeyVal k="Target" v={`${targetLabel(selected)} · ${selected.entityId}`} />
+                <KeyVal k="Actor" mono={false} v={<AuditActor entry={selected} />} /><KeyVal k="Target" v={`${targetLabel(selected)} · ${selected.entityId}`} />
                 <KeyVal k="Event" v={auditSummary(selected)} />
             </div>
             {selected.attributeName ? <div className="mt-4">
@@ -145,6 +144,20 @@ function AuditDirectory() {
             </div> : <div className="mt-4 grid sm:grid-cols-2 gap-4"><RecordedValue label="Before" value={selected.beforeValue} /><RecordedValue label="Recorded details" value={selected.afterValue} /></div>}
         </Modal>}
     </div>;
+}
+
+function AuditActor({ entry }) {
+    const name = actorLabel(entry);
+    const role = entry.actor?.name === name ? entry.actor.role : null;
+    return <span className="block space-y-1">
+        <span className="flex flex-wrap items-center gap-2">
+            <span><span className="text-fg-dim">Name:</span> {name}</span>
+            {role && <Badge tone="cyan">{role}</Badge>}
+        </span>
+        <span className="block font-mono text-[10px] text-fg-dim break-all">
+            {name === 'System' ? 'Actor ID' : 'User ID'}: {entry.agentId}
+        </span>
+    </span>;
 }
 
 // A small warning icon beside the Service label; its popup lists the services that could not be read.
