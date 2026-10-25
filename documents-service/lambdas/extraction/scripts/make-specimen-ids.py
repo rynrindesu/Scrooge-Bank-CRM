@@ -4,13 +4,18 @@ Never use real NRICs or passports in fixtures. These images contain only:
   - NRIC: placeholder details (TAN AH KOW, S1234567D, the textbook example number)
   - Passport: ICAO Doc 9303's published specimen (fictional state Utopia, "UTO")
 
+Variants for testing the extraction path:
+  - nric-specimen-sideways.png: the NRIC turned 90 degrees (should still extract)
+  - passport-specimen-upside-down.png: the passport turned 180 degrees (should still extract)
+  - nric-specimen-glare.png: glare over the ID number and name (should go to ManualReview)
+
 Regenerate (needs Python 3 + Pillow) from this Lambda's folder:
   python3 scripts/make-specimen-ids.py
 Then capture their Textract responses with scripts/capture-textract-fixture.js.
 """
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 OUT = Path(__file__).resolve().parent.parent / "fixtures" / "images"
 FONTS = Path("/usr/share/fonts/truetype/dejavu")
@@ -47,7 +52,7 @@ def nric():
     labelled(d, 680, 300, "Sex", "M")
     labelled(d, 310, 380, "Country/Place of birth", "SINGAPORE")
     d.text((40, 580), "SPECIMEN - NOT A REAL DOCUMENT", font=font(SANS, 20), fill=GREY)
-    img.save(OUT / "nric-specimen-front.png")
+    return img
 
 
 # ICAO Doc 9303 Part 4 specimen TD3 machine-readable zone.
@@ -74,11 +79,26 @@ def passport():
     d.rectangle([0, 660, 1250, 880], fill=(255, 255, 255))
     d.text((40, 690), MRZ[0], font=mrz_font, fill=BLACK)
     d.text((40, 770), MRZ[1], font=mrz_font, fill=BLACK)
-    img.save(OUT / "passport-specimen.png")
+    return img
+
+
+def glare(img, boxes):
+    """Washes out each box with a soft white highlight, like light reflecting off a card."""
+    mask = Image.new("L", img.size, 0)
+    d = ImageDraw.Draw(mask)
+    for box in boxes:
+        d.ellipse(box, fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(8))
+    return Image.composite(Image.new("RGB", img.size, (255, 255, 255)), img, mask)
 
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    nric()
-    passport()
+    card = nric()
+    card.save(OUT / "nric-specimen-front.png")
+    card.rotate(90, expand=True).save(OUT / "nric-specimen-sideways.png")
+    glare(card, [(230, 40, 560, 140), (270, 140, 680, 240)]).save(OUT / "nric-specimen-glare.png")
+    book = passport()
+    book.save(OUT / "passport-specimen.png")
+    book.rotate(180).save(OUT / "passport-specimen-upside-down.png")
     print(f"Wrote images to {OUT}")

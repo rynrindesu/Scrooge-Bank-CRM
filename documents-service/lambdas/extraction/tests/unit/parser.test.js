@@ -54,6 +54,32 @@ test("Passport specimen: reads the MRZ and fixes Textract's UT0 (zero) misread",
     assert.equal(result.overallConfidence, 82.55);
 });
 
+test("NRIC specimen photographed sideways: same values as upright, still ExtractionReady", () => {
+    const upright = parseDocument("NRIC", savedResponse("nric-specimen-front.png"));
+    const result = parseDocument("NRIC", savedResponse("nric-specimen-sideways.png"));
+
+    assert.deepEqual(values(result.fields), values(upright.fields));
+    assert.deepEqual(result.missing, []);
+    assert.equal(decideStatus(result.overallConfidence, 90), "ExtractionReady");
+});
+
+test("Passport specimen photographed upside down: same values as upright", () => {
+    const now = new Date("2026-10-09T00:00:00Z");
+    const upright = parseDocument("Passport", savedResponse("passport-specimen.png"), { now });
+    const result = parseDocument("Passport", savedResponse("passport-specimen-upside-down.png"), { now });
+
+    assert.deepEqual(values(result.fields), values(upright.fields));
+    assert.deepEqual(result.missing, []);
+});
+
+test("NRIC specimen with glare over the number and name: both missing, so ManualReview", () => {
+    const result = parseDocument("NRIC", savedResponse("nric-specimen-glare.png"));
+
+    assert.deepEqual(result.missing.sort(), ["fullName", "idNumber"]);
+    assert.equal(result.overallConfidence, 0);
+    assert.equal(decideStatus(result.overallConfidence, 90), "ManualReview");
+});
+
 // ---------- Threshold (IDT-104 acceptance criterion) ----------
 
 test("threshold: at or above gives ExtractionReady, below gives ManualReview", () => {
