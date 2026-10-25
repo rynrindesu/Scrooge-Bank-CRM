@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Field, Input, Select } from './ui'
+import { CountryInput } from './CountryInput'
 
 // Shared by the create and edit forms so both apply the same client-side rules.
 export const clientOptions: Record<string, string[]> = {
@@ -32,6 +33,9 @@ export const clientSections: { title: string; fields: FieldSpec[] }[] = [
   ] }
 ]
 
+// Typed or chosen from the shared country list; client-service stores the list name.
+export const COUNTRY_FIELDS = ['countryOfBirth', 'nationality', 'country']
+
 export type FieldIssue = { field: string; issue: string }
 
 export function ClientFields({ values, onChange, details, readOnly = [], omit = [], hints = {}, sectionExtra }: {
@@ -61,7 +65,9 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
           const locked = readOnly.includes(key)
           return <div key={key}>
             <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={hints[key] ?? (locked ? 'Cannot be changed' : key === 'phoneNumber' ? 'Include +country code' : key === 'dateOfBirth' ? 'Age 18–100' : undefined)}>
-              {clientOptions[key] && !locked ? <Select name={key} value={values[key]} required={required(key, optional)} aria-invalid={details.some(detail => detail.field === key)} onChange={event => onChange(key, event.target.value)}>
+              {COUNTRY_FIELDS.includes(key) && !locked ? <CountryInput name={key} value={values[key] ?? ''} required={required(key, optional)}
+                invalid={details.some(detail => detail.field === key)} onChange={value => onChange(key, value)} />
+              : clientOptions[key] && !locked ? <Select name={key} value={values[key]} required={required(key, optional)} aria-invalid={details.some(detail => detail.field === key)} onChange={event => onChange(key, event.target.value)}>
                 <option value="">Select…</option>{clientOptions[key].map(value => <option key={value}>{value}</option>)}
               </Select> : <Input name={key} type={type || 'text'} value={values[key]} maxLength={max} readOnly={locked} required={!locked && required(key, optional)} aria-invalid={details.some(detail => detail.field === key)}
                 onChange={event => onChange(key, event.target.value)} />}
