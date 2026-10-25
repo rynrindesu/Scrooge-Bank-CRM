@@ -732,8 +732,6 @@ function createClients(
         }
     }
 
-    // Agents list their assigned clients' accounts; Admins (no agentId) any client's,
-    // read-only. The read is audited under whoever made it.
     // Which client owns each account, for transaction ingestion's ownership check. Every existing account is
     // returned, Closed ones and those of deactivated clients too, and unknown IDs are left out. It is a
     // machine-to-machine check, not a user action, so it is not audited.
@@ -746,6 +744,8 @@ function createClients(
         return { accounts: rows };
     }
 
+    // Agents list their assigned clients' accounts; Admins (no agentId) any client's,
+    // read-only. The read is audited under whoever made it.
     async function listAccounts({ clientId, agentId, actorId = agentId }) {
         const items = await db.withTransaction(async (tx) => {
             if (agentId) {
