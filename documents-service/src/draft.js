@@ -8,8 +8,10 @@ const { CONFIRM_FIELDS } = require('./validation');
 
 // Extracted fields that map one-to-one onto client fields. The ID number is
 // stored per document type (idNumber / passportNumber) and becomes identityNumber.
+// address and postalCode come from the back of an NRIC, when it was uploaded.
 const EXTRACTED_AS_IS = [
   'fullName', 'firstName', 'lastName', 'dateOfBirth', 'gender', 'countryOfBirth', 'nationality', 'expiryDate',
+  'address', 'postalCode',
 ];
 
 /**

@@ -43,8 +43,9 @@ function createApp({
   app.get('/api/onboarding/jobs/:jobId', shared.requireRole('Agent', 'Admin'), async (req, res) =>
     res.json(await jobs.get(req.user, v.uuid(req.params.jobId, 'jobId'))));
   // The uploaded ID, shown beside the review form (short-lived S3 link).
+  // ?side=back shows the back of an NRIC, when one was uploaded.
   app.get('/api/onboarding/jobs/:jobId/document', shared.requireRole('Agent', 'Admin'), async (req, res) =>
-    res.json(await jobs.document(req.user, v.uuid(req.params.jobId, 'jobId'))));
+    res.json(await jobs.document(req.user, v.uuid(req.params.jobId, 'jobId'), v.documentQuery(req.query))));
   // IDT-96/97: review submit creates the client through client-service (Path 2).
   app.post('/api/onboarding/jobs/:jobId/confirm', shared.requireRole('Agent'), async (req, res) =>
     res.json(await jobs.confirm(req.user, v.uuid(req.params.jobId, 'jobId'), v.confirmJobInput(req.body))));

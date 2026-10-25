@@ -46,7 +46,7 @@ function Fixture() {
     let retried = false
     return {
       ...realApi,
-      async startOnboardingJob(input: any) { entered = input.manualFields; log(`START ${input.docType} manual=${Object.keys(input.manualFields).length}`); await delay(300); return { jobId: crypto.randomUUID(), uploadUrl: 'about:blank' } },
+      async startOnboardingJob(input: any) { entered = input.manualFields; log(`START ${input.docType} manual=${Object.keys(input.manualFields).length}`); await delay(300); return { jobId: crypto.randomUUID(), uploadUrl: 'about:blank', ...(input.includeBack ? { backUploadUrl: 'about:blank' } : {}) } },
       async uploadDocument() { log('PUT document'); await delay(500) },
       async getOnboardingJob() {
         log('GET job')

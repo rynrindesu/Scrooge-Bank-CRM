@@ -31,12 +31,17 @@ export function listOnboardingAudit(query = '', { signal } = {}) {
     return authenticatedGet(base, `/api/onboarding/audit-logs${query ? `?${query}` : ''}`, { signal });
 }
 
-export async function startOnboardingJob({ docType, manualFields = {} }, { signal } = {}) {
+/**
+ * includeBack (NRIC only) also returns backUploadUrl for the back of the card,
+ * which crm-extraction reads the address from.
+ */
+export async function startOnboardingJob({ docType, manualFields = {}, includeBack = false }, { signal } = {}) {
     // The Documents API does not deduplicate job creation, so the key is only
     // there because the shared POST helper always sends one.
-    const job = await authenticatedPost(base, '/api/onboarding/jobs', { docType, manualFields },
-        crypto.randomUUID(), { signal });
-    if (typeof job?.jobId !== 'string' || typeof job?.uploadUrl !== 'string') {
+    const body = includeBack ? { docType, manualFields, includeBack } : { docType, manualFields };
+    const job = await authenticatedPost(base, '/api/onboarding/jobs', body, crypto.randomUUID(), { signal });
+    if (typeof job?.jobId !== 'string' || typeof job?.uploadUrl !== 'string'
+        || (includeBack && typeof job?.backUploadUrl !== 'string')) {
         throw new Error('The onboarding job could not be started. Try again.');
     }
     return job;
@@ -61,9 +66,14 @@ export function getOnboardingJob(jobId, { signal } = {}) {
     return authenticatedGet(base, `/api/onboarding/jobs/${encodeURIComponent(jobId)}`, { signal });
 }
 
-/** A short-lived link to view the job's uploaded document (shown beside the review form). */
-export function getDocumentLink(jobId, { signal } = {}) {
-    return authenticatedGet(base, `/api/onboarding/jobs/${encodeURIComponent(jobId)}/document`, { signal });
+/**
+ * A short-lived link to view the job's uploaded document (shown beside the review form).
+ * @param {string} jobId
+ * @param {{ signal?: AbortSignal, side?: 'front' | 'back' }} [options] side 'back' is the NRIC's back
+ */
+export function getDocumentLink(jobId, { signal, side = 'front' } = {}) {
+    const query = side === 'back' ? '?side=back' : '';
+    return authenticatedGet(base, `/api/onboarding/jobs/${encodeURIComponent(jobId)}/document${query}`, { signal });
 }
 
 /**

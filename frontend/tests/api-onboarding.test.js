@@ -42,6 +42,16 @@ test('starting a job posts docType and manualFields with the agent session', asy
     assert.deepEqual(JSON.parse(calls[0].body), { docType: 'NRIC', manualFields: {} });
 });
 
+test('includeBack asks for a second upload URL for the back of the NRIC', async () => {
+    await signIn();
+    stubFetch({ jobId: JOB_ID, status: 'Open', uploadUrl: UPLOAD_URL, backUploadUrl: `${UPLOAD_URL}-back` });
+    const job = await startOnboardingJob({ docType: 'NRIC', includeBack: true });
+    assert.equal(job.backUploadUrl, `${UPLOAD_URL}-back`);
+    assert.deepEqual(JSON.parse(calls[0].body), { docType: 'NRIC', manualFields: {}, includeBack: true });
+    stubFetch({ jobId: JOB_ID, status: 'Open', uploadUrl: UPLOAD_URL });
+    await assert.rejects(startOnboardingJob({ docType: 'NRIC', includeBack: true }), /could not be started/);
+});
+
 test('a start response without an upload URL is treated as a failure', async () => {
     await signIn();
     stubFetch({ jobId: JOB_ID, status: 'Open' });
@@ -148,6 +158,8 @@ test('the document link is requested for the job with the agent session', async 
     assert.equal(link.url, 'https://s3.example.test/onboarding/x/document?sig');
     assert.equal(calls[0].url, `http://localhost:3000/api/onboarding/jobs/${JOB_ID}/document`);
     assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
+    await getDocumentLink(JOB_ID, { side: 'back' });
+    assert.equal(calls[1].url, `http://localhost:3000/api/onboarding/jobs/${JOB_ID}/document?side=back`);
 });
 
 test('the onboarding audit trail is read from the Documents API with the session (IDT-125)', async () => {

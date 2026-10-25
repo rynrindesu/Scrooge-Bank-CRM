@@ -7,6 +7,7 @@ const {
     splitFullName,
     isValidNric,
     mrzCheckDigit,
+    parseNricBack,
 } = require("../../src/parser");
 const { savedResponse, responseOf, turned } = require("./helpers");
 
@@ -316,4 +317,39 @@ test("splitFullName proposes a first/last name split", () => {
     assert.deepEqual(splitFullName("JOHN PETER SMITH"), { firstName: "JOHN PETER", lastName: "SMITH" });
     assert.deepEqual(splitFullName("SMITH, JOHN PETER"), { firstName: "JOHN PETER", lastName: "SMITH" });
     assert.deepEqual(splitFullName("MADONNA"), { firstName: "MADONNA", lastName: null });
+});
+
+// ---------- NRIC back (address) ----------
+
+test("NRIC back specimen: address block and postal code, upright or sideways", () => {
+    for (const image of ["nric-specimen-back.png", "nric-specimen-back-sideways.png"]) {
+        const fields = parseNricBack(savedResponse(image));
+        assert.deepEqual(values(fields), { postalCode: "123456", address: "BLK 123 EXAMPLE AVENUE 4, #05-67" }, image);
+        assert.ok(fields.address.confidence > 99, image);
+    }
+});
+
+test("NRIC back: no readable postal line means no address at all", () => {
+    assert.deepEqual(parseNricBack(savedResponse("nric-specimen-back-glare.png")), {});
+    assert.deepEqual(parseNricBack({ Blocks: [] }), {});
+});
+
+test("NRIC back: the barcode number, ID number and date of issue never join the address", () => {
+    const fields = parseNricBack(responseOf([
+        ["12345678901234", 0.05, 0.05],
+        ["S1234567D", 0.05, 0.12],
+        ["10 EXAMPLE STREET", 0.05, 0.2],
+        ["SINGAPORE 654321", 0.05, 0.26],
+        ["Date of issue", 0.05, 0.4],
+    ]));
+    assert.deepEqual(values(fields), { postalCode: "654321", address: "10 EXAMPLE STREET" });
+});
+
+test("NRIC back: text before SINGAPORE on the postal line is part of the address", () => {
+    const fields = parseNricBack(responseOf([
+        ["BLK 5 EXAMPLE ROAD", 0.05, 0.2],
+        ["#01-02 SINGAPORE 100005", 0.05, 0.26],
+    ]));
+    assert.equal(fields.address.value, "BLK 5 EXAMPLE ROAD, #01-02");
+    assert.equal(fields.postalCode.value, "100005");
 });
