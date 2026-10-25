@@ -70,7 +70,9 @@ const fakeDb = {
 };
 
 async function withServer(fn) {
-  const app = createApp({ db: fakeDb, verifier, checkActive: async () => true, clientAccess: fakeAccess });
+  // Client-service's currencies are faked, so the Admin list is tested through the real app without any network.
+  const accountCurrency = { lookup: async () => new Map([['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'SGD']]) };
+  const app = createApp({ db: fakeDb, verifier, checkActive: async () => true, clientAccess: fakeAccess, accountCurrency });
   const server = await new Promise((resolve, reject) => {
     const s = app.listen(0, '127.0.0.1', (err) => (err ? reject(err) : resolve(s)));
   });
@@ -167,6 +169,7 @@ test('an Admin can list transactions, and the read is audited', async () => {
       date: '2026-10-04T08:30:00.000Z',
       status: 'Completed',
       batchId: '11111111-1111-4111-8111-111111111111',
+      currency: 'SGD',
     });
     assert.equal((await call('/api/admin/transactions?clientId=nope', 'admin')).status, 400);
     assert.deepEqual(

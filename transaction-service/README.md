@@ -14,7 +14,7 @@ Feature routes are added one at a time.
 | GET | `/api/admin/ingestion-batches?status=&from=&to=&page=&pageSize=` | Admin | Ingestion batch history (one batch = one ingested file), newest first |
 | GET | `/api/admin/ingestion-batches/{batchId}` | Admin | One batch with its checksum and per-record rejection reasons |
 | GET | `/api/transactions/{transactionId}` | Agent (client assigned to them) | One transaction, with its ingestion source file and ingestion time |
-| GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date |
+| GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date. Each row also has `currency`, the currency of its account: one call to client-service per page (`POST /api/accounts/lookup`), `null` if client-service cannot answer. Other transaction endpoints do not return it, since a client's page already has its accounts |
 | GET | `/api/accounts/{accountId}/transactions?status=&transactionType=&from=&to=&page=&pageSize=` | Agent (client assigned to them) | One account's transactions, newest first by transaction date |
 | GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), or an internal service | One client's transactions across all their accounts, newest first by transaction date |
 | GET | `/api/clients/{clientId}/transactions/summary?days=&accountId=` | Agent (client assigned to them) | One client's money in and out over the last `days` Singapore days (default 30, at most 90): `totalDeposits`, `totalWithdrawals`, `netFlow` and a `daily` list with every day of the window. Completed transactions only. Service tokens are refused |
@@ -41,6 +41,7 @@ List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults 
 | `src/settings.js` | Service settings; requires `DB_SCHEMA=transactions`, and SSL with a CA bundle in production |
 | `src/routes/` | One file per feature: the handlers for its endpoints (`ingestion-batches.js`, `transactions.js`, `account-summaries.js`, `ingestion-trigger.js`) |
 | `src/lib/ingestion-queue.js` | Sends the "ingest now" message to the ingestion queue (SQS), with one safe error if it cannot |
+| `src/lib/account-currency.js` | Asks client-service for the currency of a page's accounts, for the Admin list; never throws |
 | `src/lib/account-summary.js` | Checks the account-summaries body, shapes a result row, and works out `asOf` from a file day |
 | `src/lib/pagination.js` | Validates a list request's `page`, `pageSize`, filters and `from`/`to` |
 | `src/lib/mappers.js` | Turns database rows into the API's JSON (camelCase, ISO UTC dates) |

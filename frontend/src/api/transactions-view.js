@@ -46,7 +46,9 @@ export function mapTransaction(api) {
         type: api.transactionType,
         amount: api.amount,
         date: api.date,
-        status: api.status
+        status: api.status,
+        // Only the Admin list carries the account's currency; elsewhere the page takes it from the client's accounts.
+        currency: typeof api.currency === 'string' ? api.currency : null
     };
 }
 

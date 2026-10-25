@@ -10,11 +10,11 @@ const shared = require('@crm/shared');
  * (Cognito token verification, and the user-service status check via USER_SERVICE_URL, or
  * AUTH_SKIP_ACTIVE_CHECK=true for local development).
  */
-function createApp({ db = shared, verifier, checkActive, clientAccess, ingestionQueue } = {}) {
+function createApp({ db = shared, verifier, checkActive, clientAccess, accountCurrency, ingestionQueue } = {}) {
   const { createIngestionBatchRoutes } = require('./routes/ingestion-batches');
   const batches = createIngestionBatchRoutes({ db });
   const { createTransactionRoutes } = require('./routes/transactions');
-  const transactions = createTransactionRoutes({ db, ...(clientAccess && { clientAccess }) });
+  const transactions = createTransactionRoutes({ db, ...(clientAccess && { clientAccess }), ...(accountCurrency && { accountCurrency }) });
   const { createAccountSummaryRoutes } = require('./routes/account-summaries');
   const accountSummaries = createAccountSummaryRoutes({ db });
   const { createIngestionTriggerRoutes } = require('./routes/ingestion-trigger');
