@@ -2,17 +2,26 @@
 
 Each card is a different made-up person with its own identity number, so the same
 local database can onboard all of them without deleting clients in between.
+
+  fixtures/test-ids/ic/           10 NRICs that should extract cleanly (ExtractionReady)
+  fixtures/test-ids/passport/     10 passports that should extract cleanly
+  fixtures/test-ids/fail/ic/      NRICs that should go to Manual Review or be rejected on confirm
+  fixtures/test-ids/fail/passport/ the same for passports
+The file name of each fail case says what should happen; README.md lists them all.
+
 NRIC numbers carry a valid check letter and passports a valid MRZ (check digits
 included), so extraction reads them like real documents. Passport nationalities
 are real ICAO codes (including Germany's "D") to exercise the country list.
 Every card says SPECIMEN; none shows a real person's details.
 
-Run (needs Python 3 + Pillow) from this Lambda's folder:
+Run (needs Python 3 + Pillow) from this Lambda's folder, then save their Textract
+responses so local fixture mode can read them (about US$0.0015 per image):
   python3 scripts/make-test-ids.py
+  node scripts/capture-textract-fixture.js fixtures/test-ids/*/*.png fixtures/test-ids/fail/*/*.png
 """
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 OUT = Path(__file__).resolve().parent.parent / "fixtures" / "test-ids"
 FONTS = Path("/usr/share/fonts/truetype/dejavu")
@@ -40,11 +49,11 @@ PASSPORTS = [
     ("IDN", "INDONESIA", "INDONESIAN", "SANTOSO", "BUDI", "M", "1990-10-03", "2030-10-02"),
     ("PHL", "PHILIPPINES", "FILIPINO", "REYES", "ANGELICA MAE", "F", "1994-03-28", "2032-03-27"),
     ("IND", "INDIA", "INDIAN", "SHARMA", "PRIYA", "F", "1989-12-12", "2033-12-11"),
-    ("CHN", "CHINA", "CHINESE", "WANG", "HAO", "M", "1992-08-08", "2034-08-07"),
+    ("CHN", "CHINA", "CHINESE", "WANG", "HAORAN ZHIWEI", "M", "1992-08-08", "2034-08-07"),
     ("GBR", "UNITED KINGDOM", "BRITISH CITIZEN", "TAYLOR", "OLIVER JAMES", "M", "1985-02-19", "2030-02-18"),
     ("USA", "UNITED STATES", "UNITED STATES OF AMERICA", "JOHNSON", "EMILY ROSE", "F", "1997-05-30", "2035-05-29"),
     ("AUS", "AUSTRALIA", "AUSTRALIAN", "NGUYEN", "THOMAS", "M", "1980-11-01", "2031-10-31"),
-    ("JPN", "JAPAN", "JAPANESE", "SATO", "YUKI", "F", "1996-09-14", "2034-09-13"),
+    ("JPN", "JAPAN", "JAPANESE", "TAKAHASHI", "YUKI MARIKO", "F", "1996-09-14", "2034-09-13"),
     ("D", "GERMANY", "DEUTSCH", "MUELLER", "LENA", "F", "1991-04-07", "2033-04-06"),
 ]
 
@@ -89,7 +98,9 @@ def mrz(code, surname, given, number, sex, dob, expiry):
     names = f"{surname}<<{given}".replace(" ", "<")
     line1 = f"P<{state}{names}".ljust(44, "<")
     number = number.ljust(9, "<")
-    personal = "<" * 14
+    # The optional personal-number field, filled as in ICAO's specimen: long runs of
+    # '<' filler read less reliably in Textract.
+    personal = f"ZE{number[1:8]}".ljust(14, "<")
     parts = [number + check_digit(number), yymmdd(dob) + check_digit(yymmdd(dob)),
              yymmdd(expiry) + check_digit(yymmdd(expiry)), personal + check_digit(personal)]
     composite = check_digit(parts[0] + parts[1] + parts[2] + parts[3])
@@ -134,15 +145,91 @@ def draw_passport(code, state, nationality, surname, given, number, sex, dob, ex
     return img
 
 
+def glare(img, boxes):
+    """Washes out each box with a soft white highlight, like light off a laminated card."""
+    mask = Image.new("L", img.size, 0)
+    d = ImageDraw.Draw(mask)
+    for box in boxes:
+        d.ellipse(box, fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(8))
+    return Image.composite(Image.new("RGB", img.size, (255, 255, 255)), img, mask)
+
+
+def nric_for(i, dob):
+    return nric_number("S" if dob < "2000" else "T", f"{dob[2:4]}{i:02d}{dob[5:7]}{dob[8]}")
+
+
+def passport_number(i):
+    return f"{'KEPTXAMNRBHWCUZ'[i - 1]}{7310240 + i * 1371:07d}{'ACEGJLNQSVXYDFH'[i - 1]}"
+
+
+# Fail cases: (file name, expected outcome, function returning the image).
+def ic_fails():
+    wrong_letter = nric_for(11, "1990-06-15")[:-1] + "Z"
+    yield ("glare-over-number-and-name", "Manual Review: glare hides the NRIC number and name",
+           lambda: glare(draw_nric(nric_for(12, "1987-02-02"), "GOH KAI LUN", "M", "1987-02-02", "SINGAPORE"),
+                         [(230, 40, 560, 140), (270, 140, 680, 240)]))
+    yield ("blurred", "Manual Review: too blurred to read reliably",
+           lambda: draw_nric(nric_for(13, "1990-10-10"), "LEE HUI MIN", "F", "1990-10-10", "SINGAPORE").filter(ImageFilter.GaussianBlur(5)))
+    yield ("cropped-bottom", "Manual Review: date of birth, sex and country of birth are cut off",
+           lambda: draw_nric(nric_for(14, "1986-07-07"), "YEO CHEE KEONG", "M", "1986-07-07", "SINGAPORE").crop((0, 0, 1012, 290)))
+    yield ("wrong-check-letter", "Manual Review: the NRIC check letter is invalid, so the number is dropped",
+           lambda: draw_nric(wrong_letter, "PRAKASH S/O MUTHU", "M", "1990-06-15", "SINGAPORE"))
+    yield ("under-18", "Extracts, but confirm is rejected: client must be 18-100",
+           lambda: draw_nric(nric_for(15, "2012-03-03"), "CHUA EN QI", "F", "2012-03-03", "SINGAPORE"))
+    yield ("unknown-country-of-birth", "Extracts, but confirm is rejected until a listed country is chosen",
+           lambda: draw_nric(nric_for(16, "1984-12-24"), "HO WEN XUAN", "F", "1984-12-24", "ATLANTIS"))
+
+
+def passport_fails():
+    def bad_check(img_args):
+        img = draw_passport(*img_args)
+        # Repaint the MRZ with the passport-number check digit changed (0 -> 5 etc.).
+        line1, line2 = mrz(img_args[0], img_args[3], img_args[4], img_args[5], img_args[6], img_args[7], img_args[8])
+        line2 = line2[:9] + str((int(line2[9]) + 5) % 10) + line2[10:]
+        d = ImageDraw.Draw(img)
+        d.rectangle([0, 660, 1250, 880], fill=(255, 255, 255))
+        d.text((40, 690), line1, font=font(MONO, 36), fill=BLACK)
+        d.text((40, 770), line2, font=font(MONO, 36), fill=BLACK)
+        return img
+    yield ("expired", "Extracts, but confirm is rejected: the passport has expired",
+           lambda: draw_passport("MYS", "MALAYSIA", "MALAYSIAN", "ISMAIL", "NURUL HUDA", passport_number(11), "F", "1988-01-20", "2024-01-19"))
+    yield ("wrong-mrz-check-digit", "Manual Review: the passport number fails its MRZ check digit",
+           lambda: bad_check(("IDN", "INDONESIA", "INDONESIAN", "WIJAYA", "ADI", passport_number(12), "M", "1993-05-05", "2032-05-04")))
+    yield ("glare-over-mrz", "Manual Review: glare hides the machine-readable lines",
+           lambda: glare(draw_passport("PHL", "PHILIPPINES", "FILIPINO", "DELA CRUZ", "JOSE", passport_number(13), "M", "1989-09-09", "2031-09-08"),
+                         [(60, 650, 700, 880), (600, 650, 1200, 880)]))
+    yield ("blurred", "Manual Review: too blurred to read reliably",
+           lambda: draw_passport("THA", "THAILAND", "THAI", "SRISAI", "NANTANA", passport_number(14), "F", "1995-11-11", "2033-11-10").filter(ImageFilter.GaussianBlur(5)))
+    yield ("under-18", "Extracts, but confirm is rejected: client must be 18-100",
+           lambda: draw_passport("AUS", "AUSTRALIA", "AUSTRALIAN", "BROWN", "CHLOE", passport_number(15), "F", "2011-02-14", "2031-02-13"))
+    yield ("stateless-xxa", "Extracts, but confirm is rejected until a listed nationality is chosen (XXA = stateless)",
+           lambda: draw_passport("XXA", "TRAVEL DOCUMENT", "STATELESS", "PETROV", "IVAN", "Z7399999", "M", "1979-07-07", "2030-07-06"))
+
+
 if __name__ == "__main__":
-    OUT.mkdir(parents=True, exist_ok=True)
-    print(f"{'file':<16} {'number':<10} name")
+    folders = {name: OUT / name for name in ["ic", "passport", "fail/ic", "fail/passport"]}
+    for folder in folders.values():
+        folder.mkdir(parents=True, exist_ok=True)
+    readme = ["# Mock IDs for onboarding tests", "",
+              "Made by `scripts/make-test-ids.py`. Specimens only: no real person's details.", "",
+              "NRICs in `ic/` extract as ExtractionReady. Passports in `passport/` extract every field",
+              "correctly but currently land in Manual Review: the parser scores passport fields by the",
+              "MRZ lines' Textract confidence, which the `<` filler keeps below the 90% threshold",
+              "(ICAO's own specimen scores 82.55%).", "",
+              "| File | Number | Details / expected outcome |", "|---|---|---|"]
     for i, (name, sex, dob, birthplace) in enumerate(NRICS, start=1):
-        number = nric_number("S" if dob < "2000" else "T", f"{dob[2:4]}{i:02d}{dob[5:7]}{dob[8]}")
-        draw_nric(number, name, sex, dob, birthplace).save(OUT / f"nric-{i:02d}.png")
-        print(f"nric-{i:02d}.png     {number:<10} {name}, born {dob} in {birthplace}")
+        number = nric_for(i, dob)
+        draw_nric(number, name, sex, dob, birthplace).save(folders["ic"] / f"ic-{i:02d}.png")
+        readme.append(f"| ic/ic-{i:02d}.png | {number} | {name}, born {dob} in {birthplace.title()} |")
     for i, (code, state, nat, surname, given, sex, dob, expiry) in enumerate(PASSPORTS, start=1):
-        number = f"{'KEPTXAMNRB'[i - 1]}{7310240 + i * 1371:07d}{'ACEGJLNQSV'[i - 1]}"
-        draw_passport(code, state, nat, surname, given, number, sex, dob, expiry).save(OUT / f"passport-{i:02d}.png")
-        print(f"passport-{i:02d}.png {number:<10} {given} {surname}, {code}, expires {expiry}")
-    print(f"Wrote {len(NRICS) + len(PASSPORTS)} images to {OUT}")
+        number = passport_number(i)
+        draw_passport(code, state, nat, surname, given, number, sex, dob, expiry).save(folders["passport"] / f"passport-{i:02d}.png")
+        readme.append(f"| passport/passport-{i:02d}.png | {number} | {given} {surname}, {code}, expires {expiry} |")
+    for kind, cases in [("ic", ic_fails()), ("passport", passport_fails())]:
+        for name, outcome, make in cases:
+            file = f"{kind}-{name}.png"
+            make().save(folders[f"fail/{kind}"] / file)
+            readme.append(f"| fail/{kind}/{file} | | {outcome} |")
+    (OUT / "README.md").write_text("\n".join(readme) + "\n")
+    print("\n".join(readme[4:]))
