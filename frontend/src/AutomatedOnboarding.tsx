@@ -46,11 +46,11 @@ function emptyValues(): Record<string, string> {
 /**
  * jobId null starts a new job; otherwise opens an existing one (from Onboarding
  * Jobs or the dashboard's Pending Verification) at whatever step it has reached.
- * onManual switches to manual entry (NewClientForm) before a job is started.
+ * onChangeMethod goes back to the + New Client method choice before a job is started.
  */
-export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardingApi, onBack, onConfirmed, onManual }: {
+export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardingApi, onBack, onConfirmed, onChangeMethod }: {
   agent: { id: string; name: string }; jobId: string | null; api?: typeof onboardingApi
-  onBack: () => void; onConfirmed: (clientId: string) => void; onManual?: () => void
+  onBack: () => void; onConfirmed: (clientId: string) => void; onChangeMethod?: () => void
 }) {
   const [jobId, setJobId] = useState(initialJobId)
   const [job, setJob] = useState<Job | null>(null)
@@ -212,11 +212,9 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
   const lowScore = job?.status === 'ManualReview'
   const errorBox = error && <div role="alert" className="text-sm text-danger border border-danger/40 p-3">{error}</div>
 
-  return <Panel title={manual ? 'New client · Manual entry' : 'New client · Automated onboarding'} right={<div className="flex gap-2">
-    {stage === 'capture' && onManual && <Button size="sm" variant="ghost" disabled={busy} onClick={onManual}>Enter details manually instead</Button>}
-    <Button size="sm" disabled={busy} onClick={onBack}>Back to clients</Button>
-  </div>}>
+  return <Panel title={manual ? 'New client · Manual entry' : 'New client · AI-assisted onboarding'} right={<Button size="sm" disabled={busy} onClick={onBack}>Back to clients</Button>}>
     {stage === 'capture' && <form onSubmit={startJob} className="p-4 sm:p-6 space-y-6">
+      {onChangeMethod && <button type="button" disabled={busy} onClick={onChangeMethod} className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← Change method</button>}
       <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Enter the client’s contact, employment and income details and upload their identity document. The {values.identityType === 'NRIC' ? 'NRIC' : 'passport'}’s {EXTRACTS[values.identityType as 'NRIC' | 'Passport']} are read automatically, and you review everything before the client is created. Fields marked * are required.</p>
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={[]} omit={IDENTITY_FIELDS} onChange={onChange}

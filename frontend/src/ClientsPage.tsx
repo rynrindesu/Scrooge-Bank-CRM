@@ -14,6 +14,7 @@ import { ReasonDialog } from './ReasonDialog'
 import { canManageClient, canReactivateClient, canViewAllClients } from './client-actions.js'
 import * as userApi from './api/users.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
+import { NewClientChoice } from './NewClientChoice'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -85,6 +86,7 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [creating, setCreating] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   // Automated onboarding page: null = closed; jobId null = a new job.
   // A job opened from the dashboard's Pending Verification starts open here.
   const [onboarding, setOnboarding] = useState<{ jobId: string | null } | null>(initialJobId ? { jobId: initialJobId } : null)
@@ -110,19 +112,25 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   }
   if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
 
+  // + New Client asks for the method first; manual entry and AI-assisted onboarding are separate processes.
+  if (choosing && !allClients) return <NewClientChoice onCancel={() => setChoosing(false)} onChoose={method => {
+    setChoosing(false)
+    if (method === 'manual') setCreating(true)
+    else setOnboarding({ jobId: null })
+  }} />
+
   if (creating && !allClients) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }}
-    onBackToAutomated={() => { setCreating(false); setOnboarding({ jobId: null }) }} />
+    onChangeMethod={() => { setCreating(false); setChoosing(true) }} />
 
   if (onboarding && !allClients) return <AutomatedOnboarding key={onboarding.jobId ?? 'new'} agent={agent} jobId={onboarding.jobId}
     onBack={() => { setOnboarding(null); setRevision(value => value + 1) }}
     onConfirmed={clientId => { setOnboarding(null); setPage(1); setRevision(value => value + 1); setSelected(clientId) }}
-    onManual={() => { setOnboarding(null); setCreating(true) }} />
+    onChangeMethod={() => { setOnboarding(null); setChoosing(true) }} />
 
   return <>
     <ClientList key={`${page}:${status}:${revision}`} api={api} admin={allClients} status={status}
       onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
-      // + New Client starts automated onboarding; manual entry is one click away from there.
-      onRetry={() => setRevision(value => value + 1)} onCreate={() => setOnboarding({ jobId: null })}
+      onRetry={() => setRevision(value => value + 1)} onCreate={() => setChoosing(true)}
       onReview={jobId => setOnboarding({ jobId })}
       onTransactions={() => setShowTransactions(true)} onIngestion={() => setShowIngestion(true)} />
     {showTransactions && <Modal title="Transactions" onClose={() => setShowTransactions(false)} wide centered viewport><AdminTransactionsPage /></Modal>}

@@ -79,7 +79,7 @@ function Fixture() {
       </div>
       {!open && <div className="border border-line bg-panel"><OnboardingJobsSection api={api} onReview={() => setOpen(true)} /></div>}
       {open && <AutomatedOnboarding agent={{ id: 'agent-1', name: 'Example Agent' }} jobId={resumed} api={api} onBack={() => setOpen(false)}
-        onConfirmed={id => { log(`DONE ${id}`); setOpen(false) }} onManual={() => log('MANUAL ENTRY')} />}
+        onConfirmed={id => { log(`DONE ${id}`); setOpen(false) }} onChangeMethod={() => log('CHANGE METHOD')} />}
     </div>
   </>
 }
