@@ -103,6 +103,16 @@ test("checkTargets flags every kind of remote target", () => {
     assert.match(flagged({ ACCOUNT_LOOKUP_MODE: "api", CLIENT_SERVICE_URL: "https://api.itsag3t1.com" }), /account lookup \(api\.itsag3t1\.com\)/);
 });
 
+test("api account lookup counts as local only when both client-service and the token endpoint are on this computer", () => {
+    const apiEnv = { ACCOUNT_LOOKUP_MODE: "api", CLIENT_SERVICE_URL: "http://127.0.0.1:3902", COGNITO_TOKEN_URL: "http://127.0.0.1:3903/oauth2/token" };
+    assert.deepEqual(checkTargets({ ...LOCAL_ENV, ...apiEnv }).remote, [], "both on this computer");
+    assert.match(checkTargets({ ...LOCAL_ENV, ...apiEnv }).targets.join("\n"), /token endpoint: 127\.0\.0\.1/);
+    const tokenElsewhere = { ...LOCAL_ENV, ...apiEnv, COGNITO_TOKEN_URL: "https://crm.auth.ap-southeast-1.amazoncognito.com/oauth2/token" };
+    assert.match(checkTargets(tokenElsewhere).remote.join(), /token endpoint \(crm\.auth/);
+    const serviceElsewhere = { ...LOCAL_ENV, ...apiEnv, CLIENT_SERVICE_URL: "https://api.itsag3t1.com" };
+    assert.match(checkTargets(serviceElsewhere).remote.join(), /account lookup \(api\.itsag3t1\.com\)/);
+});
+
 test("checkTargets reports host names only, never passwords or secret contents", () => {
     const result = checkTargets({ ...LOCAL_ENV, DB_SECRET_JSON: '{"username":"u","password":"db-pass-123"}' });
     assert.doesNotMatch(JSON.stringify(result), /s3cret-pass|db-pass-123|crmfeed/);

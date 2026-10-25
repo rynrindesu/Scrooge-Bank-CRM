@@ -7,12 +7,18 @@
  * This is used when ACCOUNT_LOOKUP_MODE=api.
  * Instead of reading accounts.json, we ask Client Service for account information.
  *
- * Request:
+ * Request (service token only):
  *   POST /api/accounts/lookup
- *   Body: { accountIds: [...] }
+ *   Body: { accountIds: [...] }   1 to 100 different account IDs per call
  *
- * The response format is not confirmed yet.
- * If Client Service uses a different format, update parseLookupResponse().
+ * Response 200:
+ *   { accounts: [{ accountId, clientId, accountStatus }] }
+ * Every existing account is returned, including Closed ones and accounts of deactivated clients.
+ * Unknown accounts are left out, and no match is { accounts: [] }, not a 404.
+ *
+ * Client Service refuses more than 100 accounts in one call (400 VALIDATION_FAILED), so the
+ * accounts of a file are sent in groups of 100. A file normally needs one call, and more only
+ * if it has over 100 different accounts. The answers are merged into one result.
  *
  * This file only retrieves account information.
  * The actual transaction ownership checks happen in external-checks.js.
@@ -28,13 +34,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Limit how many problems are reported.
 const MAX_REPORTED_PROBLEMS = 20;
 
+// The most accounts Client Service accepts in one lookup call.
+const MAX_ACCOUNTS_PER_CALL = 100;
+
 // Settings needed to call Client Service using service authentication.
 const REQUIRED_SETTINGS = ["CLIENT_SERVICE_URL", "COGNITO_TOKEN_URL", "SERVICE_CLIENT_SECRET_ARN"];
 
 /**
  * Check and organise the response from Client Service.
  *
- * Currently expects:
+ * Expects the documented layout:
  *   { accounts: [{ accountId, clientId, accountStatus }] }
  *
  * Returns a Map:
@@ -165,39 +174,29 @@ function createApiLookup({ env = process.env, callService = sharedCallService, l
         ]);
     }
 
-    // Return the function that ingestion will call to retrieve accounts.
-    return async function lookupAccounts(accountIds) {
-
-        // Remove duplicate IDs and convert them to lowercase.
-        const requested = [...new Set(accountIds.map((id) => String(id).toLowerCase()))];
-
-        // No accounts to look up, so no API request is needed.
-        if (requested.length === 0) return {};
-
+    // One call to Client Service for at most 100 accounts. Returns a Map of accountId -> { clientId, accountStatus }.
+    async function lookupGroup(group) {
         let response;
 
         try {
-            // Ask Client Service for all requested accounts in one API call.
             response = await callService(`${baseUrl}/api/accounts/lookup`, {
                 method: "POST",
-                body: { accountIds: requested },
+                body: { accountIds: group },
             });
         } catch (cause) {
             logger.error("Account lookup request failed", {
                 mode: "api",
                 kind: "unavailable",
-                accountIdCount: requested.length, // how many accounts were asked about, never which
+                accountIdCount: group.length, // how many accounts were asked about, never which
                 ...describeCause(cause),
             });
 
             throw new AccountLookupError("unavailable", "The account lookup request failed", cause);
         }
 
-        let known;
-
         try {
             // Validate and organise the response from Client Service.
-            known = parseLookupResponse(response && response.data);
+            return parseLookupResponse(response && response.data);
         } catch (err) {
             if (err instanceof AccountLookupError) {
                 logger.error("Account lookup response was not in the expected format", {
@@ -207,6 +206,42 @@ function createApiLookup({ env = process.env, callService = sharedCallService, l
                 });
             }
             throw err;
+        }
+    }
+
+    // Return the function that ingestion will call to retrieve accounts.
+    return async function lookupAccounts(accountIds) {
+
+        // Remove duplicate IDs and convert them to lowercase.
+        const requested = [...new Set(accountIds.map((id) => String(id).toLowerCase()))];
+
+        // No accounts to look up, so no API request is needed.
+        if (requested.length === 0) return {};
+
+        // Ask in groups of 100 and merge the answers. An account the service returns in two groups is an error.
+        const known = new Map();
+
+        for (let start = 0; start < requested.length; start += MAX_ACCOUNTS_PER_CALL) {
+            const group = requested.slice(start, start + MAX_ACCOUNTS_PER_CALL);
+            const answer = await lookupGroup(group);
+
+            for (const [accountId, account] of answer) {
+                if (known.has(accountId)) {
+                    const problems = [{ index: null, field: "accountId", issue: "appears in more than one response" }];
+                    logger.error("Account lookup response was not in the expected format", {
+                        mode: "api",
+                        kind: "invalid_response",
+                        problems,
+                    });
+                    throw new AccountLookupError(
+                        "invalid_response",
+                        "The account lookup response was not in the expected format",
+                        undefined,
+                        problems,
+                    );
+                }
+                known.set(accountId, account);
+            }
         }
 
         // Return only accounts that were requested.
@@ -221,4 +256,4 @@ function createApiLookup({ env = process.env, callService = sharedCallService, l
     };
 }
 
-module.exports = { createApiLookup, parseLookupResponse, REQUIRED_SETTINGS };
+module.exports = { createApiLookup, parseLookupResponse, REQUIRED_SETTINGS, MAX_ACCOUNTS_PER_CALL };

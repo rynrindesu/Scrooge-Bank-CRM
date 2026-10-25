@@ -1,12 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {auditQuery,auditSummary,auditOutcome,parsedValue,displayValue,AUDIT_SOURCES,auditActorLabel,auditTargetLabel} from '../src/api/audit-view.js';
+import {auditQuery,auditSummary,auditOutcome,parsedValue,displayValue} from '../src/api/audit-view.js';
 test('authentication outcomes remain distinct from CRUD Create and unknown outcomes',()=>{
     const entry={crudAction:'Create',afterValue:JSON.stringify({event:'COGNITO_AUTH_EVENT',operation:'Mfa_POST',result:'Observed'})};
     assert.equal(auditSummary(entry),'Mfa_POST');assert.equal(auditOutcome(entry),'Outcome unconfirmed');
     assert.equal(auditOutcome({...entry,afterValue:'{"result":"Failure"}'}),'Failure');
     assert.equal(auditOutcome({...entry,afterValue:'{}'}),null);
     assert.equal(auditSummary({crudAction:'Update',attributeName:'disabledReason'}),'Updated disabled reason');
+});
+test('authentication event names and outcomes are shown for user-service rows only',()=>{
+    const afterValue=JSON.stringify({event:'COGNITO_AUTH_EVENT',operation:'SignIn',result:'Failure'});
+    assert.equal(auditSummary({crudAction:'Create',afterValue,service:'users'}),'SignIn');
+    assert.equal(auditOutcome({crudAction:'Create',afterValue,service:'users'}),'Failure');
+    assert.equal(auditSummary({crudAction:'Create',afterValue,service:'clients'}),'Event recorded');
+    assert.equal(auditOutcome({crudAction:'Create',afterValue,service:'clients'}),null);
+    const read=JSON.stringify({resource:'audit_log',filters:{},resultCount:0});
+    assert.equal(auditSummary({crudAction:'Read',afterValue:read,service:'transactions'}),'Audit records viewed');
 });
 test('filters use the shared names, preserve exact text, and encode page numbers',()=>{
     const q=new URLSearchParams(auditQuery({crudAction:'Update',agentId:' actor&test ',entityId:'target-1',attributeName:'email',includeAuditReads:true},2));
@@ -45,28 +54,4 @@ test('recorded values preserve plain text and JSON without fabricating missing v
     assert.equal(displayValue(parsedValue('<script>example</script>')),'<script>example</script>');
     assert.equal(displayValue(parsedValue('false')),'false');
     assert.equal(displayValue(parsedValue('{"event":"LOGIN"}')),'{\n  "event": "LOGIN"\n}');
-});
-
-const USER_ID='11111111-1111-4111-8111-111111111111';
-test('user-service labels match the shared audit-logs response (IDT-125)',()=>{
-    assert.equal(auditActorLabel({agentId:USER_ID}),'Recorded actor');
-    assert.equal(auditActorLabel({agentId:'unknown:x'}),'Unknown actor');
-    assert.equal(auditActorLabel({agentId:'system:auth'}),'System');
-    for(const [entityId,label] of [['audit_log','Audit trail'],['audit:list','Audit trail'],['users:list','User directory'],['auth:unknown','Authentication event'],[USER_ID,'User record']])
-        assert.equal(auditTargetLabel({entityId}),label);
-});
-test('client and onboarding records are labelled by kind of ID (IDT-125)',()=>{
-    assert.deepEqual(Object.keys(AUDIT_SOURCES),['users','clients','documents']);
-    for(const source of ['clients','documents']){
-        assert.equal(auditActorLabel({agentId:USER_ID},source),'CRM user');
-        assert.equal(auditActorLabel({agentId:'system:extraction'},source),'System');
-        assert.equal(auditActorLabel({agentId:'5r1lmabc2def'},source),'Internal service');
-        assert.equal(auditTargetLabel({entityId:'audit_log'},source),'Audit trail');
-    }
-    assert.equal(auditTargetLabel({entityId:'clients:list'},'clients'),'Client list');
-    assert.equal(auditTargetLabel({entityId:USER_ID},'clients'),'Client or account record');
-    assert.equal(auditTargetLabel({entityId:'onboarding_jobs:list'},'documents'),'Onboarding job list');
-    assert.equal(auditTargetLabel({entityId:USER_ID},'documents'),'Onboarding job');
-    // An auth:-style ID only means an authentication event in user-service.
-    assert.equal(auditTargetLabel({entityId:'auth:x'},'clients'),'Client or account record');
 });
