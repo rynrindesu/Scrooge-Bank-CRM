@@ -22,6 +22,11 @@ function createClientsRouter(controller) {
         shared.requireRole("Agent"),
         controller.deactivate,
     );
+    router.put(
+        "/:clientId/reactivate",
+        shared.requireRole("Admin"),
+        controller.reactivate,
+    );
     router.get(
         "/:clientId/accounts",
         shared.requireRole("Agent", "Admin"),
@@ -55,6 +60,8 @@ function createClientsRouter(controller) {
 // Mounted at /api/accounts. Account creation stays under /api/clients/:clientId/accounts.
 function createAccountsRouter(controller) {
     const router = express.Router();
+    // Transaction ingestion's ownership check: service tokens only, so user tokens are refused.
+    router.post("/lookup", shared.requireService(), controller.lookupAccounts);
     router.put(
         "/:accountId/close",
         shared.requireRole("Agent"),

@@ -75,10 +75,14 @@ Row ownership (does this account belong to this client?) needs the Client Servic
 So the lookup has two modes, picked by one setting, `ACCOUNT_LOOKUP_MODE`:
 
 - `stub` – reads a local JSON file of accounts (used now).
-- `api` – calls the Client Service `POST /api/accounts/lookup` through `@crm/shared`.
-  Switching only needs the environment variable, not a code change.
+- `api` – calls the Client Service `POST /api/accounts/lookup` through `@crm/shared`, with a service token.
+  Switching only needs the environment variable, not a code change. The request is
+  `{ "accountIds": [...] }` and the answer is `{ "accounts": [{ "accountId", "clientId", "accountStatus" }] }`:
+  every existing account (Closed ones too), with unknown accounts left out.
 
-There is always **one lookup per file**, never one per row.
+The lookup is made **per file**, never per row. Client Service accepts at most 100 accounts per call, so a
+file's distinct accounts are sent in groups of 100: one call for most files, more only for a file with over 100
+different accounts. The answers are merged, and an account that comes back in two answers is an error.
 
 ## The trigger message
 

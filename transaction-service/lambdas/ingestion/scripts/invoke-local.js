@@ -254,15 +254,16 @@ function checkTargets(env) {
         note("S3", endpoint, LOCAL_HOSTS.has(hostOf(endpoint)));
     }
 
-    // API-based account lookup may connect to another service.
+    // API-based account lookup connects to client-service, and to the token endpoint that signs its calls.
+    // Both count as local only when they are on this computer (see tests/account-lookup for local stand-ins).
     if (
         (env.ACCOUNT_LOOKUP_MODE || "").trim().toLowerCase() === "api"
     ) {
-        note(
-            "account lookup",
-            hostOf(env.CLIENT_SERVICE_URL) || "client-service",
-            false,
-        );
+        const lookupHost = hostOf(env.CLIENT_SERVICE_URL);
+        note("account lookup", lookupHost || "client-service", LOCAL_HOSTS.has(lookupHost));
+
+        const tokenHost = hostOf(env.COGNITO_TOKEN_URL);
+        if (tokenHost) note("token endpoint", tokenHost, LOCAL_HOSTS.has(tokenHost));
     }
 
     return { targets, remote };
