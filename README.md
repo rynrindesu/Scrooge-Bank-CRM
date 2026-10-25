@@ -95,6 +95,7 @@ These are for **fresh feature database** whose service tables have not been crea
     -v ON_ERROR_STOP=1 --single-transaction \
     -f interaction-service/migrations/001_interaction_tables.sql \
     -f interaction-service/migrations/002_interaction_types_and_channels.sql
+    -f "interaction-service/migrations/003_client_insight.sql"
 )
 ```
 These commands use the shared local database password `localdev`. If a command fails, the block stops; earlier successful service migrations remain applied. Apply only missing migrations when continuing.
