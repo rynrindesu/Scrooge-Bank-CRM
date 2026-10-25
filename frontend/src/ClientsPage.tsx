@@ -11,7 +11,8 @@ import { IngestionPage } from './IngestionPage'
 import { AdminTransactionsPage } from './AdminTransactionsPage'
 import { EditClientForm } from './EditClientForm'
 import { ReasonDialog } from './ReasonDialog'
-import { canManageClient, canViewAllClients } from './client-actions.js'
+import { canManageClient, canReactivateClient, canViewAllClients } from './client-actions.js'
+import * as userApi from './api/users.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
 import { getSnapshot } from './api/interactions.js'
 import { ClientTransactions } from './ClientTransactions'
@@ -786,9 +787,11 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
   const [showDetails, setShowDetails] = useState(false)
   const [editing, setEditing] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
+  const [reactivating, setReactivating] = useState(false)
   // Hidden for other roles and states; the API enforces the same rules.
   const canEdit = canManageClient(agent, client)
   const isAgent = agent.role === 'agent'
+  const canReactivate = canReactivateClient(agent, client)
   useEffect(() => {
     if (!showDetails) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowDetails(false) }
@@ -803,7 +806,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
     {error && <LoadError message={error} onRetry={onRetry} />}
     {client && editing && <EditClientForm client={client} api={api} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRetry() }} />}
     {client && !editing && <>
-      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button>{canEdit && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Edit</Button>}{canEdit && <Button size="sm" variant="danger" onClick={() => setDeactivating(true)}>Deactivate</Button>}</div>}>
+      <Panel title={client.clientId} right={<div className="flex gap-2"><Button size="sm" variant="ghost" onClick={() => setShowDetails(true)}>View Full Details</Button>{canEdit && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Edit</Button>}{canEdit && <Button size="sm" variant="danger" onClick={() => setDeactivating(true)}>Deactivate</Button>}{canReactivate && <Button size="sm" variant="primary" onClick={() => setReactivating(true)}>Reactivate</Button>}</div>}>
         <div className="p-5">
           <div className="flex items-start gap-4">
             <div className="w-16 h-16 shrink-0 border border-line bg-panel-2 flex items-center justify-center font-mono text-xl font-semibold text-signal">{initials}</div>
@@ -836,12 +839,53 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
         explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}
         onConfirm={reason => api.deactivateClient(client.clientId, reason)}
         onDone={() => { setDeactivating(false); onRetry() }} onClose={() => setDeactivating(false)} />}
+      {reactivating && <ReactivateDialog client={client} api={api}
+        onDone={() => { setReactivating(false); onRetry() }} onClose={() => setReactivating(false)} />}
       {showDetails && <Modal title={`Client Details · ${client.fullName}`} onClose={() => setShowDetails(false)} wide centered viewport>
         <Details client={client} />
         <div className="flex justify-end gap-2 mt-4"><Button onClick={() => setShowDetails(false)}>Close</Button>{canEdit && <Button variant="primary" onClick={() => { setShowDetails(false); setEditing(true) }}>Edit</Button>}</div>
       </Modal>}
     </>}
   </div>
+}
+
+type AgentOption = { userId: string; firstName: string; lastName: string }
+
+// Admin only. The client goes back to its previous agent unless the Admin picks another active Agent.
+// The API checks the agent again, so the list is only a convenience.
+function ReactivateDialog({ client, api, users = userApi, onDone, onClose }: { client: ClientProfile; api: typeof clientApi; users?: typeof userApi; onDone: () => void; onClose: () => void }) {
+  const [agents, setAgents] = useState<AgentOption[] | null>(null)
+  const [agentsError, setAgentsError] = useState(false)
+  const [choice, setChoice] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    users.listUsers(new URLSearchParams({ role: 'Agent', status: 'Active', pageSize: '100' }).toString())
+      .then((result: { items: AgentOption[] }) => { if (!cancelled) setAgents(result.items) })
+      .catch(() => { if (!cancelled) setAgentsError(true) })
+    return () => { cancelled = true }
+  }, [users])
+  const name = (user: AgentOption) => `${user.firstName} ${user.lastName}`
+  const previous = agents?.find(user => user.userId === client.assignedAgentId)
+  // Once the list has loaded without the previous agent, they have left or been disabled.
+  const previousGone = agents !== null && !previous
+
+  return <ReasonDialog title="Reactivate client" confirmLabel="Reactivate client" tone="primary"
+    ready={!previousGone || choice !== ''}
+    forbiddenMessage="Only an Admin can reactivate a client."
+    notFoundMessage="This client could not be found."
+    unavailableMessage="Reactivation could not be confirmed. Reload the client and check before trying again."
+    explanation={<>{client.fullName} will become Active again and return to the assigned agent's client list. Closed accounts stay closed.</>}
+    onConfirm={reason => api.reactivateClient(client.clientId, reason, choice || undefined)}
+    onDone={onDone} onClose={onClose}>
+    {busy => <Field label="Assigned agent" hint={agentsError ? 'Active agents could not be loaded. The client will return to their previous agent.' : previousGone ? 'The previous agent is no longer active. Choose an agent.' : undefined}>
+      <Select name="assignedAgentId" value={choice} disabled={busy || agents === null} onChange={event => setChoice(event.target.value)}>
+        {previousGone
+          ? <option value="" disabled>Choose an agent…</option>
+          : <option value="">Previous agent · {previous ? name(previous) : client.assignedAgentId}</option>}
+        {agents?.filter(user => user.userId !== client.assignedAgentId).map(user => <option key={user.userId} value={user.userId}>{name(user)}</option>)}
+      </Select>
+    </Field>}
+  </ReasonDialog>
 }
 
 type DetailField = { key: keyof ClientProfile; label: string; date?: boolean; wide?: boolean }

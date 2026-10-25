@@ -56,6 +56,7 @@ const exportsMap = {
     // audit
     writeAudit: "audit",
     auditChanges: "audit",
+    listAuditLogs: "audit",
     // cors
     cors: "cors",
     // auth

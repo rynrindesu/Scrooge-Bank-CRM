@@ -141,11 +141,11 @@ test('Agent management uses the same authenticated API with the Agent role', asy
     assert.equal(calls[2].headers.Authorization, 'Bearer access-test');
 });
 
-test('audit requests use the real session and preserve server filters and cursor', async () => {
+test('audit requests use the shared endpoint, real session, filters and page-number metadata', async () => {
     callbackState(); await api.finishLogin();
-    response = { items: [], pageSize: 25, nextCursor: null };
-    assert.deepEqual(await api.listAudit('action=Update&cursor=abc'), response);
-    assert.equal(calls[1].url, '/api/user-audit?action=Update&cursor=abc');
+    response = { items: [], page: 2, pageSize: 20, totalItems: 21 };
+    assert.deepEqual(await api.listAudit('crudAction=Update&agentId=system%3Aimport&page=2&pageSize=20'), response);
+    assert.equal(calls[1].url, '/api/users/audit-logs?crudAction=Update&agentId=system%3Aimport&page=2&pageSize=20');
     assert.equal(calls[1].headers.Authorization, 'Bearer access-test');
 });
 

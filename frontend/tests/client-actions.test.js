@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REASON_MAX, canCloseAccount, canManageClient, canViewAllClients, reasonFailure, reasonReady } from '../src/client-actions.js';
+import { REASON_MAX, canCloseAccount, canManageClient, canReactivateClient, canViewAllClients, reasonFailure, reasonReady } from '../src/client-actions.js';
 
 const agent = { id: 'a', role: 'agent' };
 
@@ -26,6 +26,19 @@ test('reason dialog failures show the API message, the reason issue, or the unav
     assert.equal(reasonFailure({ status: 404 }, { notFound: 'Account gone.' }), 'Account gone.');
     assert.equal(reasonFailure({ status: 404 }), 'This client is no longer assigned to you.');
     assert.match(reasonFailure(new Error('network')), /could not be confirmed/);
+    // Another field's issue (the chosen agent) is shown when the reason itself is fine.
+    assert.equal(reasonFailure({ status: 400, message: 'Check the highlighted fields.', details: [{ field: 'assignedAgentId', issue: 'Choose an active Agent.' }] }), 'Choose an active Agent.');
+    assert.equal(reasonFailure({ status: 403 }), 'Only the assigned Agent can do this.');
+    assert.equal(reasonFailure({ status: 403 }, { forbidden: 'Only an Admin can reactivate a client.' }), 'Only an Admin can reactivate a client.');
+});
+
+test('Reactivate is shown only to Admins and Root Admin on Deactivated clients', () => {
+    for (const role of ['admin', 'root_admin']) {
+        assert.equal(canReactivateClient({ role }, { status: 'Deactivated' }), true);
+        assert.equal(canReactivateClient({ role }, { status: 'Active' }), false);
+    }
+    assert.equal(canReactivateClient(agent, { status: 'Deactivated' }), false);
+    assert.equal(canReactivateClient({ role: 'admin' }, null), false);
 });
 
 test('Close account is shown only to Agents on Active accounts', () => {
