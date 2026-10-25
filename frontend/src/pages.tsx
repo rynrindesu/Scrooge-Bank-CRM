@@ -5,6 +5,9 @@ import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, Co
 import { ReasonDialog } from './ReasonDialog'
 import { DISCARD_MESSAGE, ONBOARDING_STATUS_LABEL as JOB_STATUS_LABEL, onboardingTone as jobTone, pendingJobName, usePendingOnboardingJobs } from './AutomatedOnboarding'
 import * as onboardingApi from './api/onboarding.js'
+import { getSnapshot, listAgentTasks, updateClientTaskStatus, createClientInteraction } from './api/interactions.js'
+import { listClients, listAdminClients } from './api/clients.js'
+import { listUsers } from './api/users.js'
 
 /* Scope helper: Agent visibility follows original creation, not reassignment. */
 function useVisibleClients() {
@@ -38,9 +41,9 @@ const BG: Record<string, string> = { signal: 'bg-signal', amber: 'bg-amber', dan
  * DASHBOARD
  * ================================================================== */
 export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onReviewJob?: (jobId: string) => void }) {
-  const { state, currentUser } = useStore()
-  const clients = useVisibleClients()
+  const { currentUser } = useStore()
   const isAgent = currentUser?.role === 'agent'
+  const isRootAdmin = currentUser?.role === 'root_admin'
   // Pending Verification comes from the Documents API (Feature 6), not the prototype store
   const [jobsRevision, setJobsRevision] = useState(0)
   const [discardJob, setDiscardJob] = useState<{ jobId: string; name: string } | null>(null)
@@ -53,22 +56,84 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
       .then((page: { totalItems: number }) => setProcessingJobs(page.totalItems)).catch(() => {})
     return () => controller.abort()
   }, [isAgent, jobsRevision])
-  const myTasks = state.tasks.filter((t) => (isAgent ? t.assignedAgentId === currentUser?.id : true) && t.status !== 'Done')
-  const highRisk = state.risk.filter((r) => r.riskLevel === 'High' && clients.some((c) => c.id === r.clientId))
-  const agents = state.users.filter((user) => user.role === 'agent')
-  const admins = state.users.filter((user) => user.role === 'admin')
-  const isRootAdmin = currentUser?.role === 'root_admin'
+
+  // Live client count — seed createdBy IDs ('USR-00xx') never match real Cognito UUIDs
+  const [clientStats, setClientStats] = useState<{ total: number; active?: number } | null>(null)
+  useEffect(() => {
+    if (!currentUser) return
+    const ctrl = new AbortController()
+    if (isAgent) {
+      listClients({ pageSize: 100, signal: ctrl.signal })
+        .then((r: any) => {
+          const active = (r.items ?? []).filter((c: any) => c.status === 'Active').length
+          setClientStats({ total: r.totalItems, active })
+        })
+        .catch(() => {})
+    } else {
+      Promise.all([
+        listAdminClients({ pageSize: 1, signal: ctrl.signal }),
+        listAdminClients({ pageSize: 1, status: 'Active', signal: ctrl.signal }),
+      ])
+        .then(([all, active]: any[]) => setClientStats({ total: all.totalItems, active: active.totalItems }))
+        .catch(() => {})
+    }
+    return () => ctrl.abort()
+  }, [isAgent, currentUser?.id])
+
+  // Live open task count — seed task assignedAgentIds never match real Cognito UUIDs
+  const [taskStats, setTaskStats] = useState<{ open: number; highPriority: number } | null>(null)
+  useEffect(() => {
+    if (!isAgent || !currentUser) return
+    const ctrl = new AbortController()
+    listAgentTasks(currentUser.id, { pageSize: 100, signal: ctrl.signal })
+      .then((r: any) => {
+        const open = (r.items ?? []).filter((t: any) => t.status !== 'Done')
+        setTaskStats({ open: open.length, highPriority: open.filter((t: any) => t.priority === 'High').length })
+      })
+      .catch(() => {})
+    return () => ctrl.abort()
+  }, [isAgent, currentUser?.id])
+
+  // Live user counts — user-service returns role as 'Admin'/'Agent', status as 'Active'/'Disabled'
+  const [userCounts, setUserCounts] = useState<{ agents: number; activeAgents: number; admins?: number; activeAdmins?: number } | null>(null)
+  useEffect(() => {
+    if (isAgent || !currentUser) return
+    let cancelled = false
+    const calls: Promise<any>[] = [
+      listUsers('role=Agent&pageSize=1'),
+      listUsers('role=Agent&status=Active&pageSize=1'),
+    ]
+    if (isRootAdmin) {
+      calls.push(listUsers('role=Admin&pageSize=1'))
+      calls.push(listUsers('role=Admin&status=Active&pageSize=1'))
+    }
+    Promise.all(calls)
+      .then((results: any[]) => {
+        if (cancelled) return
+        setUserCounts({
+          agents: results[0].totalItems,
+          activeAgents: results[1].totalItems,
+          ...(isRootAdmin ? { admins: results[2].totalItems, activeAdmins: results[3].totalItems } : {}),
+        })
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [isAgent, isRootAdmin, currentUser?.id])
+
+  // Churn risk: scoring service API not yet implemented — show empty until wired
+  const highRisk: any[] = []
+
   const stats = isAgent
     ? [
-        { k: 'My Clients', v: clients.length, sub: `${clients.filter((c) => c.status === 'Active').length} active`, tone: 'cyan' as const, to: 'clients' },
-        { k: 'Open Tasks', v: myTasks.length, sub: `${myTasks.filter((t) => t.priority === 'High').length} high priority`, tone: 'amber' as const, to: 'tasks' },
+        { k: 'My Clients', v: clientStats !== null ? clientStats.total : '—', sub: clientStats !== null ? `${clientStats.active} active` : 'Loading…', tone: 'cyan' as const, to: 'clients' },
+        { k: 'Open Tasks', v: taskStats !== null ? taskStats.open : '—', sub: taskStats !== null ? `${taskStats.highPriority} high priority` : 'Loading…', tone: 'amber' as const, to: 'tasks' },
         { k: 'High Churn Risk', v: highRisk.length, sub: 'needs outreach', tone: 'danger' as const, to: 'risk' },
       ]
     : [
-        { k: 'Total Clients', v: clients.length, sub: `${clients.filter((c) => c.status === 'Active').length} active`, tone: 'cyan' as const, to: 'clients' },
-        { k: 'Total Agents', v: agents.length, sub: `${agents.filter((agent) => agent.status === 'active').length} active`, tone: 'signal' as const, to: 'users' },
+        { k: 'Total Clients', v: clientStats !== null ? clientStats.total : '—', sub: clientStats !== null ? `${clientStats.active} active` : 'Loading…', tone: 'cyan' as const, to: 'clients' },
+        { k: 'Total Agents', v: userCounts !== null ? userCounts.agents : '—', sub: userCounts !== null ? `${userCounts.activeAgents} active` : 'Loading…', tone: 'signal' as const, to: 'users' },
         // Root admin only — admins cannot see or manage other admins
-        ...(isRootAdmin ? [{ k: 'Total Admins', v: admins.length, sub: `${admins.filter((admin) => admin.status === 'active').length} active`, tone: 'violet' as const, to: 'admins' }] : []),
+        ...(isRootAdmin ? [{ k: 'Total Admins', v: userCounts?.admins !== undefined ? userCounts.admins : '—', sub: userCounts?.admins !== undefined ? `${userCounts.activeAdmins} active` : 'Loading…', tone: 'violet' as const, to: 'admins' }] : []),
         { k: 'High Risk Watchlist', v: highRisk.length, sub: 'clients need attention', tone: 'danger' as const, to: 'risk' },
       ]
 
@@ -131,11 +196,10 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
           ) : (
             <ul>
               {highRisk.map((r) => {
-                const c = state.clients.find((x) => x.id === r.clientId)!
                 return (
                   <li key={r.clientId} className="px-4 py-3 border-b border-line-soft last:border-0">
                     <div className="flex items-center justify-between">
-                      <div className="text-[13px] text-fg">{c.firstName} {c.lastName}</div>
+                      <div className="text-[13px] text-fg">{r.clientName ?? r.clientId}</div>
                       <span className="font-mono text-danger text-[13px] tnum">{riskScoreText(r.riskScore)}%</span>
                     </div>
                     <div className="font-mono text-[11px] text-fg-faint mt-0.5">{r.reasons[0]}</div>
@@ -171,6 +235,56 @@ function FilterSelect({ label, width, value, onChange, children }: { label: stri
       <Field label={label}>
         <Select value={value} onChange={(e) => onChange(e.target.value)} className="text-[12px]">{children}</Select>
       </Field>
+    </div>
+  )
+}
+
+function FilterCombobox({ label, width, value, onChange, options, placeholder = 'All' }: {
+  label: string; width: string; value: string
+  onChange: (value: string) => void
+  options: { value: string; label: string }[]
+  placeholder?: string
+}) {
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState(false)
+  const ref = React.useRef<HTMLDivElement>(null)
+  const selected = options.find((o) => o.value === value)
+  const filtered = query ? options.filter((o) => o.label.toLowerCase().includes(query.toLowerCase())) : options
+
+  useEffect(() => {
+    if (!open) return
+    const handler = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [open])
+
+  const select = (v: string) => { onChange(v); setQuery(''); setOpen(false) }
+
+  return (
+    <div className={`${width} relative`} ref={ref}>
+      <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint mb-1">{label}</div>
+      <div className="relative flex items-center border border-line bg-panel h-8">
+        <input
+          className="flex-1 min-w-0 px-2 bg-transparent font-mono text-[12px] text-fg placeholder:text-fg-faint outline-none"
+          placeholder={selected ? selected.label : placeholder}
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); setOpen(true) }}
+          onFocus={() => setOpen(true)}
+        />
+        {value !== 'all' && !query && (
+          <button className="px-2 text-fg-faint hover:text-fg font-mono text-[11px] cursor-pointer" onClick={() => select('all')} aria-label="Clear">✕</button>
+        )}
+        <span className="px-2 text-fg-faint pointer-events-none font-mono text-[10px]">▾</span>
+      </div>
+      {open && (
+        <div className="absolute z-20 top-full left-0 right-0 mt-px border border-line bg-panel shadow-2xl max-h-52 overflow-y-auto">
+          {!query && <button className="w-full text-left px-3 py-2 font-mono text-[12px] text-fg-dim hover:bg-panel-2 cursor-pointer" onMouseDown={() => select('all')}>{placeholder}</button>}
+          {filtered.length === 0 && <div className="px-3 py-2 font-mono text-[11px] text-fg-faint">No matches</div>}
+          {filtered.map((o) => (
+            <button key={o.value} className={`w-full text-left px-3 py-2 font-mono text-[12px] hover:bg-panel-2 cursor-pointer ${o.value === value ? 'text-signal' : 'text-fg'}`} onMouseDown={() => select(o.value)}>{o.label}</button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -505,7 +619,7 @@ function TransactionsView({ accounts, initialAccountId = null, showClient = fals
       {showClient && (
           <FilterSelect label="Client" width="w-56" value={clientFilter} onChange={(v) => { setClientFilter(v); setAccountFilter('all') }}>
             <option value="all">All Clients</option>
-            {clientOptions.map((c) => <option key={c.id} value={c.id}>{c.firstName} {c.lastName}</option>)}
+            {clientOptions.map((c: any) => <option key={c.clientId} value={c.clientId}>{c.fullName ?? `${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()}</option>)}
           </FilterSelect>
         )}
         <FilterSelect label="Account" width="w-56" value={accountFilter} onChange={setAccountFilter}>
@@ -618,6 +732,15 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
     if (viewedRef.current === client.id) return
     viewedRef.current = client.id
     log({ action: 'CLIENT_VIEWED', category: 'CLIENT', target: client.id, detail: `profile opened by ${currentUser?.role === 'agent' ? 'agent' : 'admin'}` })
+  }, [client.id])
+  const [snapshotTxns, setSnapshotTxns] = useState<any[] | null>(null)
+  useEffect(() => {
+    setSnapshotTxns(null)
+    const controller = new AbortController()
+    getSnapshot(client.id, { signal: controller.signal })
+      .then((res: any) => { if (Array.isArray(res?.recentTransactions?.items)) setSnapshotTxns(res.recentTransactions.items) })
+      .catch(() => {})
+    return () => controller.abort()
   }, [client.id])
   const [logGoalId, setLogGoalId] = useState<string | null>(null) // Log Interaction opened from a goal → Goal Discussion preselected
   const startCloseAccount = (a: Account) => (a.currentBalance !== 0 ? setCloseBlocked(a) : (setCloseReason(''), setAccountToClose(a.id)))
@@ -807,14 +930,20 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
           </DashCard>
 
           {/* Transactions */}
-          <DashCard title="Transactions" count={txns.length} tone="signal" onClick={() => setOpen('txns')}>
-            {txns.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">No transactions</div> : (
-              <div className="space-y-2">
-                <CashFlowChart txns={txns} compact />
-                <div className="flex items-center justify-between font-mono text-[11px]">
-                  <span className="text-fg-dim truncate">{txns[0].description}</span>
-                  <span className={`tnum ${txns[0].type === 'Deposit' ? 'text-signal' : 'text-fg'}`}>{txns[0].type === 'Deposit' ? '+' : '−'}{fmtMoney(txns[0].amount, txns[0].currency)}</span>
-                </div>
+          <DashCard title="Transactions" count={txns.length} tone="signal">
+            {snapshotTxns === null ? (
+              <div className="font-mono text-[11px] text-fg-faint">Loading…</div>
+            ) : snapshotTxns.length === 0 ? (
+              <div className="font-mono text-[11px] text-fg-faint">No transactions</div>
+            ) : (
+              <div className="space-y-1.5">
+                {snapshotTxns.map((t: any) => (
+                  <div key={t.transactionId} className="flex items-center justify-between font-mono text-[11px]">
+                    <span className="text-fg-faint">{fmtDate(t.date)}</span>
+                    <span className={`tnum ${t.transactionType === 'Deposit' ? 'text-signal' : 'text-fg'}`}>{t.transactionType === 'Deposit' ? '+' : '−'}{Number(t.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  </div>
+                ))}
+                <Button size="sm" variant="ghost" onClick={() => setOpen('txns')} className="w-full mt-1">View All Transactions</Button>
               </div>
             )}
           </DashCard>
@@ -1815,13 +1944,11 @@ const completionMessage = (taskId: string, r: TaskCompletionResult | null) => [
 type TaskSourceFilter = 'all' | Task['source']
 
 export function TasksPage({ initialSource = null, onInitialSourceConsumed, onViewInteraction, onViewChurnRisk }: { initialSource?: TaskSourceFilter | null; onInitialSourceConsumed?: () => void; onViewInteraction?: (clientId: string, interactionId: string) => void; onViewChurnRisk?: (clientId: string) => void }) {
-  const { state, currentUser, completeTask } = useStore()
-  const clients = useVisibleClients()
+  const { state, currentUser } = useStore()
   const isAgent = currentUser?.role === 'agent'
   const [filter, setFilter] = useState<TaskFilter>('open')
-  const [completing, setCompleting] = useState<Task | null>(null)
+  const [completing, setCompleting] = useState<any | null>(null)
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null)
-  const detailTask = detailTaskId ? state.tasks.find((t) => t.id === detailTaskId) ?? null : null
   const [clientFilter, setClientFilter] = useState('all')
   const [priorityFilter, setPriorityFilter] = useState<'all' | Task['priority']>('all')
   const [sourceFilter, setSourceFilter] = useState<TaskSourceFilter>(initialSource ?? 'all')
@@ -1830,7 +1957,29 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
   const [toast, setToast] = useState('')
   useEffect(() => { if (initialSource) onInitialSourceConsumed?.() }, [])
 
-  const scoped = state.tasks.filter((t) => (isAgent ? t.assignedAgentId === currentUser?.id : clients.some((c) => c.id === t.clientId)))
+  // Live data from API — seed store IDs ('USR-00xx', 'TSK-00xx') never match real Cognito UUIDs
+  const [liveTasks, setLiveTasks] = useState<any[]>([])
+  const [liveClients, setLiveClients] = useState<any[]>([])
+  const [tasksRevision, setTasksRevision] = useState(0)
+  useEffect(() => {
+    if (!currentUser) return
+    const ctrl = new AbortController()
+    listAgentTasks(currentUser.id, { pageSize: 100, signal: ctrl.signal })
+      .then((r: any) => setLiveTasks((r.items ?? []).map((t: any) => ({ ...t, id: t.taskId }))))
+      .catch(() => {})
+    return () => ctrl.abort()
+  }, [currentUser?.id, tasksRevision])
+  useEffect(() => {
+    if (!currentUser) return
+    const ctrl = new AbortController()
+    listClients({ pageSize: 100, signal: ctrl.signal })
+      .then((r: any) => setLiveClients(r.items ?? []))
+      .catch(() => {})
+    return () => ctrl.abort()
+  }, [currentUser?.id])
+
+  const detailTask: Task | null = detailTaskId ? (liveTasks.find((t) => t.id === detailTaskId) ?? null) : null
+  const scoped = liveTasks
   const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0)
   const endOfDay = (d: Date) => { const e = new Date(d); e.setHours(23, 59, 59, 999); return e }
   const matchesDue = (t: Task) => {
@@ -1843,7 +1992,7 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
   }
   const filtersActive = clientFilter !== 'all' || priorityFilter !== 'all' || sourceFilter !== 'all' || dueFilter !== 'all'
   const clearFilters = () => { setClientFilter('all'); setPriorityFilter('all'); setSourceFilter('all'); setDueFilter('all') }
-  const clientOptions = clients.filter((c) => scoped.some((t) => t.clientId === c.id))
+  const clientOptions = liveClients.filter((c: any) => scoped.some((t) => t.clientId === c.clientId))
   const matchesTab = (t: Task) => filter === 'all' || (filter === 'open' ? t.status !== 'Done' : t.status === 'Done')
   // Client / Priority / Source / Due filters apply first, so the tab counts reflect them
   const filterMatched = scoped
@@ -1857,7 +2006,7 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
   const tasks = filterMatched
     .filter(matchesTab)
     .sort((a, b) => (a.status === 'Done' ? 1 : 0) - (b.status === 'Done' ? 1 : 0) || +new Date(a.dueDate) - +new Date(b.dueDate))
-  const clientOf = (id: string) => state.clients.find((c) => c.id === id)
+  const clientOf = (id: string) => liveClients.find((c: any) => c.clientId === id)
   // Tasks from the most recent analysis run are flagged as new
   const newTaskIds = new Set(state.riskJob?.result?.tasks.map((t) => t.taskId) ?? [])
   const newForMe = scoped.filter((t) => newTaskIds.has(t.id) && t.status !== 'Done').length
@@ -1865,10 +2014,19 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
   // Agent tasks created from an interaction reference it; system tasks have no source interaction
   const sourceInteraction = (t: Task) => (t.source === 'agent' && t.interactionId ? state.interactions.find((i) => i.id === t.interactionId) ?? null : null)
 
-  const startComplete = (t: Task) => {
-    // Tasks without a linked interaction (e.g. churn-risk tasks) ask whether the client was contacted
+  const doComplete = async (t: any, interaction?: any) => {
+    try {
+      if (interaction) await createClientInteraction(t.clientId, interaction)
+      await updateClientTaskStatus(t.taskId, { status: 'Done' })
+      setTasksRevision((n) => n + 1)
+      setToast(`${t.taskId} marked as completed.${interaction ? ' Interaction logged.' : ''}`)
+    } catch (e: any) {
+      setToast(e.message || 'Failed to complete task.')
+    }
+  }
+  const startComplete = (t: any) => {
     if (t.interactionId === null) setCompleting(t)
-    else setToast(completionMessage(t.id, completeTask(t.id)))
+    else void doComplete(t)
   }
 
   return (
@@ -1897,15 +2055,14 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
         </div>
       }>
         <FilterBar active={filtersActive} onClear={clearFilters} shown={tasks.length} total={statusMatched.length}>
-          <FilterSelect label="Client" width="w-60" value={clientFilter} onChange={setClientFilter}>
-            <option value="all">All clients</option>
-            {clientOptions.map((c) => <option key={c.id} value={c.id}>{c.firstName} {c.lastName}</option>)}
-          </FilterSelect>
+          <FilterCombobox label="Client" width="w-60" value={clientFilter} onChange={setClientFilter} placeholder="All clients"
+            options={clientOptions.map((c: any) => ({ value: c.clientId, label: c.fullName ?? `${c.firstName ?? ''} ${c.lastName ?? ''}`.trim() }))}
+          />
           <FilterSelect label="Priority" width="w-36" value={priorityFilter} onChange={(v) => setPriorityFilter(v as 'all' | Task['priority'])}>
             <option value="all">All</option><option value="High">High</option><option value="Med">Medium</option><option value="Low">Low</option>
           </FilterSelect>
           <FilterSelect label="Source" width="w-36" value={sourceFilter} onChange={(v) => setSourceFilter(v as TaskSourceFilter)}>
-            <option value="all">All</option><option value="agent">Agent</option><option value="system">System</option>
+            <option value="all">All</option><option value="Agent">Agent</option><option value="System">System</option>
           </FilterSelect>
           <FilterSelect label="Due" width="w-44" value={dueFilter} onChange={(v) => setDueFilter(v as typeof dueFilter)}>
             <option value="all">Any time</option>
@@ -1967,7 +2124,7 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="text-fg truncate">{c ? `${c.firstName} ${c.lastName}` : t.clientId}</div>
+                      <div className="text-fg truncate">{c ? (c.fullName ?? `${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()) : t.clientId}</div>
                       <div className="font-mono text-[11px] text-fg-faint">{t.clientId}</div>
                     </td>
                     <td className="px-4 py-3"><Badge tone={pTone(t.priority)}>{t.priority}</Badge></td>
@@ -2006,10 +2163,10 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
       {completing && (
         <CompleteTaskModal
           task={completing}
-          clientName={(() => { const c = clientOf(completing.clientId); return c ? `${c.firstName} ${c.lastName}` : completing.clientId })()}
+          clientName={(() => { const c = clientOf(completing.clientId); return c ? (c.fullName ?? `${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()) : completing.clientId })()}
           onClose={() => setCompleting(null)}
           onComplete={(interaction) => {
-            setToast(completionMessage(completing.id, completeTask(completing.id, interaction)))
+            void doComplete(completing, interaction)
             setCompleting(null)
           }}
         />
@@ -2027,7 +2184,7 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
   const overdue = !done && new Date(t.dueDate) < new Date()
   const isChurn = t.origin === 'churn-risk'
   return (
-    <Modal title={`Task Details · ${t.id}`} onClose={onClose} wide centered viewport>
+    <Modal title={`Task Details · ${t.id}`} onClose={onClose} wide centered viewport hideClose>
       <div className="space-y-4">
         {isChurn ? (
           <div className="space-y-0.5">
