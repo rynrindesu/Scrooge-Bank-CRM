@@ -9,7 +9,7 @@ Shared code for every Scrooge Global Bank CRM service and Lambda. It implements 
 | `tracing` | `X-Request-Id` handling | STD-TRACE |
 | `errors` | `AppError`, standard error responses | STD-ERR |
 | `db` | Postgres pool, `withTransaction()` | STD-DB |
-| `audit` | `writeAudit()` inside the same transaction | STD-AUDIT |
+| `audit` | Transactional audit writes and authorized audit-log reads | STD-AUDIT |
 | `cors` | CORS + preflight | STD-CORS |
 | `auth` | Cognito token checks, roles, service tokens | STD-AUTH |
 | `health` | `GET /health` | STD-HEALTH |
@@ -132,6 +132,56 @@ With Express 4, wrap async handlers in `asyncHandler()` so errors reach the erro
 - `auditChanges(tx, { entityId, agentId, before, after, fields })` writes one `Update` entry per changed field.
 - Passwords, secrets and tokens are refused.
 
+### Reading audit logs
+
+`listAuditLogs()` is exported from `@crm/shared` and `@crm/shared/audit`, already wrapped in `asyncHandler`.
+
+```js
+// After authenticate(), before /api/users/:userId.
+app.get('/api/users/audit-logs', requireRole('Admin'), listAuditLogs());
+```
+
+- Admin and RootAdmin see the same service records. Agents and service tokens get 403; missing tokens get 401.
+- Always include `requireRole('Admin')`. Do not add the endpoint to `serviceRoutes`.
+- Uses `getPool()` and the service's `DB_SCHEMA`. No cross-schema reads or request-supplied table names.
+
+All query parameters are optional. Invalid or unknown parameters return `400 VALIDATION_FAILED` with field details.
+
+| Parameter | Rules |
+|---|---|
+| `entityId`, `agentId` | Exact strings, max 255 characters; system/service IDs allowed. |
+| `crudAction` | `Create`, `Read`, `Update`, `Delete`. |
+| `attributeName` | Exact string. |
+| `from`, `to` | Inclusive ISO UTC timestamps (`Z` or `+00:00`); `from` must not exceed `to`. |
+| `includeAuditReads` | `true` or `false`; default `false`. |
+| `page` | Positive safe integer; default `1`. |
+| `pageSize` | 1–100; default `20`. |
+
+Filters use AND and parameterized SQL. List and count use the same WHERE clause. Results sort by `date_time DESC, log_id DESC`.
+
+Returns `{ items, page, pageSize, totalItems }`. Each item has `logId`, `crudAction`, `entityId`, `attributeName`, `beforeValue`, `afterValue`, `agentId` and `dateTime` (ISO UTC with `Z`). Before/after values are returned as stored. `totalItems` counts all matches across pages; new records can shift page contents.
+
+Each successful read, including zero results, writes one `Read` entry before responding:
+
+- `agentId`: `req.user.userId`.
+- `entityId`: the supplied entity filter, otherwise `audit_log`.
+- `afterValue`: `{ resource: 'audit_log', filters, resultCount }`; validated filters and current-page count only.
+
+400/401/403 responses create no entry. Read or audit-insert failures return no success response. Never log returned rows or update/delete audit records.
+
+Rows with `entity_id = 'audit_log'` are hidden unless `includeAuditReads=true`. Entity-specific read entries remain visible. The current request's entry appears only in subsequent reads. The marker requires a text `entity_id`, as used by the existing schemas.
+
+Only user-service is mounted in this ticket. The other services are follow-ups:
+
+| Service | Path |
+|---|---|
+| user-service | `GET /api/users/audit-logs` |
+| client-service | `GET /api/admin/clients/audit-logs` |
+| transaction-service | `GET /api/admin/transactions/audit-logs` |
+| scoring-service | `GET /api/scoring/audit-logs` |
+| interaction-service | `GET /api/admin/interactions/audit-logs` |
+| documents-service | `GET /api/onboarding/audit-logs` |
+
 ## Calling another service
 
 ```js
@@ -197,5 +247,13 @@ Only use this in local `.env` files, which are never committed.
 ```
 npm test --workspace @crm/shared
 ```
+
+Audit integration tests use a temporary local PostgreSQL cluster:
+
+```sh
+npm run test:integration:audit --workspace=@crm/shared
+```
+
+Requires `initdb` and `pg_ctl` on PATH, or their directory in `PG_BIN`. Fixtures are rolled back and the cluster is removed afterward. Existing databases are untouched.
 
 Changes to this package affect every service, so add a test with every change and get a review before merging.

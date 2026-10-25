@@ -6,7 +6,6 @@ const v = require('./validation');
 const { createUsers } = require('./users');
 const { createJobs } = require('./jobs');
 const { createAuth } = require('./auth');
-const { createAudit } = require('./audit');
 const { accessAllowed,publicUser } = require('./policy');
 function createApp({db=shared,identity,config,verifier,notifyIdentityJob}={}) {
   const users = createUsers(db,{notifyJob:notifyIdentityJob}), jobs = createJobs(db,identity), auth = createAuth(db,identity,users,config);
@@ -41,9 +40,9 @@ function createApp({db=shared,identity,config,verifier,notifyIdentityJob}={}) {
     }
   }));
   app.post('/api/auth/logout',shared.requireRole('Admin','Agent'),async (req,res) => res.json(await auth.logout(req.user)));
-  // Under /api/users* so the ALB routes it here; registered before /api/users/:userId.
-  app.get('/api/users/audit-logs',shared.requireRole('Admin'),async (req,res) =>
-    res.json(await createAudit(db).list(req.user,req.query)));
+  // Keep this before /api/users/:userId; its service-token pattern also matches here.
+  app.get('/api/users/audit-logs',shared.requireRole('Admin'),
+    shared.listAuditLogs({getPool:() => db.getPool()}));
   app.put('/api/users/me/password',shared.requireRole('Admin','Agent'),async (req,res) =>
     res.json(await auth.change(req.user,req.headers.authorization.trim().split(/\s+/)[1],req.body)));
   app.get('/api/users/me',shared.requireRole('Admin','Agent'),async (req,res) => res.json(await users.get(req.user,req.user.userId)));

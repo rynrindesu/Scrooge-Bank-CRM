@@ -61,6 +61,12 @@ export function deactivateClient(clientId, reason, { signal } = {}) {
     return authenticatedPut(base, `/api/clients/${encodeURIComponent(clientId)}/deactivate`, { reason }, { signal });
 }
 
+// Admin only. Without assignedAgentId the client returns to its previous agent.
+export function reactivateClient(clientId, reason, assignedAgentId, { signal } = {}) {
+    const body = assignedAgentId ? { reason, assignedAgentId } : { reason };
+    return authenticatedPut(base, `/api/clients/${encodeURIComponent(clientId)}/reactivate`, body, { signal });
+}
+
 export async function createClient(input, file, key, { signal } = {}) {
     if (!file) throw new Error('Select an identity document.');
     const form = new FormData();

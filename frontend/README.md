@@ -26,9 +26,9 @@ Recovery stays on Cognito's sign-in page via “Forgot your password?”. See [t
 
 ## Audit Trail
 
-`src/AuditPage.jsx` reads one service's audit trail at a time, chosen with the Records selector (IDT-125): user accounts and sign-in from `GET /api/users/audit-logs`, client profiles and accounts from `GET /api/admin/clients/audit-logs`, and document onboarding from `GET /api/onboarding/audit-logs`. All three share the same filters, cursor paging and response. It never falls back to browser audit data. Root Admin sees all user-service records. Ordinary Admins see their own activity, records about themselves, and records whose actor or target is an Agent. Unattributed system/authentication records are Root-only unless their target is in the Admin's permitted scope. Agents and service clients cannot access any of these endpoints.
+`src/AuditPage.jsx` reads one service's audit trail at a time, chosen with the Records selector (IDT-125): user accounts and sign-in from `GET /api/users/audit-logs`, client profiles and accounts from `GET /api/admin/clients/audit-logs`, and document onboarding from `GET /api/onboarding/audit-logs`. All three are served by the shared `listAuditLogs()` handler, so they take the same filters and return the same response. It never falls back to browser audit data. Admin and Root Admin have identical visibility across these records. Agents and service clients cannot access the endpoints.
 
-The page provides action, exact actor/target ID and local-date filters, cursor-based Previous/Next pagination, Refresh, and record details with before/after values. Names are current display names; IDs are the recorded identities. Cognito's `Observed` result appears as “Outcome unconfirmed”, never as successful authentication. SQL audit reads are themselves logged. Transaction, scoring and interaction audit records are not included until those services add their audit-logs endpoints. Client and onboarding records show users by ID, because only user-service stores names.
+The page provides action, exact actor/target ID, changed-field and local-date filters, an option to include general audit reads, page-number Previous/Next pagination, matching totals, Refresh, and record details with before/after values. Query fields use `crudAction`, `agentId`, `entityId`, `attributeName`, `from`, `to`, `includeAuditReads`, `page` and `pageSize`. Date bounds are inclusive; the final selected day ends at its last microsecond. IDs are displayed as stored; the endpoint does not return display names. Cognito's `Observed` result appears as “Outcome unconfirmed”, never as successful authentication. Successful reads are audited after fetching results. New matching records can shift results between pages. Transaction, scoring and interaction audit records are not included until those services mount `listAuditLogs()` too.
 
 Verify from the repository root:
 
@@ -187,9 +187,10 @@ other 400/409 messages appear at the top of the form.
 ### Accounts panel
 
 The profile follows the prototype's workspace layout: a header with status and churn
-risk on the right, then six cards (`DashCard` in `src/ui.tsx`). Only Accounts is
-connected; Goals, Interactions, Tasks, Transactions and Case Summary say "Not available
-yet" rather than showing sample data.
+risk on the right, followed by service-owned client panels. Goals, Interactions and
+Tasks load and create durable records through interaction-service; Agents can add
+records only for active clients assigned to them. Transactions and Case Summary are
+still marked "Not available yet" rather than showing sample data.
 
 `src/ClientAccounts.tsx` loads `GET /api/clients/:clientId/accounts`. Agents can open
 and close accounts on their clients; Admins see the same card, table and details
@@ -273,33 +274,27 @@ page reload; it does not prove real Cognito/S3 connectivity.
 
 ## Automated onboarding (Feature 6)
 
-`+ New Client` opens `src/AutomatedOnboarding.tsx`. Its **Enter details manually
-instead** link opens manual entry (`NewClientForm`), whose **← Back to automated
-onboarding** link returns. Both use the same `ClientFields` sections, labels and
-Singapore defaults, and the same `DocumentFileField` picker ("Choose file", then
-only the chosen file's name).
+`src/AutomatedOnboarding.tsx` follows manual entry (`NewClientForm`): the same page
+layout, `ClientFields` sections, labels, Singapore defaults, review checkbox and
+buttons, so both creation paths ask for exactly the same fields. `+ New Client`
+stays manual entry; the client list's **Onboarding Jobs** box has **Start** for a
+new automated onboarding and **Review** for each job whose extraction finished.
 
 - Start: contact/address and employment/income details are sent as the job's
   `manualFields`, then the file is PUT straight to S3 with the presigned URL. The
   identity fields are left out here because the document provides them.
 - Processing: polls `GET /api/onboarding/jobs/{jobId}` every 3 s. Going back keeps
-  the job; it waits under **Onboarding Jobs** on the client list (shown only when
-  jobs are waiting) and on the dashboard's Pending Verification.
-- Review: the uploaded document (a 5-minute link from
-  `GET /api/onboarding/jobs/{jobId}/document`; PDFs open in a new tab), then all
-  `ClientFields` filled from the job's `draft`, each extracted field showing its
-  confidence. Create client sends every field to
-  `POST /api/onboarding/jobs/{jobId}/confirm`; a rejection keeps the job and
-  highlights the fields client-service named. Discard requires a reason.
-- Low score (Manual Review): **Retry with another photo** starts a new job with the
-  same details and the new file, and discards this one ("Retried with a new
-  photo"), since a job takes only one upload. **Enter manually instead** keeps every
-  field and the attached document, and drops the confidence hints.
+  the job; it waits under Onboarding Jobs and on the dashboard's Pending Verification.
+- Review: all `ClientFields`, filled from the job's `draft`, with each extracted
+  field's confidence as its hint and low-confidence fields listed first. Create
+  client sends every field to `POST /api/onboarding/jobs/{jobId}/confirm`; a
+  rejection keeps the job and highlights the fields client-service named. Discard
+  requires a reason.
 
-`ClientFields` has two optional props for this: `hints` (replaces a field's hint)
-and skipping a section whose fields are all omitted.
+`ClientFields` gained two optional props for this: `hints` (replaces a field's hint)
+and skipping a section whose fields are all omitted. Existing forms are unchanged.
 
 For isolated browser checks with Vite running, open
 `/tests/onboarding-screen.html?scenario=capture` (also `processing`, `review`,
-`manual-review`, `rejected`, `list`). It uses synthetic fixtures and a specimen
-image, and makes no backend/AWS calls.
+`manual-review`, `rejected`, `list`). It uses synthetic fixtures and makes no
+backend/AWS calls.

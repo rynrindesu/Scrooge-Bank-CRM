@@ -28,6 +28,26 @@ test('validates the entry', async () => {
   await assert.rejects(() => writeAudit(tx, { crudAction: 'Create', entityId: 'c1', attributeName: 'x', agentId: 'u1' }), /only set for Update/);
 });
 
+test('accepts empty entity IDs for Read entries while preserving other required-ID checks', async () => {
+  const tx = fakeTx();
+  await writeAudit(tx, { crudAction: 'Read', entityId: '', agentId: 'admin-1' });
+  assert.deepEqual(tx.calls[0].params, ['Read', '', null, null, null, 'admin-1']);
+
+  for (const crudAction of ['Create', 'Update', 'Delete']) {
+    await assert.rejects(
+      () => writeAudit(tx, { crudAction, entityId: '', attributeName: 'email', agentId: 'admin-1' }),
+      /entityId is required/,
+    );
+  }
+  for (const entityId of [undefined, null, false, 0]) {
+    await assert.rejects(
+      () => writeAudit(tx, { crudAction: 'Read', entityId, agentId: 'admin-1' }),
+      /entityId is required/,
+    );
+  }
+  assert.equal(tx.calls.length, 1);
+});
+
 test('refuses to audit passwords or tokens (STD-AUDIT-04)', async () => {
   await assert.rejects(
     () => writeAudit(fakeTx(), { crudAction: 'Update', entityId: 'u1', attributeName: 'passwordHash', beforeValue: 'x', afterValue: 'y', agentId: 'u1' }),

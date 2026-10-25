@@ -1,7 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
-import { listClients, listAdminClients, listClientAudit, getClient, updateClient, deactivateClient, createClient, createAccount, listAccounts, closeAccount } from '../src/api/clients.js';
+import { listClients, listAdminClients, listClientAudit, getClient, updateClient, deactivateClient, reactivateClient, createClient, createAccount, listAccounts, closeAccount } from '../src/api/clients.js';
 
 let calls;
 const tokens = { accessToken: 'agent-token', refreshToken: 'refresh-token', expiresIn: 900, user: { userId: 'agent-a' } };
@@ -232,6 +232,18 @@ test('client deactivation sends the reason with PUT to the deactivate route', as
     globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'INVALID_STATE', message: 'This client is already deactivated.' } }) });
     await assert.rejects(deactivateClient('id', 'Again'), { status: 409, code: 'INVALID_STATE', message: 'This client is already deactivated.' });
 });
+test('client reactivation sends the reason, and the agent only when one is chosen', async () => {
+    await signIn();
+    stubFetch({ clientId: 'id', status: 'Active', deactivationReason: null });
+    assert.equal((await reactivateClient('id/x', 'Returned')).status, 'Active');
+    assert.equal(calls[0].url, 'http://localhost:3002/api/clients/id%2Fx/reactivate');
+    assert.equal(calls[0].method, 'PUT');
+    assert.equal(calls[0].body, JSON.stringify({ reason: 'Returned' }));
+    await reactivateClient('id', 'Returned', 'agent-b');
+    assert.equal(calls[1].body, JSON.stringify({ reason: 'Returned', assignedAgentId: 'agent-b' }));
+    globalThis.fetch = async () => ({ ok: false, status: 409, json: async () => ({ error: { code: 'INVALID_STATE', message: 'This client is already active.' } }) });
+    await assert.rejects(reactivateClient('id', 'Again'), { status: 409, code: 'INVALID_STATE', message: 'This client is already active.' });
+});
 test('account creation must confirm the initial deposit that was sent', async () => {
     await signIn();
     stubFetch({ ...accountResult, initialDeposit: '0.00' });
@@ -264,10 +276,10 @@ test('the admin list sends page, pageSize and status only when a status is chose
 
 test('the client audit trail is read from Client Service with the Admin session (IDT-125)', async () => {
     await signIn();
-    const page = { items: [], pageSize: 25, nextCursor: null };
+    const page = { items: [], page: 1, pageSize: 20, totalItems: 0 };
     stubFetch(page);
-    assert.deepEqual(await listClientAudit('pageSize=25&action=Read'), page);
-    assert.equal(calls[0].url, 'http://localhost:3002/api/admin/clients/audit-logs?pageSize=25&action=Read');
+    assert.deepEqual(await listClientAudit('page=1&pageSize=20&crudAction=Read'), page);
+    assert.equal(calls[0].url, 'http://localhost:3002/api/admin/clients/audit-logs?page=1&pageSize=20&crudAction=Read');
     assert.equal(calls[0].method, 'GET');
     assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
 });

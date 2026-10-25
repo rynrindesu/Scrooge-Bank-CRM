@@ -152,10 +152,10 @@ test('the document link is requested for the job with the agent session', async 
 
 test('the onboarding audit trail is read from the Documents API with the session (IDT-125)', async () => {
     await signIn();
-    const page = { items: [], pageSize: 25, nextCursor: null };
+    const page = { items: [], page: 2, pageSize: 20, totalItems: 21 };
     stubFetch(page);
-    assert.deepEqual(await listOnboardingAudit('pageSize=25&cursor=abc'), page);
-    assert.equal(calls[0].url, 'http://localhost:3000/api/onboarding/audit-logs?pageSize=25&cursor=abc');
+    assert.deepEqual(await listOnboardingAudit('page=2&pageSize=20&crudAction=Read'), page);
+    assert.equal(calls[0].url, 'http://localhost:3000/api/onboarding/audit-logs?page=2&pageSize=20&crudAction=Read');
     assert.equal(calls[0].method, 'GET');
     assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
 });

@@ -1,0 +1,19 @@
+# Build from the repository root:
+# docker build -f interaction-service/Dockerfile -t interaction-service .
+FROM node:22-bookworm-slim AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY shared/package.json shared/package.json
+COPY interaction-service/package.json interaction-service/package.json
+RUN npm ci --omit=dev --workspace interaction-service --workspace @crm/shared
+
+FROM node:22-bookworm-slim
+ENV NODE_ENV=production SERVICE_NAME=interaction-service PORT=3000
+WORKDIR /app
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY shared ./shared
+COPY interaction-service/package.json interaction-service/package.json
+COPY interaction-service/src interaction-service/src
+USER node
+EXPOSE 3000
+CMD ["node", "interaction-service/src/server.js"]

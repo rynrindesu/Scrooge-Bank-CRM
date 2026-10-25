@@ -29,7 +29,7 @@ services:
     volumes:
       - ../../../../infrastructure/sql:/sql:ro
       - ./01-setup.sql:/docker-entrypoint-initdb.d/01-setup.sql:ro
-      - ./03-migrate-documents.sh:/docker-entrypoint-initdb.d/03-migrate-documents.sh:ro
+      - ./03-migrate-documents.sql:/docker-entrypoint-initdb.d/03-migrate-documents.sql:ro
       - ../../../migrations:/migrations/documents:ro
     healthcheck:
       # 127.0.0.1, not the socket: during init the server only listens on the socket.

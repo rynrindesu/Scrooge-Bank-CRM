@@ -1,6 +1,9 @@
 import React, { createContext, useContext, useMemo, useReducer } from 'react'
 import * as auth from './api/users.js'
 import { canViewClient, scopeClientState } from './client-access.js'
+import { COMPLAINT_STATUSES as INTERACTION_COMPLAINT_STATUSES, completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask as interactionNeedsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction } from './interaction-rules.js'
+import { createGoalRecord, goalProgress as computeGoalProgress, updateGoalProgress, validateGoalInput } from './goal-rules.js'
+import { normalizeLegacyInteraction } from './interaction-rules.js'
 
 /* ------------------------------------------------------------------ *
  * Types — mirrors the data model in the Feature 1–6 specifications
@@ -98,16 +101,16 @@ export interface Interaction {
   id: string
   clientId: string
   agentId: string
-  type: 'Call' | 'Meeting' | 'Email' | 'Complaint' | 'Goal Discussion'
-  channel: 'Phone' | 'Email' | 'In-Person' | 'Chat'
+  type: 'Complaint' | 'Goal Discussion' | 'Account Servicing' | 'Financial Planning/Product Review' | 'General Enquiry'
+  channel: 'Phone' | 'Email' | 'In-Person' | 'Video Call'
   notes: string
   outcome: 'Resolved' | 'Follow-up Required' | 'Escalated'
-  complaintStatus?: ComplaintStatus // only for type = Complaint; must be moved forward explicitly
+  complaintStatus?: ComplaintStatus // only for type = Complaint; reopen is allowed from Resolved
   goalId?: string | null // set when type = Goal Discussion
   createdAt: string
 }
 
-export const COMPLAINT_STATUSES = ['Open', 'Investigating', 'Resolved', 'Closed'] as const
+export const COMPLAINT_STATUSES = INTERACTION_COMPLAINT_STATUSES as unknown as readonly ['Open', 'Investigating', 'Resolved', 'Closed']
 export type ComplaintStatus = (typeof COMPLAINT_STATUSES)[number]
 
 export interface Task {
@@ -201,24 +204,10 @@ export interface SingleRiskRecalc {
 // What happened to the linked interaction when a task was completed
 export interface TaskCompletionResult {
   loggedInteractionId: string | null // interaction logged as part of completing the task
-  cascadedInteractionId?: string // non-complaint interaction auto-resolved by the cascade
-  complaintNotCascaded?: string // linked complaint left untouched — must be resolved explicitly
+  cascadedInteractionId?: string // linked interaction outcome resolved when its task is completed
 }
-// Name for a task auto-created from an interaction, e.g. "Follow up on client call" / "Handle escalated complaint"
-const FOLLOW_UP_SUBJECT: Record<Interaction['type'], string> = {
-  Call: 'client call',
-  Meeting: 'client meeting',
-  Email: 'client email',
-  Complaint: 'client complaint',
-  'Goal Discussion': 'goal discussion',
-}
-export const followUpTaskTitle = (i: Pick<Interaction, 'type' | 'outcome'>) =>
-  i.outcome === 'Escalated'
-    ? `Handle escalated ${i.type === 'Complaint' ? 'complaint' : FOLLOW_UP_SUBJECT[i.type]}`
-    : `Follow up on ${FOLLOW_UP_SUBJECT[i.type]}`
-
 // Interactions that need a linked follow-up task for the logging agent
-export const needsFollowUpTask = (i: Pick<Interaction, 'type' | 'outcome'>) => i.outcome === 'Follow-up Required' || i.outcome === 'Escalated' || i.type === 'Complaint'
+export const needsFollowUpTask = interactionNeedsFollowUpTask
 export type InteractionInput = Pick<Interaction, 'type' | 'channel' | 'notes' | 'outcome'>
 
 export interface IdentityDoc {
@@ -291,7 +280,7 @@ export interface ClientGoal {
 }
 
 // Progress is always computed at read time: currentAmount / targetAmount × 100 (never stored)
-export const goalProgress = (g: Pick<ClientGoal, 'currentAmount' | 'targetAmount'>) => (g.targetAmount > 0 ? Math.min(100, (g.currentAmount / g.targetAmount) * 100) : 0)
+export const goalProgress = computeGoalProgress
 
 // Goal Discussion: either reference an existing goal (optionally updating currentAmount) or create a new one
 export type GoalDiscussionInput =
@@ -455,11 +444,11 @@ const seedInteractions: Interaction[] = [
   { id: 'INT-70011', clientId: 'CLT-100240', agentId: 'USR-0008', type: 'Complaint', channel: 'Phone', notes: 'Client disputes reversed transfer TXN-900011; frustrated about FD renewal terms and threatened to move funds to DBS.', outcome: 'Escalated', complaintStatus: 'Investigating', createdAt: iso('2026-09-19') },
   { id: 'INT-70012', clientId: 'CLT-100237', agentId: 'USR-0007', type: 'Complaint', channel: 'Email', notes: 'Unhappy with unit trust performance; asked why portfolio underperformed the STI. Requested a call with a specialist.', outcome: 'Follow-up Required', complaintStatus: 'Open', createdAt: iso('2026-09-17') },
   { id: 'INT-70008', clientId: 'CLT-100234', agentId: 'USR-0007', type: 'Goal Discussion', channel: 'In-Person', notes: 'Reviewed condo-upgrade goal at Marine Parade branch; client added SGD 20k toward down payment.', outcome: 'Resolved', goalId: 'GOL-8001', createdAt: iso('2026-09-12') },
-  { id: 'INT-70013', clientId: 'CLT-100234', agentId: 'USR-0007', type: 'Call', channel: 'Phone', notes: 'Client called to ask about SRS contribution limits for the current year and whether topping up before year-end would affect his CPF balances. Advised on SRS tax relief and annual contribution cap. Client keen to proceed; requested a follow-up with the investment team to review suitable SRS-linked funds.', outcome: 'Follow-up Required', createdAt: iso('2026-09-22') },
+  { id: 'INT-70013', clientId: 'CLT-100234', agentId: 'USR-0007', type: 'General Enquiry', channel: 'Phone', notes: 'Client called to ask about SRS contribution limits for the current year and whether topping up before year-end would affect his CPF balances. Advised on SRS tax relief and annual contribution cap. Client keen to proceed; requested a follow-up with the investment team to review suitable SRS-linked funds.', outcome: 'Follow-up Required', createdAt: iso('2026-09-22') },
   { id: 'INT-70014', clientId: 'CLT-100234', agentId: 'USR-0007', type: 'Complaint', channel: 'Email', notes: 'Client emailed to dispute a USD 35 wire transfer fee charged on 18 Sep for an outward remittance to his business partner in Malaysia. States the fee was not disclosed at the time of transfer and requests a full waiver. Tone is firm but professional.', outcome: 'Follow-up Required', complaintStatus: 'Open', createdAt: iso('2026-09-25') },
-  { id: 'INT-70009', clientId: 'CLT-100235', agentId: 'USR-0007', type: 'Meeting', channel: 'In-Person', notes: 'Discussed BTO renovation financing options and monthly savings sweep.', outcome: 'Follow-up Required', createdAt: iso('2026-09-06') },
-  { id: 'INT-70005', clientId: 'CLT-100241', agentId: 'USR-0008', type: 'Call', channel: 'Phone', notes: 'Quarterly check-in; interested in an emergency-fund top-up plan.', outcome: 'Follow-up Required', createdAt: iso('2026-09-02') },
-  { id: 'INT-70006', clientId: 'CLT-100242', agentId: 'USR-0008', type: 'Email', channel: 'Email', notes: 'Sent re-engagement email after dormancy flag; no response yet.', outcome: 'Follow-up Required', createdAt: iso('2026-08-28') },
+  { id: 'INT-70009', clientId: 'CLT-100235', agentId: 'USR-0007', type: 'General Enquiry', channel: 'In-Person', notes: 'Discussed BTO renovation financing options and monthly savings sweep.', outcome: 'Follow-up Required', createdAt: iso('2026-09-06') },
+  { id: 'INT-70005', clientId: 'CLT-100241', agentId: 'USR-0008', type: 'General Enquiry', channel: 'Phone', notes: 'Quarterly check-in; interested in an emergency-fund top-up plan.', outcome: 'Follow-up Required', createdAt: iso('2026-09-02') },
+  { id: 'INT-70006', clientId: 'CLT-100242', agentId: 'USR-0008', type: 'General Enquiry', channel: 'Email', notes: 'Sent re-engagement email after dormancy flag; no response yet.', outcome: 'Follow-up Required', createdAt: iso('2026-08-28') },
 ]
 
 const seedTasks: Task[] = [
@@ -778,8 +767,10 @@ interface Store {
   requestCaseSummary: (clientId: string, opts?: { force?: boolean; trigger?: string }) => void
 
   logInteraction: (i: Omit<Interaction, 'id' | 'createdAt' | 'agentId'>, goal?: GoalDiscussionInput) => void
-  // Complaint lifecycle: Open → Investigating → Resolved → Closed (one step forward at a time)
+  // Resolved complaints can resume investigation; Closed complaints require a new interaction
   advanceComplaintStatus: (interactionId: string) => ComplaintStatus | null
+  resumeInvestigation: (interactionId: string) => ComplaintStatus | null
+  createTask: (task: { clientId: string; dueDate: string; priority: Task['priority']; notes: string }) => string | null
   setTaskStatus: (id: string, status: Task['status']) => void
   // Completes a task; when an interaction is supplied it is logged and linked to the task first
   completeTask: (taskId: string, interaction?: InteractionInput) => TaskCompletionResult | null
@@ -805,17 +796,19 @@ let counter = 500
 const gen = () => ++counter
 
 /* Prototype data persists; authentication is verified by the API and stays in memory. */
-const STORAGE_KEY = 'scrooge-crm-state-v6' // bump when seed data changes
+const STORAGE_KEY = 'scrooge-crm-state-v7'
+const LEGACY_STORAGE_KEY = 'scrooge-crm-state-v6'
 type SavedState = { state: Omit<State, 'currentUserId'>; counter: number }
 function loadSavedState(base: State): State {
   try {
     // Preserve creator information across reloads. Never infer legacy ownership from assignment.
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY)
     const saved = raw ? (JSON.parse(raw) as SavedState) : null
     if (saved) counter = Math.max(counter, saved.counter ?? 0) // keep generated IDs unique after a reload
     const s: State = saved ? { ...base, ...saved.state } : base
     return {
       ...s,
+        interactions: s.interactions.map(normalizeLegacyInteraction),
       currentUserId: null,
       // timers don't survive a reload, so in-flight runs are cleared rather than left spinning
       riskJob: s.riskJob?.status === 'running' ? null : s.riskJob,
@@ -1097,7 +1090,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const saved = JSON.parse(e.newValue) as SavedState
         counter = Math.max(counter, saved.counter ?? 0)
-        dispatch({ t: 'hydrate', state: { ...stateRef.current, ...saved.state } })
+        const next = { ...stateRef.current, ...saved.state }
+        dispatch({ t: 'hydrate', state: { ...next, interactions: next.interactions.map(normalizeLegacyInteraction) } })
       } catch { /* ignore malformed data */ }
     }
     window.addEventListener('storage', onStorage)
@@ -1226,21 +1220,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       })
     }
 
-    // Task → interaction cascade: completing a task auto-resolves its linked interaction, except complaints
-    const cascadeFromTask = (task: Task): Pick<TaskCompletionResult, 'cascadedInteractionId' | 'complaintNotCascaded'> & { from?: string } => {
+    // Completing a linked task resolves the interaction outcome; complaintStatus remains separately managed.
+    const cascadeFromTask = (task: Task): Pick<TaskCompletionResult, 'cascadedInteractionId'> & { from?: string } => {
       if (!task.interactionId) return {}
       const linked = stateRef.current.interactions.find((x) => x.id === task.interactionId)
       if (!linked) return {}
-      if (linked.type === 'Complaint') return { complaintNotCascaded: linked.id }
+      if (!shouldResolveLinkedInteraction(task, linked)) return {}
       if (linked.outcome === 'Resolved') return {}
       dispatch({ t: 'mutate', fn: (s) => ({ interactions: s.interactions.map((x) => (x.id === linked.id ? { ...x, outcome: 'Resolved' } : x)) }) })
-      log({ action: 'CASCADE_RESOLUTION', category: 'INTERACTION', target: linked.id, before: `outcome=${linked.outcome}`, after: 'outcome=Resolved', detail: `triggeredBy=System cascade from ${task.id} completedBy=${currentUser?.id ?? '—'}` })
+      log({ action: 'CASCADE_RESOLUTION', category: 'INTERACTION', target: linked.id, before: `outcome=${linked.outcome}`, after: 'outcome=Resolved', detail: `triggeredBy=System task=${task.id} completedBy=${currentUser?.id ?? '—'}${linked.type === 'Complaint' ? ` complaintStatus=${linked.complaintStatus ?? 'Open'} unchanged` : ''}` })
       return { cascadedInteractionId: linked.id, from: linked.outcome }
     }
     const taskCompletionDetail = (c: ReturnType<typeof cascadeFromTask>, loggedInteractionId?: string | null) => [
       loggedInteractionId ? `linked new interaction=${loggedInteractionId}` : '',
       c.cascadedInteractionId ? `cascade: ${c.cascadedInteractionId} outcome ${c.from}→Resolved` : '',
-      c.complaintNotCascaded ? `no cascade: ${c.complaintNotCascaded} is a Complaint (explicit resolution required)` : '',
     ].filter(Boolean).join(' · ') || undefined
 
     // Client service — createClientRecord(): the one place a client is validated and created, whichever path calls it
@@ -1275,17 +1268,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const agentId = currentUser?.id ?? '—'
       if (goal.mode === 'new') {
         const goalId = nextId('GOL', 8000 + gen())
-        const reached = goal.currentAmount >= goal.targetAmount
-        dispatch({ t: 'mutate', fn: (s) => ({ goals: [...s.goals, { id: goalId, clientId, accountId: goal.accountId, goalType: goal.goalType, goalName: goal.goalName, currentAmount: goal.currentAmount, targetAmount: goal.targetAmount, targetDate: goal.targetDate, status: reached ? 'Completed' : 'Active', createdAt: now() }] }) })
-        log({ action: 'GOAL_CREATED', category: 'GOAL', target: goalId, after: `currentAmount=${goal.currentAmount}; status=${reached ? 'Completed' : 'Active'}`, detail: `client=${clientId} goal="${goal.goalName}" target=${goal.targetAmount} via=${interactionId} agent=${agentId}` })
+        const input = { ...goal, clientId }
+        if (validateGoalInput(input)) return null
+        const record = createGoalRecord(input, goalId, now()) as ClientGoal
+        dispatch({ t: 'mutate', fn: (s) => ({ goals: [...s.goals, record] }) })
+        log({ action: 'GOAL_CREATED', category: 'GOAL', target: goalId, after: 'currentAmount=0; status=Active', detail: `client=${clientId} goal="${record.goalName}" target=${record.targetAmount} via=${interactionId} agent=${agentId}` })
         return goalId
       }
       const existing = stateRef.current.goals.find((g) => g.id === goal.goalId)
       if (!existing) return null
       if (goal.currentAmount !== undefined && goal.currentAmount !== existing.currentAmount) {
-        const status: ClientGoal['status'] = existing.status === 'Active' && goal.currentAmount >= existing.targetAmount ? 'Completed' : existing.status
-        dispatch({ t: 'mutate', fn: (s) => ({ goals: s.goals.map((g) => (g.id === existing.id ? { ...g, currentAmount: goal.currentAmount!, status } : g)) }) })
-        log({ action: 'GOAL_UPDATED', category: 'GOAL', target: existing.id, before: `currentAmount=${existing.currentAmount}; status=${existing.status}`, after: `currentAmount=${goal.currentAmount}; status=${status}`, detail: `client=${clientId} goal="${existing.goalName}" via=${interactionId} agent=${agentId}` })
+        const updated = updateGoalProgress(existing, { currentAmount: goal.currentAmount })
+        dispatch({ t: 'mutate', fn: (s) => ({ goals: s.goals.map((g) => (g.id === existing.id ? updated : g)) }) })
+        log({ action: 'GOAL_UPDATED', category: 'GOAL', target: existing.id, before: `currentAmount=${existing.currentAmount}; status=${existing.status}`, after: `currentAmount=${updated.currentAmount}; status=${updated.status}`, detail: `client=${clientId} goal="${existing.goalName}" via=${interactionId} agent=${agentId}` })
       }
       return existing.id
     }
@@ -1300,7 +1295,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (needsFollowUpTask(i)) {
         const tid = nextId('TSK', 4400 + gen())
         const due = new Date(Date.now() + 2 * 864e5).toISOString()
-        dispatch({ t: 'mutate', fn: (s) => ({ tasks: [{ id: tid, interactionId: id, clientId: i.clientId, assignedAgentId: agentId, dueDate: due, priority: i.type === 'Complaint' || i.outcome === 'Escalated' ? 'High' : 'Med', status: 'Open', source: 'agent', notes: followUpTaskTitle(i), createdAt: now() }, ...s.tasks] }) })
+        dispatch({ t: 'mutate', fn: (s) => ({ tasks: [{ id: tid, interactionId: id, clientId: i.clientId, assignedAgentId: agentId, dueDate: due, priority: i.type === 'Complaint' || i.outcome === 'Escalated' ? 'High' : 'Med', status: 'Open', source: 'agent', notes: followUpTaskTitle({ ...i, id }), createdAt: now() }, ...s.tasks] }) })
         detail += ` → auto-created ${tid}`
       }
       log({ action: 'INTERACTION_LOGGED', category: 'INTERACTION', target: i.clientId, detail })
@@ -1549,14 +1544,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       logInteraction: (i, goal) => { createInteraction(i, goal) },
       advanceComplaintStatus: (interactionId) => {
-        const interaction = state.interactions.find((x) => x.id === interactionId)
+        const currentState = stateRef.current
+        const interaction = currentState.interactions.find((x) => x.id === interactionId)
         if (!interaction || interaction.type !== 'Complaint') return null
         const current = interaction.complaintStatus ?? 'Open'
-        const next = COMPLAINT_STATUSES[COMPLAINT_STATUSES.indexOf(current) + 1]
+        const next = nextComplaintStatus(current) as ComplaintStatus | null
         if (!next) return null
         // Explicitly resolving a complaint also resolves the interaction's outcome
         const resolvesOutcome = next === 'Resolved' && interaction.outcome !== 'Resolved'
-        dispatch({ t: 'mutate', fn: (s) => ({ interactions: s.interactions.map((x) => (x.id === interactionId ? { ...x, complaintStatus: next, ...(resolvesOutcome ? { outcome: 'Resolved' as const } : {}) } : x)) }) })
+        const taskCompletion = completeLinkedTasksOnComplaintClose(currentState.tasks, interactionId, next, now())
+        dispatch({ t: 'mutate', fn: (s) => ({
+          interactions: s.interactions.map((x) => (x.id === interactionId ? { ...x, complaintStatus: next, ...(resolvesOutcome ? { outcome: 'Resolved' as const } : {}) } : x)),
+          tasks: taskCompletion.tasks,
+        }) })
         log({
           action: 'COMPLAINT_STATUS_CHANGED',
           category: 'COMPLAINT',
@@ -1565,7 +1565,38 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           after: `complaintStatus=${next}${resolvesOutcome ? '; outcome=Resolved' : ''}`,
           detail: `client=${interaction.clientId} agent=${currentUser?.id ?? '—'} regulatorFacing=true`,
         })
+        for (const taskId of taskCompletion.completedTaskIds) {
+          const task = currentState.tasks.find((item) => item.id === taskId)
+          if (task) log({ action: 'TASK_STATUS_CHANGED', category: 'TASK', target: taskId, before: `status=${task.status}`, after: 'status=Done', detail: `completed automatically when complaint ${interactionId} was closed` })
+        }
         return next
+      },
+      resumeInvestigation: (interactionId) => {
+        const currentState = stateRef.current
+        const interaction = currentState.interactions.find((x) => x.id === interactionId)
+        if (!interaction || interaction.type !== 'Complaint') return null
+        const current = interaction.complaintStatus ?? 'Open'
+        const next = resumeInvestigationStatus(current) as ComplaintStatus | null
+        if (!next) return null
+        dispatch({ t: 'mutate', fn: (s) => ({
+          interactions: s.interactions.map((x) => (x.id === interactionId ? { ...x, complaintStatus: next, outcome: 'Follow-up Required' as const } : x)),
+        }) })
+        log({
+          action: 'COMPLAINT_STATUS_CHANGED',
+          category: 'COMPLAINT',
+          target: interactionId,
+          before: `complaintStatus=${current}; outcome=${interaction.outcome}`,
+          after: `complaintStatus=${next}; outcome=Follow-up Required`,
+          detail: `client=${interaction.clientId} agent=${currentUser?.id ?? '—'} regulatorFacing=true investigationResumed=true`,
+        })
+        return next
+      },
+      createTask: (task) => {
+        if (!currentUser || currentUser.role !== 'agent') return null
+        const id = nextId('TSK', 4400 + gen())
+        dispatch({ t: 'mutate', fn: (s) => ({ tasks: [{ id, interactionId: null, clientId: task.clientId, assignedAgentId: currentUser.id, dueDate: task.dueDate, priority: task.priority, status: 'Open', source: 'agent', notes: task.notes, createdAt: now() }, ...s.tasks] }) })
+        log({ action: 'TASK_CREATED', category: 'TASK', target: id, detail: `client=${task.clientId} assignedAgent=${currentUser.id} source=Agent` })
+        return id
       },
       setTaskStatus: (id, status) => {
         const prev = state.tasks.find((t) => t.id === id)
@@ -1581,7 +1612,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         dispatch({ t: 'mutate', fn: (s) => ({ tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, status: 'Done', completedAt: now(), interactionId: interactionId ?? t.interactionId } : t)) }) })
         const cascade = interactionId ? {} : cascadeFromTask(task)
         log({ action: 'TASK_STATUS_CHANGED', category: 'TASK', target: taskId, before: `status=${task.status}`, after: 'status=Done', detail: taskCompletionDetail(cascade, interactionId) ?? (task.interactionId ? undefined : 'completed without client interaction') })
-        return { loggedInteractionId: interactionId, cascadedInteractionId: cascade.cascadedInteractionId, complaintNotCascaded: cascade.complaintNotCascaded }
+        return { loggedInteractionId: interactionId, cascadedInteractionId: cascade.cascadedInteractionId }
       },
 
       startRiskAnalysis: (clientIds) => {
