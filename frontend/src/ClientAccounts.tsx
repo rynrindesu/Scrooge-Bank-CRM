@@ -5,6 +5,7 @@ import { clearAccountCreation, loadAccountCreation, prepareAccountCreation } fro
 import { balanceAsOfLabel, formatMoney, formatSgDate } from './money.js'
 import { canCloseAccount } from './client-actions.js'
 import { ReasonDialog } from './ReasonDialog'
+import { ClientTransactions } from './ClientTransactions'
 
 type Account = {
   accountId: string; type: string; currency: string; branchId: string; status: string; openedAt: string
@@ -13,7 +14,7 @@ type Account = {
 type InputValues = { type: string; currency: string; branchId: string; initialDeposit: string }
 type Draft = { key: string; input: InputValues }
 // Which window is open: the accounts table, the open-account form, one account, or its closure.
-type View = null | { kind: 'list' } | { kind: 'open' } | { kind: 'details' | 'close'; account: Account }
+type View = null | { kind: 'list' } | { kind: 'open' } | { kind: 'details' | 'close'; account: Account } | { kind: 'transactions'; account: Account }
 const initialInput = { type: 'Savings', currency: 'SGD', branchId: '', initialDeposit: '0.00' }
 
 const accountTone = (status: string) => status === 'Active' ? 'signal' : status === 'Closed' ? 'danger' : 'neutral'
@@ -112,11 +113,11 @@ export function ClientAccounts({ client, agent, api = clientApi }: {
         : !accounts ? <div role="status" className="font-mono text-[11px] text-fg-faint">Loading accounts…</div>
         : accounts.length === 0 ? <div className="font-mono text-[11px] text-fg-faint">{draft ? 'An account submission is saved for retry' : 'No accounts opened'}</div>
         : <div className="space-y-2">
-          {accounts.slice(0, 2).map(account => <div key={account.accountId} className="flex items-center justify-between gap-3 font-mono text-[11px]">
+          {accounts.slice(0, 5).map(account => <div key={account.accountId} className="flex items-center justify-between gap-3 font-mono text-[11px]">
             <span className="text-fg-dim truncate" title={account.accountId}>{shortId(account.accountId)} · {account.type}</span>
             <span className="flex items-center gap-2 shrink-0"><span className="tnum text-fg"><Balance account={account} /></span><Badge tone={accountTone(account.status)}>{account.status}</Badge></span>
           </div>)}
-          {accounts.length > 2 && <div className="font-mono text-[10px] text-fg-faint">+{accounts.length - 2} more</div>}
+          {accounts.length > 5 && <div className="font-mono text-[10px] text-fg-faint">+{accounts.length - 5} more</div>}
           {asOf && <div className="font-mono text-[10px] text-fg-faint">{asOf}</div>}
           {draft && <div className="font-mono text-[10px] text-amber">An account submission is saved for retry</div>}
         </div>}
@@ -169,8 +170,9 @@ export function ClientAccounts({ client, agent, api = clientApi }: {
 
     {view?.kind === 'details' && (() => {
       const account = view.account
-      return <Modal title={`Account Details · ${shortId(account.accountId)}`} onClose={() => setView({ kind: 'list' })} wide centered>
+      return <Modal title={`Account Details · ${shortId(account.accountId)}`} onClose={() => setView({ kind: 'list' })} wide centered hideClose>
         <div className="space-y-4">
+          <button onClick={() => setView({ kind: 'list' })} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer">← All Accounts</button>
           <div className="grid sm:grid-cols-3 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
             <div className="sm:col-span-3 min-w-0 break-all"><KeyVal k="Account ID" v={account.accountId} /></div>
             <KeyVal k="Account Type" v={account.type} mono={false} />
@@ -189,9 +191,17 @@ export function ClientAccounts({ client, agent, api = clientApi }: {
           </div>
           <div className="flex justify-end gap-2">
             {canCloseAccount(agent, account) && <Button variant="danger" onClick={() => setView({ kind: 'close', account })}>Close Account</Button>}
-            <Button variant="primary" disabled title="Not available yet">View Transactions</Button>
+            <Button variant="primary" onClick={() => setView({ kind: 'transactions', account })}>View Transactions</Button>
           </div>
         </div>
+      </Modal>
+    })()}
+
+    {view?.kind === 'transactions' && (() => {
+      const account = view.account
+      return <Modal title={`Transactions · ${shortId(account.accountId)}`} onClose={() => setView({ kind: 'details', account })} wide centered viewport hideClose>
+        <button onClick={() => setView({ kind: 'details', account })} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer mb-4 block">← Account Details</button>
+        <ClientTransactions clientId={client.clientId} initialAccountId={account.accountId} />
       </Modal>
     })()}
 

@@ -339,7 +339,7 @@ test("a malformed fixture fails when the stub is created, with the problems logg
 });
 
 // ---------------------------------------------------------------------------------------------
-// API lookup. THE RESPONSE FORMAT IS PROVISIONAL: it has not been confirmed with client-service.
+// API lookup, against the documented client-service contract (see src/accounts/api.js).
 // ---------------------------------------------------------------------------------------------
 
 const API_ENV = {
@@ -400,6 +400,92 @@ test("api: answers in the documented format, only for the accounts asked about",
 test("api: a missing accountStatus becomes null", async () => {
     const { lookup } = apiLookup(ok({ accounts: [{ accountId: ACCOUNT_1, clientId: CLIENT_A }] }));
     assert.deepEqual(await lookup([ACCOUNT_1]), { [ACCOUNT_1]: { clientId: CLIENT_A, accountStatus: null } });
+});
+
+/** `count` different UUIDs, each with a known owner. The reply helper answers a call from the ids in its body. */
+const manyIds = (count) => Array.from({ length: count }, (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`);
+const answerFromBody = (calls) => ({ accountIds }) => ok({ accounts: accountIds.map((id) => account(id, CLIENT_A)) });
+
+/** An API lookup whose fake service answers each call by `answer(body, callNumber)`. */
+function groupedLookup(answer) {
+    const calls = [];
+    const { logger, lines } = capture();
+    const lookup = createApiLookup({
+        env: API_ENV,
+        logger,
+        callService: async (url, options) => {
+            calls.push({ url, options });
+            const reply = answer(options.body, calls.length);
+            if (reply instanceof Error) throw reply;
+            return reply;
+        },
+    });
+    return { lookup, calls, lines };
+}
+
+test("api: exactly 100 different accounts are sent in one call", async () => {
+    const ids = manyIds(100);
+    const { lookup, calls } = groupedLookup(answerFromBody());
+    const found = await lookup(ids);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].options.body.accountIds.length, 100);
+    assert.equal(Object.keys(found).length, 100);
+});
+
+test("api: 101 different accounts are sent in two calls of 100 and 1, and the answers are merged", async () => {
+    const ids = manyIds(101);
+    const { lookup, calls } = groupedLookup(answerFromBody());
+    const found = await lookup(ids);
+    assert.deepEqual(calls.map((c) => c.options.body.accountIds.length), [100, 1]);
+    assert.deepEqual(calls[0].options.body.accountIds, ids.slice(0, 100));
+    assert.deepEqual(calls[1].options.body.accountIds, ids.slice(100));
+    assert.deepEqual(Object.keys(found).sort(), [...ids].sort(), "every account from both answers is in the result");
+    assert.deepEqual(found[ids[100]], { clientId: CLIENT_A, accountStatus: "Active" });
+});
+
+test("api: repeats are removed before grouping, so 150 rows of 100 accounts make one call", async () => {
+    const ids = manyIds(100);
+    const { lookup, calls } = groupedLookup(answerFromBody());
+    await lookup([...ids, ...ids.slice(0, 50)]);
+    assert.equal(calls.length, 1);
+});
+
+test("api: 250 accounts make three calls, and accounts the service does not know are left out of the merged result", async () => {
+    const ids = manyIds(250);
+    const unknown = new Set([ids[5], ids[150], ids[249]]);
+    const { lookup, calls } = groupedLookup(({ accountIds }) => ok({ accounts: accountIds.filter((id) => !unknown.has(id)).map((id) => account(id, CLIENT_B)) }));
+    const found = await lookup(ids);
+    assert.deepEqual(calls.map((c) => c.options.body.accountIds.length), [100, 100, 50]);
+    assert.equal(Object.keys(found).length, 247);
+    assert.ok(![...unknown].some((id) => id in found));
+});
+
+test("api: a failure in the second call fails the whole lookup, and nothing is returned", async () => {
+    const cause = new AppError("DEPENDENCY_UNAVAILABLE");
+    const { lookup, calls, lines } = groupedLookup((body, number) => (number === 2 ? cause : answerFromBody()(body)));
+    const err = await rejection(lookup(manyIds(150)));
+    assert.ok(err instanceof AccountLookupError);
+    assert.equal(err.kind, "unavailable");
+    assert.equal(calls.length, 2);
+    assert.equal(lines.find((l) => l.level === "error").accountIdCount, 50, "the log says how many accounts, never which");
+});
+
+test("api: a bad answer to the second call fails the whole lookup", async () => {
+    const { lookup } = groupedLookup((body, number) => (number === 2 ? ok({}) : answerFromBody()(body)));
+    const err = await rejection(lookup(manyIds(101)));
+    assert.equal(err.kind, "invalid_response");
+});
+
+test("api: an account returned in two different answers is an error, not silently merged", async () => {
+    const ids = manyIds(101);
+    // The second answer repeats an account from the first group, with a different owner.
+    const { lookup, lines } = groupedLookup(({ accountIds }, number) =>
+        ok({ accounts: number === 1 ? accountIds.map((id) => account(id, CLIENT_A)) : [account(ids[0], CLIENT_B), ...accountIds.map((id) => account(id, CLIENT_A))] }),
+    );
+    const err = await rejection(lookup(ids));
+    assert.equal(err.kind, "invalid_response");
+    assert.deepEqual(err.details, [{ index: null, field: "accountId", issue: "appears in more than one response" }]);
+    assert.doesNotMatch(JSON.stringify(lines), new RegExp(ids[0]), "no account ID in the log");
 });
 
 test("api: an empty accounts list is a valid answer: every account is simply unknown", async () => {
