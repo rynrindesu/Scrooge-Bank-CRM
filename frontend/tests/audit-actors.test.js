@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AUDIT_SERVICES, listAllAudit, listServiceAudit, resolveAuditActors } from '../src/api/audit-logs.js';
+import { actorLabel } from '../src/api/audit-view.js';
+
+const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+const actor = { userId: id, name: 'Pecky Tan', role: 'Admin' };
+
+test('actor labels show names separately from roles, with explicit system and unknown fallbacks', () => {
+    assert.equal(actorLabel({ agentId: id, actor }), 'Pecky Tan');
+    assert.equal(actorLabel({ agentId: id, actor: { ...actor, role: 'Root Admin' } }), 'Pecky Tan');
+    assert.equal(actorLabel({ agentId: id, actor: { name: 'Delroy Lim', role: 'Agent' } }), 'Delroy Lim');
+    for (const agentId of ['system:ingestion', 'service:scoring', 'SYSTEM']) {
+        assert.equal(actorLabel({ agentId, actor }), 'System');
+    }
+    for (const agentId of [id, 'unknown:cognito', 'legacy-id', undefined]) {
+        assert.equal(actorLabel({ agentId }), 'Unknown actor');
+    }
+    // The target/details must never be mistaken for the person performing the action.
+    assert.equal(actorLabel({ agentId: id, afterValue: '{"name":"Target","role":"Admin"}' }), 'Unknown actor');
+});
+
+test('lookup deduplicates UUIDs across services and preserves recorded IDs and values', async () => {
+    const items = [
+        { agentId: id, entityId: 'another-person', service: 'users', afterValue: 'unchanged' },
+        { agentId: id.toUpperCase(), service: 'clients' },
+        { agentId: 'system:ingestion' }, { agentId: 'unknown:auth' },
+    ];
+    const calls = [];
+    const resolved = await resolveAuditActors(items, { get: async (base, path) => {
+        calls.push(path);
+        assert.equal(new URLSearchParams(path.split('?')[1]).get('ids'), id);
+        return { items: [actor] };
+    } });
+    assert.equal(calls.length, 1);
+    assert.equal(actorLabel(resolved[0]), 'Pecky Tan');
+    assert.equal(actorLabel(resolved[1]), 'Pecky Tan');
+    assert.equal(resolved[1].agentId, id.toUpperCase());
+    assert.equal(resolved[0].afterValue, 'unchanged');
+    assert.equal(items[0].actor, undefined);
+});
+
+test('lookup caps batches at 100 and skips requests when there are no user IDs', async () => {
+    const items = Array.from({ length: 120 }, (_, i) => ({ agentId: `${String(i).padStart(8, '0')}-aaaa-aaaa-aaaa-aaaaaaaaaaaa` }));
+    const sizes = [];
+    const get = async (base, path) => {
+        sizes.push(new URLSearchParams(path.split('?')[1]).get('ids').split(',').length);
+        return { items: [] };
+    };
+    await resolveAuditActors(items, { get });
+    await resolveAuditActors([{ agentId: 'system:auth' }], { get });
+    assert.deepEqual(sizes, [100, 20]);
+});
+
+test('missing profiles and failed lookups preserve records; cancellation propagates', async () => {
+    const items = [{ agentId: id, logId: 'record-1' }];
+    for (const get of [async () => ({ items: [] }), async () => { throw new Error('offline'); }]) {
+        const resolved = await resolveAuditActors(items, { get });
+        assert.equal(resolved[0].logId, 'record-1');
+        assert.equal(actorLabel(resolved[0]), 'Unknown actor');
+    }
+    const controller = new AbortController();
+    await assert.rejects(resolveAuditActors(items, { signal: controller.signal, get: async () => {
+        controller.abort();
+        controller.signal.throwIfAborted();
+    } }), { name: 'AbortError' });
+});
+
+test('single-service, combined and Load more results resolve the actor without changing pagination', async () => {
+    let lookups = 0;
+    const get = async (base, path) => {
+        if (path.startsWith('/api/users/audit-actors?')) { lookups++; return { items: [actor] }; }
+        const service = AUDIT_SERVICES.find(service => path.startsWith(`${service.path}?`));
+        const page = Number(new URLSearchParams(path.split('?')[1]).get('page'));
+        return { items: [{ logId: `${service.id}-${page}`, agentId: id }], page, pageSize: 20, totalItems: 21 };
+    };
+    const single = await listServiceAudit('clients', {}, 2, { get });
+    assert.equal(actorLabel(single.items[0]), 'Pecky Tan');
+    assert.equal(single.page, 2);
+    assert.equal(lookups, 1);
+    const first = await listAllAudit({}, { get });
+    assert.equal(lookups, 2, 'one lookup for all six services');
+    const next = await listAllAudit({}, { get, previous: first });
+    assert.equal(lookups, 3);
+    for (const service of AUDIT_SERVICES) {
+        const result = next.services[service.id];
+        assert.equal(result.page, 2);
+        assert.deepEqual(result.items.map(item => item.logId), [`${service.id}-1`, `${service.id}-2`]);
+        assert.ok(result.items.every(item => actorLabel(item) === 'Pecky Tan'));
+    }
+});
