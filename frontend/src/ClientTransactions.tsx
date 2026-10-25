@@ -86,9 +86,9 @@ function CashFlowChart({ daily }: { daily: Summary['daily'] }) {
   )
 }
 
-export function ClientTransactions({ clientId }: { clientId: string }) {
+export function ClientTransactions({ clientId, initialAccountId = 'all' }: { clientId: string; initialAccountId?: string }) {
   const [accounts, setAccounts] = useState<Account[]>([])
-  const [accountId, setAccountId] = useState('all')
+  const [accountId, setAccountId] = useState(initialAccountId)
   const [type, setType] = useState('all')
   const [status, setStatus] = useState('all')
   const [page, setPage] = useState(1)

@@ -8,6 +8,15 @@ test('authentication outcomes remain distinct from CRUD Create and unknown outco
     assert.equal(auditOutcome({...entry,afterValue:'{}'}),null);
     assert.equal(auditSummary({crudAction:'Update',attributeName:'disabledReason'}),'Updated disabled reason');
 });
+test('authentication event names and outcomes are shown for user-service rows only',()=>{
+    const afterValue=JSON.stringify({event:'COGNITO_AUTH_EVENT',operation:'SignIn',result:'Failure'});
+    assert.equal(auditSummary({crudAction:'Create',afterValue,service:'users'}),'SignIn');
+    assert.equal(auditOutcome({crudAction:'Create',afterValue,service:'users'}),'Failure');
+    assert.equal(auditSummary({crudAction:'Create',afterValue,service:'clients'}),'Event recorded');
+    assert.equal(auditOutcome({crudAction:'Create',afterValue,service:'clients'}),null);
+    const read=JSON.stringify({resource:'audit_log',filters:{},resultCount:0});
+    assert.equal(auditSummary({crudAction:'Read',afterValue:read,service:'transactions'}),'Audit records viewed');
+});
 test('filters use the shared names, preserve exact text, and encode page numbers',()=>{
     const q=new URLSearchParams(auditQuery({crudAction:'Update',agentId:' actor&test ',entityId:'target-1',attributeName:'email',includeAuditReads:true},2));
     assert.deepEqual(Object.fromEntries(q),{

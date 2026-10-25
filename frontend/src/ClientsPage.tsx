@@ -15,6 +15,8 @@ import { ReasonDialog } from './ReasonDialog'
 import { canManageClient, canReactivateClient, canViewAllClients } from './client-actions.js'
 import * as userApi from './api/users.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
+import { getSnapshot } from './api/interactions.js'
+import { ClientTransactions } from './ClientTransactions'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -214,6 +216,8 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
   const [complaintChange, setComplaintChange] = useState<ComplaintChange | null>(null)
   const [complaintUpdating, setComplaintUpdating] = useState(false)
   const [complaintUpdateError, setComplaintUpdateError] = useState('')
+  const [showAllInteractions, setShowAllInteractions] = useState(false)
+  const [showAllTasks, setShowAllTasks] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const keys = useRef(createIdempotencyKeys())
@@ -230,7 +234,6 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
   const activeAccounts = (accounts.data?.items ?? []).filter(account => account.status === 'Active')
   const linkedGoal = availableGoals.find(goal => goal.goalId === selectedGoalId)
   const followUpRequired = needsFollowUpTask(interactionDraft)
-
   async function updateTaskStatus(status: 'In-progress' | 'Done') {
     const task = detail?.kind === 'task' ? tasks.data?.items.find(item => item.taskId === detail.id) : undefined
     if (!task || taskUpdating) return
@@ -332,29 +335,57 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
       </WorkspaceList>
     </Panel>
     <Panel title="Interactions" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-cyan">{interactions.data?.items.length ?? 0}</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('interaction')}>+ Add</Button>}</div>}>
-      <WorkspaceList loading={interactions.loading} error={interactions.error} empty="No interactions recorded." onRetry={() => setRevision(value => value + 1)}>
-        {(interactions.data?.items ?? []).map(item => <button key={item.interactionId} type="button" onClick={() => { setComplaintUpdateError(''); setDetail({ kind: 'interaction', id: item.interactionId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan last:border-0">
-          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg">{item.type}</strong><Badge tone={item.outcome === 'Resolved' ? 'signal' : item.outcome === 'Escalated' ? 'danger' : 'amber'}>{item.outcome}</Badge></div>
-          <div className="mt-1 font-mono text-[10px] text-fg-faint">{item.channel} · {dateText(item.createdAt)}</div>
-          <p className="mt-1 text-xs text-fg-dim whitespace-pre-line break-words">{item.notes}</p>
-          {item.type === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={item.complaintStatus ?? 'Open'} compact /></div>}
-        </button>)}
-      </WorkspaceList>
+      {interactions.loading ? <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
+        : interactions.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{interactions.error}</p><Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>
+        : <div className="flex flex-col h-96">
+          <div className="flex-1 overflow-hidden p-4">
+            {(interactions.data?.items ?? []).length === 0
+              ? <p className="text-xs text-fg-faint">No interactions recorded.</p>
+              : (interactions.data?.items ?? []).slice(0, 3).map(item => <button key={item.interactionId} type="button" onClick={() => { setComplaintUpdateError(''); setDetail({ kind: 'interaction', id: item.interactionId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan last:border-0">
+                <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg">{item.type}</strong><Badge tone={item.outcome === 'Resolved' ? 'signal' : item.outcome === 'Escalated' ? 'danger' : 'amber'}>{item.outcome}</Badge></div>
+                <div className="mt-1 font-mono text-[10px] text-fg-faint">{item.channel} · {dateText(item.createdAt)}</div>
+                <p className="mt-1 text-xs text-fg-dim whitespace-pre-line break-words">{item.notes}</p>
+                {item.type === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={item.complaintStatus ?? 'Open'} compact /></div>}
+              </button>)}
+          </div>
+          {(interactions.data?.items.length ?? 0) > 0 && <div className="px-4 pb-4 shrink-0">
+            <button type="button" onClick={() => setShowAllInteractions(true)} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan">View All Interactions →</button>
+          </div>}
+        </div>}
     </Panel>
     <Panel title="Tasks" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-amber">{tasks.data?.items.filter(task => task.status !== 'Done').length ?? 0} open</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('task')}>+ Add</Button>}</div>}>
-      <WorkspaceList loading={tasks.loading} error={tasks.error} empty="No tasks recorded." onRetry={() => setRevision(value => value + 1)}>
-        {(tasks.data?.items ?? []).map(task => {
-          return <button key={task.taskId} type="button" onClick={() => { setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
-          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{task.notes || 'Follow-up task'}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
-          <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · {task.priority} priority</div>
-          {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
-        </button>})}
-      </WorkspaceList>
+      {tasks.loading ? <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
+        : tasks.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{tasks.error}</p><Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>
+        : (() => {
+          const pri = { High: 0, Med: 1, Low: 2 }
+          const byPriDue = (a: TaskRecord, b: TaskRecord) => {
+            const p = (pri[a.priority as keyof typeof pri] ?? 1) - (pri[b.priority as keyof typeof pri] ?? 1)
+            return p !== 0 ? p : a.dueDate.localeCompare(b.dueDate)
+          }
+          const ongoing = (tasks.data?.items ?? []).filter(t => t.status !== 'Done').sort(byPriDue)
+          const hasDone = (tasks.data?.items ?? []).some(t => t.status === 'Done')
+          return <div className="flex flex-col h-96">
+            <div className="flex-1 overflow-hidden p-4">
+              {ongoing.length === 0 && !hasDone
+                ? <p className="text-xs text-fg-faint">No tasks recorded.</p>
+                : ongoing.slice(0, 3).map(task => (
+                  <button key={task.taskId} type="button" onClick={() => { setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
+                    <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{task.notes || 'Follow-up task'}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
+                    <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · {task.priority} priority</div>
+                    {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
+                  </button>
+                ))}
+            </div>
+            <div className="px-4 pb-4 shrink-0">
+              <button type="button" onClick={() => setShowAllTasks(true)} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber">View All Tasks ({ongoing.length}) →</button>
+            </div>
+          </div>
+        })()}
     </Panel>
     {detail?.kind === 'goal' && (() => {
       const goal = goalItems.find(item => item.goalId === detail.id)
       if (!goal) return null
-      return <Modal title={`Goal Details · ${goal.goalName}`} onClose={() => setDetail(null)} wide centered>
+      return <Modal title={`Goal Details · ${goal.goalName}`} onClose={() => setDetail(null)} wide centered hideClose>
         <div className="space-y-4">
           <div className="grid sm:grid-cols-2 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
             <KeyVal k="Goal Type" v={goal.goalType} mono={false} />
@@ -372,12 +403,49 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
         </div>
       </Modal>
     })()}
+    {showAllInteractions && (
+      <Modal title="All Interactions" onClose={() => setShowAllInteractions(false)} wide centered viewport>
+        <div className="space-y-0">
+          {(interactions.data?.items ?? []).map(item => <button key={item.interactionId} type="button" onClick={() => { setShowAllInteractions(false); setComplaintUpdateError(''); setDetail({ kind: 'interaction', id: item.interactionId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan last:border-0">
+            <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg">{item.type}</strong><Badge tone={item.outcome === 'Resolved' ? 'signal' : item.outcome === 'Escalated' ? 'danger' : 'amber'}>{item.outcome}</Badge></div>
+            <div className="mt-1 font-mono text-[10px] text-fg-faint">{item.channel} · {dateText(item.createdAt)}</div>
+            <p className="mt-1 text-xs text-fg-dim whitespace-pre-line break-words">{item.notes}</p>
+            {item.type === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={item.complaintStatus ?? 'Open'} compact /></div>}
+          </button>)}
+        </div>
+      </Modal>
+    )}
+
+    {showAllTasks && (() => {
+      const pri = { High: 0, Med: 1, Low: 2 }
+      const byPriDue = (a: TaskRecord, b: TaskRecord) => {
+        const p = (pri[a.priority as keyof typeof pri] ?? 1) - (pri[b.priority as keyof typeof pri] ?? 1)
+        return p !== 0 ? p : a.dueDate.localeCompare(b.dueDate)
+      }
+      const ongoing = (tasks.data?.items ?? []).filter(t => t.status !== 'Done').sort(byPriDue)
+      const done = (tasks.data?.items ?? []).filter(t => t.status === 'Done').sort(byPriDue)
+      const renderTask = (task: TaskRecord) => (
+        <button key={task.taskId} type="button" onClick={() => { setShowAllTasks(false); setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
+          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{task.notes || 'Follow-up task'}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
+          <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · {task.priority} priority</div>
+          {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
+        </button>
+      )
+      return <Modal title="All Tasks" onClose={() => setShowAllTasks(false)} wide centered viewport>
+        <div className="space-y-0">
+          {ongoing.length > 0 && <><div className="pb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line-soft">Ongoing</div>{ongoing.map(renderTask)}</>}
+          {done.length > 0 && <><div className="pb-1 pt-6 font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line-soft">Completed</div>{done.map(renderTask)}</>}
+        </div>
+      </Modal>
+    })()}
+
     {detail?.kind === 'interaction' && (() => {
       const item = interactions.data?.items.find(record => record.interactionId === detail.id)
       if (!item) return null
       const goal = goalItems.find(record => record.goalId === item.goalId)
-      return <Modal title={`Interaction · ${item.type}`} onClose={() => setDetail(null)} wide centered>
+      return <Modal title={`Interaction · ${item.type}`} onClose={() => setDetail(null)} wide centered hideClose>
         <div className="space-y-4">
+          <button onClick={() => { setDetail(null); setShowAllInteractions(true) }} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer">← All Interactions</button>
           <div className="grid sm:grid-cols-2 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
             <KeyVal k="Channel" v={item.channel} mono={false} />
             <KeyVal k="Outcome" v={item.outcome} mono={false} />
@@ -396,7 +464,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
       const linkedInteraction = task.interactionId && task.interactionType === 'Complaint'
         ? { interactionId: task.interactionId, complaintStatus: task.complaintStatus }
         : undefined
-      return <Modal title="Task Details" onClose={() => !taskUpdating && setDetail(null)} centered>
+      return <Modal title="Task Details" onClose={() => !taskUpdating && setDetail(null)} centered hideClose>
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-x-6 border border-line-soft bg-panel-2 px-4 py-1">
             <KeyVal k="Status" v={task.status} mono={false} />
@@ -521,7 +589,7 @@ function ComplaintLifecycleControls({ interaction, canUpdate, busy, error, onReq
 function WorkspaceList({ loading, error, empty, onRetry, children }: { loading: boolean; error: string; empty: string; onRetry: () => void; children: React.ReactNode }) {
   if (loading) return <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
   if (error) return <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{error}</p><Button size="sm" onClick={onRetry}>Retry</Button></div>
-  return <div className="max-h-96 overflow-y-auto overscroll-contain p-4">{Children.count(children) ? children : <p className="text-xs text-fg-faint">{empty}</p>}</div>
+  return <div className="max-h-96 overflow-y-auto p-4">{Children.count(children) ? children : <p className="text-xs text-fg-faint">{empty}</p>}</div>
 }
 
 function defaultTaskDate() {
@@ -582,6 +650,136 @@ function goalProgressPercent(currentAmount: string, targetAmount: string) {
   return Math.min(100, Math.max(0, target > 0 ? current / target * 100 : 0)).toFixed(0)
 }
 
+function fmtTxnDate(d: string) {
+  return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+function SnapshotTransactionsCard({ clientId }: { clientId: string }) {
+  const [preview, setPreview] = useState<any[] | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  useEffect(() => {
+    setPreview(null)
+    const controller = new AbortController()
+    getSnapshot(clientId, { signal: controller.signal })
+      .then((res: any) => {
+        const items = res?.recentTransactions?.items
+        setPreview(Array.isArray(items) ? items : [])
+      })
+      .catch(() => { setPreview([]) })
+    return () => controller.abort()
+  }, [clientId])
+  return (
+    <>
+      <DashCard title="Transactions">
+        {preview === null ? (
+          <div className="font-mono text-[11px] text-fg-faint">Loading…</div>
+        ) : preview.length === 0 ? (
+          <div className="font-mono text-[11px] text-fg-faint">No transactions</div>
+        ) : (
+          <div className="space-y-3">
+            {preview.map((t: any) => (
+              <div key={t.transactionId} className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="font-mono text-[12px] text-fg">{t.transactionType}</div>
+                  <div className="font-mono text-[10px] text-fg-faint">{fmtTxnDate(t.date)}</div>
+                </div>
+                <span className={`tnum font-mono text-[12px] shrink-0 ${t.transactionType === 'Deposit' ? 'text-signal' : 'text-danger'}`}>{t.transactionType === 'Deposit' ? '+' : '-'}{Number(t.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              </div>
+            ))}
+            <button onClick={() => setShowAll(true)} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer mt-1">View All Transactions →</button>
+          </div>
+        )}
+      </DashCard>
+      {showAll && (
+        <Modal title={`Transactions · ${clientId}`} onClose={() => setShowAll(false)} wide centered viewport>
+          <ClientTransactions clientId={clientId} />
+        </Modal>
+      )}
+    </>
+  )
+}
+
+type CaseSummaryState =
+  | { phase: 'loading' }
+  | { phase: 'queued' }
+  | { phase: 'ready'; insightId: string; summary: string[]; generatedAt: string; modelVersion: string }
+  | { phase: 'error' }
+
+function CaseSummaryCard({ clientId }: { clientId: string }) {
+  const [state, setState] = useState<CaseSummaryState>({ phase: 'loading' })
+  const [showModal, setShowModal] = useState(false)
+  const [revision, setRevision] = useState(0)
+
+  useEffect(() => {
+    setState({ phase: 'loading' })
+    const controller = new AbortController()
+    interactionApi.getCaseSummary(clientId, { signal: controller.signal })
+      .then((res: any) => {
+        if (res?.status === 'queued') {
+          setState({ phase: 'queued' })
+        } else {
+          setState({
+            phase: 'ready',
+            insightId: res.insightId,
+            summary: (res.summary as string).split('\n').filter(Boolean),
+            generatedAt: res.generatedAt,
+            modelVersion: res.modelVersion,
+          })
+        }
+      })
+      .catch(() => setState({ phase: 'error' }))
+    return () => controller.abort()
+  }, [clientId, revision])
+
+  const fmtTime = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Singapore' })
+
+  return (
+    <>
+      <DashCard title="Case Summary" tone="violet" onClick={state.phase === 'ready' ? () => setShowModal(true) : undefined}>
+        {state.phase === 'loading' && <div className="font-mono text-[11px] text-fg-faint">Loading…</div>}
+        {state.phase === 'queued' && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 font-mono text-[11px] text-violet"><span className="inline-block h-1.5 w-1.5 animate-pulse bg-violet" /> Generating AI case summary…</div>
+            <button onClick={() => setRevision(r => r + 1)} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Refresh →</button>
+          </div>
+        )}
+        {state.phase === 'error' && (
+          <div className="space-y-2">
+            <div className="font-mono text-[11px] text-danger">Unable to load summary.</div>
+            <button onClick={() => setRevision(r => r + 1)} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
+          </div>
+        )}
+        {state.phase === 'ready' && (
+          <div className="space-y-2">
+            <p className="text-[13px] text-fg-dim leading-relaxed line-clamp-3">{state.summary.join(' ')}</p>
+            <div className="font-mono text-[10px] text-fg-faint">Generated {fmtTime(state.generatedAt)}</div>
+          </div>
+        )}
+      </DashCard>
+      {showModal && state.phase === 'ready' && (
+        <Modal title="Case Summary" onClose={() => setShowModal(false)} wide centered viewport hideClose>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.12em]">
+              <span className="flex items-center gap-2 text-violet"><span className="w-1.5 h-1.5 rounded-full bg-violet" /> AI-generated client insight</span>
+              <span className="normal-case tracking-normal text-fg-faint">{state.insightId}</span>
+            </div>
+            <ul className="space-y-2.5">
+              {state.summary.map((line, i) => (
+                <li key={i} className="text-[14px] text-fg leading-relaxed flex gap-2"><span className="text-fg-faint">▸</span>{line}</li>
+              ))}
+            </ul>
+            <div className="grid sm:grid-cols-2 gap-x-8 border-t border-line-soft pt-3">
+              <KeyVal k="Generated At" v={fmtTime(state.generatedAt)} />
+              <KeyVal k="Model Version" v={state.modelVersion} />
+            </div>
+            <div className="flex justify-end"><Button onClick={() => setShowModal(false)}>Close</Button></div>
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
+
 function Status({ status }: { status: ClientSummary['status'] }) {
   return <Badge tone={status === 'Active' ? 'signal' : 'neutral'}>{status}</Badge>
 }
@@ -602,6 +800,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
   const [reactivating, setReactivating] = useState(false)
   // Hidden for other roles and states; the API enforces the same rules.
   const canEdit = canManageClient(agent, client)
+  const isAgent = agent.role === 'agent'
   const canReactivate = canReactivateClient(agent, client)
   useEffect(() => {
     if (!showDetails) return
@@ -639,12 +838,13 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
           <div className="mt-4"><Details client={client} personalOnly /></div>
         </div>
       </Panel>
-      {/* Client records stay owned by their respective services. */}
-      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <ClientWorkspace clientId={client.clientId} canCreate={agent.role === 'agent' && client.status === 'Active'} />
+      {/* Client workspace cards — agents only; admins see the header panel above only */}
+      {isAgent && <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <ClientWorkspace clientId={client.clientId} canCreate={client.status === 'Active'} />
         <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
-        {['Transactions', 'Case Summary'].map(title => <Placeholder key={title} title={title} />)}
-      </div>
+        <SnapshotTransactionsCard clientId={client.clientId} />
+        <CaseSummaryCard clientId={client.clientId} />
+      </div>}
       {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
         explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}
         onConfirm={reason => api.deactivateClient(client.clientId, reason)}
