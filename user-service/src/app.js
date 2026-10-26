@@ -43,6 +43,8 @@ function createApp({db=shared,identity,config,verifier,notifyIdentityJob}={}) {
   // Keep this before /api/users/:userId; its service-token pattern also matches here.
   app.get('/api/users/audit-logs',shared.requireRole('Admin'),
     shared.listAuditLogs({getPool:() => db.getPool()}));
+  app.get('/api/users/audit-actors',shared.requireRole('Admin'),async (req,res) =>
+    res.json(await users.auditActors(req.user,req.query)));
   app.put('/api/users/me/password',shared.requireRole('Admin','Agent'),async (req,res) =>
     res.json(await auth.change(req.user,req.headers.authorization.trim().split(/\s+/)[1],req.body)));
   app.get('/api/users/me',shared.requireRole('Admin','Agent'),async (req,res) => res.json(await users.get(req.user,req.user.userId)));
