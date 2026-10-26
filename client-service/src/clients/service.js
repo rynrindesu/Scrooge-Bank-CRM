@@ -256,6 +256,47 @@ function createClients(
         return getProfile({ actorId: agentId, agentId, clientId });
     }
 
+    // Feature 4: the scoring Lambda's page of Active clients, each with its assigned Agent and the
+    // IDs of its Active accounts. accountIds [] means no active accounts (scored as Unscored).
+    // Oldest first, so clients created during a run land on later pages, not between them.
+    async function listActiveAccounts({ actorId, clientId, page, pageSize }) {
+        return db.withTransaction(async (tx) => {
+            const filter = clientId
+                ? "c.status = 'Active' AND c.client_id = $1"
+                : "c.status = 'Active'";
+            const params = clientId ? [clientId] : [];
+            const { rows } = await tx.query(
+                `SELECT c.client_id AS "clientId",
+                c.assigned_agent_id AS "assignedAgentId",
+                COALESCE(array_agg(a.account_id::text ORDER BY a.account_id)
+                    FILTER (WHERE a.account_id IS NOT NULL), '{}'::text[]) AS "accountIds"
+         FROM clients.client c
+         LEFT JOIN clients.account a ON a.client_id = c.client_id AND a.status = 'Active'
+         WHERE ${filter}
+         GROUP BY c.client_id
+         ORDER BY c.created_at, c.client_id
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+                [...params, pageSize, (page - 1) * pageSize],
+            );
+            const { rows: totals } = await tx.query(
+                `SELECT COUNT(*) AS total FROM clients.client c WHERE ${filter}`,
+                params,
+            );
+            await shared.writeAudit(tx, {
+                crudAction: "Read",
+                entityId: clientId || "clients:active-accounts",
+                agentId: actorId,
+                afterValue: { page, pageSize },
+            });
+            return {
+                items: rows,
+                page,
+                pageSize,
+                totalItems: Number(totals[0].total),
+            };
+        });
+    }
+
     async function updateClient({ agentId, clientId, changes }) {
         try {
             return await db.withTransaction(async (tx) => {
@@ -881,6 +922,7 @@ function createClients(
         listAssigned,
         listAll,
         getAssigned,
+        listActiveAccounts,
         getProfile,
         updateClient,
         deactivateClient,

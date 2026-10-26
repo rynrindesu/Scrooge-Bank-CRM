@@ -19,14 +19,38 @@ export const AUDIT_SERVICES = [
 
 export const auditService = id => AUDIT_SERVICES.find(service => service.id === id);
 
+// Resolve only IDs in the loaded rows, once per batch across all services.
+// No global cache: a new session or Refresh must see current profile names.
+export async function resolveAuditActors(items, { signal, get = authenticatedGet } = {}) {
+    const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+    const ids = [...new Set(items.filter(item => uuid.test(item.agentId)).map(item => item.agentId.toLowerCase()))];
+    const actors = new Map();
+    for (let offset = 0; offset < ids.length; offset += 100) {
+        const query = new URLSearchParams({ ids: ids.slice(offset, offset + 100).join(',') });
+        try {
+            const data = await get(auditService('users').base, `/api/users/audit-actors?${query}`, { signal });
+            for (const actor of data.items) actors.set(actor.userId.toLowerCase(), actor);
+        } catch (error) {
+            if (signal?.aborted) throw error;
+            // Metadata failure must not hide successfully loaded audit records.
+        }
+    }
+    return items.map(item => ({ ...item, actor: actors.get(item.agentId?.toLowerCase()) ?? null }));
+}
+
 /**
  * One page from one service, each row tagged with the service it came from.
  * `get` is authenticatedGet; tests pass a stand-in.
  */
-export async function listServiceAudit(serviceId, filters, page = 1, { signal, get = authenticatedGet } = {}) {
+async function fetchServiceAudit(serviceId, filters, page, { signal, get }) {
     const service = auditService(serviceId);
     const data = await get(service.base, `${service.path}?${auditQuery(filters, page)}`, { signal });
     return { ...data, items: data.items.map(item => ({ ...item, service: service.id })) };
+}
+
+export async function listServiceAudit(serviceId, filters, page = 1, { signal, get = authenticatedGet } = {}) {
+    const data = await fetchServiceAudit(serviceId, filters, page, { signal, get });
+    return { ...data, items: await resolveAuditActors(data.items, { signal, get }) };
 }
 
 /**
@@ -41,15 +65,20 @@ export async function listAllAudit(filters, { previous, signal, get = authentica
         : AUDIT_SERVICES;
     const results = await Promise.allSettled(targets.map(service => {
         const page = previous ? previous.services[service.id].page + 1 : 1;
-        return listServiceAudit(service.id, filters, page, { signal, get });
+        return fetchServiceAudit(service.id, filters, page, { signal, get });
     }));
+    const loaded = results.flatMap(result => result.status === 'fulfilled' ? result.value.items : []);
+    const resolved = await resolveAuditActors(loaded, { signal, get });
+    let offset = 0;
     const services = { ...previous?.services };
     targets.forEach((service, index) => {
         const result = results[index];
         const before = previous?.services[service.id];
+        const items = result.status === 'fulfilled' ? resolved.slice(offset, offset + result.value.items.length) : [];
+        offset += items.length;
         services[service.id] = result.status === 'fulfilled'
             ? { page: result.value.page, pageSize: result.value.pageSize, totalItems: result.value.totalItems,
-                items: [...(before?.items ?? []), ...result.value.items], failed: false }
+                items: [...(before?.items ?? []), ...items], failed: false }
             // Rows already loaded stay; the service is marked unavailable until Refresh.
             : { page: before?.page ?? 0, pageSize: before?.pageSize ?? 20, totalItems: before?.totalItems ?? 0,
                 items: before?.items ?? [], failed: true, error: result.reason };

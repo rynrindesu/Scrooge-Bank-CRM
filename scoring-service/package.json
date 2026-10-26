@@ -1,0 +1,20 @@
+{
+  "name": "scoring-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Feature 4 churn-score API (runs on ECS): reads client_risk_score and queues Admin recalculations for the crm-scoring Lambda",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --env-file=.env --watch src/server.js",
+    "test": "node --test \"tests/*.test.js\"",
+    "test:integration": "node scripts/run-integration.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-sqs": "^3.1148.0",
+    "@crm/shared": "*",
+    "express": "^5.2.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

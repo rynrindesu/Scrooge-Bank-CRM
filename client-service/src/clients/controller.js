@@ -47,6 +47,22 @@ function createClientsController(service) {
         res.json(await service.getAssigned(req.user.userId, clientId));
     }
 
+    // Feature 4 scoring Lambda only (service token): Active clients and their Active account IDs.
+    async function activeAccounts(req, res) {
+        const paging = pagination(req.query, ["clientId"]);
+        const clientId =
+            req.query.clientId === undefined
+                ? undefined
+                : clientIdParameter(req.query.clientId).toLowerCase();
+        res.json(
+            await service.listActiveAccounts({
+                actorId: req.caller.clientId,
+                clientId,
+                ...paging,
+            }),
+        );
+    }
+
     async function update(req, res) {
         if (Object.keys(req.query).length)
             invalid("query", "Query parameters are not accepted.");
@@ -224,6 +240,7 @@ function createClientsController(service) {
         createFromOnboarding,
         listAll,
         get,
+        activeAccounts,
         update,
         deactivate,
         reactivate,

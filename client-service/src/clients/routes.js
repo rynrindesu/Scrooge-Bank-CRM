@@ -15,6 +15,12 @@ function agentAdminOrService(req, res, next) {
 function createClientsRouter(controller) {
     const router = express.Router();
     router.get("/", shared.requireRole("Agent"), controller.list);
+    // Before /:clientId, so "active-accounts" is never read as a client ID.
+    router.get(
+        "/active-accounts",
+        shared.requireService(),
+        controller.activeAccounts,
+    );
     router.get("/:clientId", agentAdminOrService, controller.get);
     router.put("/:clientId", shared.requireRole("Agent"), controller.update);
     router.put(

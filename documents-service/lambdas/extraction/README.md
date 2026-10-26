@@ -28,7 +28,7 @@ The job only ever moves forward: every update checks the current status, so dupl
 | `src/s3.js`, `src/textract.js`, `src/filetype.js`, `src/settings.js` | Download, Textract (`live` / `fixture`), file type check, settings |
 | `../../migrations/001_onboarding_job.sql` | The `onboarding_job` table |
 | `../../../infrastructure/extraction.yaml` | CloudFormation stack `crm-extraction` |
-| `fixtures/images/` | Specimen IDs only: a mock NRIC and the ICAO 9303 "Utopia" passport. Never real documents |
+| `fixtures/images/` | Specimen IDs only: a mock NRIC and the ICAO 9303 "Utopia" passport, plus test variants (NRIC sideways, passport upside down, NRIC with glare that goes to ManualReview). Never real documents |
 | `fixtures/textract/` | Real Textract responses for those images, named by the image's sha256 |
 | `test-env/` | Local Postgres + S3 stand-in for integration tests |
 
@@ -52,6 +52,7 @@ cp .env.example .env                    # local dummy values; .env is never comm
 npm run test-env:up
 node --env-file=.env scripts/invoke-local.js --new NRIC fixtures/images/nric-specimen-front.png
 node --env-file=.env scripts/invoke-local.js onboarding/<jobId>/front.jpg   # a job you inserted with SQL
+npm run watch --workspace crm-extraction   # extracts each job uploaded from the local frontend (stands in for S3 -> SQS)
 npm run test-env:down
 ```
 
@@ -71,7 +72,7 @@ new migrations separately to existing databases without recreating their data.
 AWS_PROFILE=<your profile> node scripts/capture-textract-fixture.js fixtures/images/<image>.png
 ```
 
-This calls real Textract once (about US$0.0015 per image). `scripts/make-specimen-ids.py` (Python 3 + Pillow) regenerates the two specimen images.
+This calls real Textract once (about US$0.0015 per image). `scripts/make-specimen-ids.py` (Python 3 + Pillow) regenerates the specimen images and their variants.
 
 ## Configuration
 

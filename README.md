@@ -27,7 +27,7 @@ docker start crm-ingestion-local-minio crm-mock-core-banking-sftp
 
 ```sh
 # Run from repo root; preserve existing .env files
-for dir in user-service client-service transaction-service documents-service interaction-service frontend documents-service/lambdas/extraction transaction-service/lambdas/ingestion; do
+for dir in user-service client-service transaction-service documents-service interaction-service scoring-service frontend documents-service/lambdas/extraction transaction-service/lambdas/ingestion; do
   [ -f "$dir/.env" ] || cp "$dir/.env.example" "$dir/.env"
 done
 ```
@@ -38,7 +38,7 @@ Keep the updated templates' local ports, database schemas, storage and service U
 |---|---|
 | All API `.env` files | `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, authorized `COGNITO_SERVICE_CLIENT_IDS` |
 | `user-service/.env` | `COGNITO_DOMAIN`, runtime password in `DB_SECRET_JSON`, migration password in `MIGRATION_DB_SECRET_JSON`, your `AWS_PROFILE` |
-| Client, Transaction, Documents and Interaction `.env` files | `COGNITO_TOKEN_URL`, service credentials in `SERVICE_CLIENT_SECRET_JSON` |
+| Client, Transaction, Documents, Interaction and Scoring `.env` files | `COGNITO_TOKEN_URL`, service credentials in `SERVICE_CLIENT_SECRET_JSON` |
 | `frontend/.env` | Matching `VITE_COGNITO_USER_POOL_ID`, `VITE_COGNITO_CLIENT_ID`, `VITE_COGNITO_DOMAIN` |
 
 Use the team's development Cognito configuration and approved service credentials. Users database passwords must match those chosen during database creation.
@@ -68,7 +68,7 @@ npm run migrate --workspace user-service
 
 The User Service migration runner tracks applied migrations and applies only pending files. It is safe to rerun.
 
-##### Client, Transaction and Interaction Services
+##### Client, Transaction, Interaction and Scoring Services
 
 These are for **fresh feature database** whose service tables have not been created. **Do not rerun the entire block against an existing migrated database.** For an existing database, apply only the new, unapplied migration files in order.
 
@@ -95,8 +95,15 @@ These are for **fresh feature database** whose service tables have not been crea
   PGPASSWORD=localdev psql -h 127.0.0.1 -p 5432 -U interactions_svc -d postgres \
     -v ON_ERROR_STOP=1 --single-transaction \
     -f interaction-service/migrations/001_interaction_tables.sql \
-    -f interaction-service/migrations/002_interaction_types_and_channels.sql
+    -f interaction-service/migrations/002_interaction_types_and_channels.sql \
     -f "interaction-service/migrations/003_client_insight.sql"
+
+  # Scoring Service — fresh database only
+  PGPASSWORD=localdev psql -h 127.0.0.1 -p 5432 -U scoring_svc -d postgres \
+    -v ON_ERROR_STOP=1 --single-transaction \
+    -f scoring-service/migrations/001_scoring_tables.sql \
+    -f scoring-service/migrations/002_risk_reasoning.sql \
+    -f scoring-service/migrations/003_follow_up_task.sql
 )
 ```
 These commands use the shared local database password `localdev`. If a command fails, the block stops; earlier successful service migrations remain applied. Apply only missing migrations when continuing.
@@ -119,19 +126,23 @@ npm run dev --workspace documents-service
 #Interactions Service
 npm run dev --workspace interaction-service
 
+#Scoring Service
+npm run dev --workspace scoring-service
+
 #Frontend
 npm run dev --workspace frontend -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 Check Service health
 ```sh
-for port in 3001 3002 3003 3000 3005; do
+for port in 3001 3002 3003 3000 3005 3004; do
   curl --fail --silent --show-error "http://localhost:$port/health"
   printf '\n'
 done
 ```
 If all services are healthy, should return:
 ```sh
+{"status":"ok"}
 {"status":"ok"}
 {"status":"ok"}
 {"status":"ok"}
@@ -151,6 +162,7 @@ Open `localhost:5173` and sign in using cognito
 | Transaction API | 3003 |
 | Documents API | 3000 |
 | Interaction API | 3005 |
+| Scoring API | 3004 |
 | Existing users PostgreSQL | 5433 |
 | Shared integration PostgreSQL | 5432 |
 | Document S3 mock | 9090 |

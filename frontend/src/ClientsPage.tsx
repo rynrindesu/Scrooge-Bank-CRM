@@ -15,6 +15,7 @@ import { ReasonDialog } from './ReasonDialog'
 import { canManageClient, canReactivateClient, canViewAllClients } from './client-actions.js'
 import * as userApi from './api/users.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
+import { NewClientChoice } from './NewClientChoice'
 import { getSnapshot } from './api/interactions.js'
 import { ClientTransactions } from './ClientTransactions'
 
@@ -88,6 +89,7 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [page, setPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const [creating, setCreating] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   // Automated onboarding page: null = closed; jobId null = a new job.
   // A job opened from the dashboard's Pending Verification starts open here.
   const [onboarding, setOnboarding] = useState<{ jobId: string | null } | null>(initialJobId ? { jobId: initialJobId } : null)
@@ -122,24 +124,33 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   }
   if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
 
-  if (creating && !allClients) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
+  // + New Client asks for the method first; manual entry and AI-assisted onboarding are separate processes.
+  if (choosing && !allClients) return <NewClientChoice onCancel={() => setChoosing(false)} onChoose={method => {
+    setChoosing(false)
+    if (method === 'manual') setCreating(true)
+    else setOnboarding({ jobId: null })
+  }} />
+
+  if (creating && !allClients) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }}
+    onChangeMethod={() => { setCreating(false); setChoosing(true) }} />
 
   if (onboarding && !allClients) return <AutomatedOnboarding key={onboarding.jobId ?? 'new'} agent={agent} jobId={onboarding.jobId}
     onBack={() => { setOnboarding(null); setRevision(value => value + 1) }}
-    onConfirmed={clientId => { setOnboarding(null); setPage(1); setRevision(value => value + 1); setSelected(clientId) }} />
+    onConfirmed={clientId => { setOnboarding(null); setPage(1); setRevision(value => value + 1); setSelected(clientId) }}
+    onChangeMethod={() => { setOnboarding(null); setChoosing(true) }} />
 
   return <>
     <ClientList key={`${page}:${status}:${revision}`} api={api} admin={allClients} status={status}
       onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
-      onRetry={() => setRevision(value => value + 1)} onCreate={() => setCreating(true)}
-      onStartOnboarding={() => setOnboarding({ jobId: null })} onReview={jobId => setOnboarding({ jobId })}
+      onRetry={() => setRevision(value => value + 1)} onCreate={() => setChoosing(true)}
+      onReview={jobId => setOnboarding({ jobId })}
       onTransactions={() => setShowTransactions(true)} onIngestion={() => setShowIngestion(true)} />
     {showTransactions && <Modal title="All Transactions" onClose={() => setShowTransactions(false)} wide centered viewport><AdminTransactionsPage /></Modal>}
     {showIngestion && <Modal title="Ingestion Runs" onClose={() => setShowIngestion(false)} wide centered viewport><IngestionPage /></Modal>}
   </>
 }
 
-function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onStartOnboarding, onReview, onTransactions, onIngestion }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onStartOnboarding: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void }) {
+function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onReview, onTransactions, onIngestion }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void }) {
   const [query, setQuery] = useState('')
   const load = useCallback((signal: AbortSignal) => admin
     ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, signal })
@@ -150,10 +161,7 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
 
   return <div className="enter">
     <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>All Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>Ingestion Runs</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
-      {!admin && <div className="border-b border-line bg-panel-2 px-3 py-3">
-        <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs</div>
-        <OnboardingJobsSection onStart={onStartOnboarding} onReview={onReview} />
-      </div>}
+      {!admin && <OnboardingJobsSection onReview={onReview} />}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
         <div className="w-full max-w-md"><Field label="Search this page"><Input placeholder="name / id / email…" value={query} disabled={loading || !!error} onChange={event => setQuery(event.target.value)} /></Field></div>
         {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>

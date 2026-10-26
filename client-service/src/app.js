@@ -25,9 +25,11 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
     activeCacheSeconds: 0,
     // An internal service may read a client's profile: the transaction-service access check asks who the client
     // is assigned to. Documents Service creates clients from onboarding jobs (Feature 6 confirm, Path 2).
+    // The churn-scoring Lambda pages through Active clients and their Active accounts (Feature 4).
     // The ingestion Lambda asks which client owns each account in a file (POST /api/accounts/lookup).
     // Every other route still rejects service tokens.
     serviceRoutes: [
+      { method: 'GET', path: '/api/clients/active-accounts' },
       { method: 'GET', path: '/api/clients/:clientId' },
       { method: 'POST', path: '/api/clients' },
       { method: 'POST', path: '/api/accounts/lookup' }
@@ -38,6 +40,9 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
 
   app.use('/api/clients', createClientsRouter(controller));
   app.use('/api/accounts', createAccountsRouter(controller));
+  // IDT-125: this service's audit trail, for the Admin Audit page (under the ALB's /api/admin/clients* rule).
+  app.get('/api/admin/clients/audit-logs', shared.requireRole('Admin'),
+    shared.listAuditLogs({ getPool: () => db.getPool() }));
   app.use('/api/admin/clients', createAdminClientsRouter(controller));
 
   app.use(shared.notFoundHandler());

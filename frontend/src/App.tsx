@@ -3,7 +3,8 @@ import { StoreProvider, useStore } from './store'
 import { Button } from './ui'
 import { MyProfilePage } from './MyProfilePage.jsx'
 import { IngestionRunNotice } from './IngestionRunNotice'
-import { Dashboard, UsersPage, AdminsPage, ClientsPage, RiskPage, TasksPage, AuditPage, RiskAnalysisIndicator, RiskAnalysisNotification } from './pages'
+import { RiskPage } from './RiskPage'
+import { Dashboard, UsersPage, AdminsPage, ClientsPage, TasksPage, AuditPage } from './pages'
 import { AdminInteractionsPage } from './AdminInteractionsPage'
 
 function useTheme() {
@@ -193,11 +194,8 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
         </main>
       </div>
 
-      {/* Background churn-risk analysis: progress on every page, then a non-blocking completion notice */}
       {/* An ingestion run an Admin asked for: progress, then the result, on every page */}
       {!isAgent && <IngestionRunNotice onOpen={() => setView('clients')} />}
-      <RiskAnalysisIndicator />
-      <RiskAnalysisNotification onViewResults={() => setView('risk')} onViewTasks={() => { setTaskSourceTarget('system'); setView('tasks') }} />
     </div>
   )
 }

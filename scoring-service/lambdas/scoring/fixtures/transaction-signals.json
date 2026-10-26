@@ -1,0 +1,182 @@
+[
+  {
+    "clientId": "94aa3bff-595f-46ff-9761-1f4ee0cb1e6b",
+    "lastTransactionDaysAgo": 1.1,
+    "recentCount": 22,
+    "previousCount": 19,
+    "recentNetFlow": "976.98",
+    "previousNetFlow": "853.15",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "920a9cfc-c4b0-4f71-8627-45e64fed9189",
+    "lastTransactionDaysAgo": 1.1,
+    "recentCount": 25,
+    "previousCount": 24,
+    "recentNetFlow": "542.68",
+    "previousNetFlow": "432.47",
+    "recentFailedCount": 1
+  },
+  {
+    "clientId": "6560d8c2-a8c4-44dd-9999-0f5d25c6f5b2",
+    "lastTransactionDaysAgo": 0.9,
+    "recentCount": 24,
+    "previousCount": 18,
+    "recentNetFlow": "969.22",
+    "previousNetFlow": "897.86",
+    "recentFailedCount": 1
+  },
+  {
+    "clientId": "b50104ba-3a2c-4e23-ad36-cce4eb9ce3b5",
+    "lastTransactionDaysAgo": 1.9,
+    "recentCount": 20,
+    "previousCount": 18,
+    "recentNetFlow": "982.45",
+    "previousNetFlow": "542.98",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "fd632b3d-d117-4c03-aa2f-2aa2f5b1e0d6",
+    "lastTransactionDaysAgo": 1.8,
+    "recentCount": 25,
+    "previousCount": 23,
+    "recentNetFlow": "1441.10",
+    "previousNetFlow": "574.78",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "5bb89904-1dcf-48df-b132-550c9ff44811",
+    "lastTransactionDaysAgo": 1.5,
+    "recentCount": 22,
+    "previousCount": 22,
+    "recentNetFlow": "1413.38",
+    "previousNetFlow": "1324.99",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "d6f6a601-f9f0-41ef-af82-fd11e13a6a5c",
+    "lastTransactionDaysAgo": 0.3,
+    "recentCount": 24,
+    "previousCount": 19,
+    "recentNetFlow": "1115.45",
+    "previousNetFlow": "1082.07",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "a16f51ad-c2aa-4606-9163-1c8581350679",
+    "lastTransactionDaysAgo": 0.5,
+    "recentCount": 20,
+    "previousCount": 26,
+    "recentNetFlow": "854.71",
+    "previousNetFlow": "1218.99",
+    "recentFailedCount": 1
+  },
+  {
+    "clientId": "e746b7d5-b2e1-43ec-85ed-797aee605654",
+    "lastTransactionDaysAgo": 8.1,
+    "recentCount": 8,
+    "previousCount": 19,
+    "recentNetFlow": "-2199.22",
+    "previousNetFlow": "712.70",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "90bd9d84-433b-40e4-b4c5-8d3b4a69df4d",
+    "lastTransactionDaysAgo": 6.1,
+    "recentCount": 7,
+    "previousCount": 21,
+    "recentNetFlow": "-3185.93",
+    "previousNetFlow": "963.84",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "d99feaea-f7b3-4e3c-9b48-5ae6de0b3908",
+    "lastTransactionDaysAgo": 5.8,
+    "recentCount": 5,
+    "previousCount": 20,
+    "recentNetFlow": "-3058.66",
+    "previousNetFlow": "564.92",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "9c139156-0ea6-4bf3-b41b-c55d30f83088",
+    "lastTransactionDaysAgo": 8.6,
+    "recentCount": 8,
+    "previousCount": 20,
+    "recentNetFlow": "-3211.37",
+    "previousNetFlow": "788.57",
+    "recentFailedCount": 1
+  },
+  {
+    "clientId": "2abcd3cc-da05-4240-8155-35c295756130",
+    "lastTransactionDaysAgo": null,
+    "recentCount": 0,
+    "previousCount": 0,
+    "recentNetFlow": "0.00",
+    "previousNetFlow": "-37.46",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "92443655-5b0a-4b07-9395-5361a28d5765",
+    "lastTransactionDaysAgo": null,
+    "recentCount": 0,
+    "previousCount": 1,
+    "recentNetFlow": "0.00",
+    "previousNetFlow": "-26.75",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "5d486800-ec25-4ea2-a6a6-fe783def9115",
+    "lastTransactionDaysAgo": 62.7,
+    "recentCount": 0,
+    "previousCount": 0,
+    "recentNetFlow": "0.00",
+    "previousNetFlow": "-16.18",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "6fbdc127-2acc-4692-8bf4-8ca57dfc400f",
+    "lastTransactionDaysAgo": null,
+    "recentCount": 0,
+    "previousCount": 0,
+    "recentNetFlow": "0.00",
+    "previousNetFlow": "-36.13",
+    "recentFailedCount": 0
+  },
+  {
+    "clientId": "4948b59d-0b2a-423d-82e6-ba673ee56696",
+    "lastTransactionDaysAgo": 1.8,
+    "recentCount": 15,
+    "previousCount": 17,
+    "recentNetFlow": "-224.57",
+    "previousNetFlow": "303.99",
+    "recentFailedCount": 8
+  },
+  {
+    "clientId": "84b5535a-ff3a-471e-bea3-0ab1b33fe5c4",
+    "lastTransactionDaysAgo": 1.5,
+    "recentCount": 18,
+    "previousCount": 17,
+    "recentNetFlow": "-105.20",
+    "previousNetFlow": "365.19",
+    "recentFailedCount": 6
+  },
+  {
+    "clientId": "1e36c384-dca0-45fe-8715-a79245215b80",
+    "lastTransactionDaysAgo": 0.9,
+    "recentCount": 18,
+    "previousCount": 19,
+    "recentNetFlow": "-140.42",
+    "previousNetFlow": "215.10",
+    "recentFailedCount": 5
+  },
+  {
+    "clientId": "e393961e-88ed-4a8a-872e-e9dbd67fb251",
+    "lastTransactionDaysAgo": 1.4,
+    "recentCount": 14,
+    "previousCount": 18,
+    "recentNetFlow": "-269.85",
+    "previousNetFlow": "181.78",
+    "recentFailedCount": 7
+  }
+]

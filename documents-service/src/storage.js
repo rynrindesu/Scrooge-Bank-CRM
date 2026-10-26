@@ -11,6 +11,8 @@ const { getConfig, requireEnv } = require('@crm/shared');
 
 const DEFAULT_TTL_SECONDS = 300;
 const MAX_TTL_SECONDS = 900;
+// The review page shows the uploaded ID beside the form; the link is only for that view.
+const VIEW_URL_TTL_SECONDS = 300;
 
 function getSettings(env = process.env) {
   const ttl = Number(env.UPLOAD_URL_TTL_SECONDS ?? DEFAULT_TTL_SECONDS);
@@ -24,10 +26,15 @@ function uploadKey(jobId) {
   return `onboarding/${jobId}/document`;
 }
 
+/** The back of an NRIC (address side). Its own S3 event is ignored; extraction reads it with the front. */
+function backKey(jobId) {
+  return `onboarding/${jobId}/document-back`;
+}
+
 function createStorage() {
   const { uploadUrlTtlSeconds, s3Endpoint } = getSettings();
   const bucket = requireEnv('DOCUMENTS_BUCKET');
-  const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+  const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
   const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
   const client = new S3Client({
     region: getConfig().region,
@@ -52,7 +59,15 @@ function createStorage() {
       });
       return { url, expiresAt: new Date(Date.now() + uploadUrlTtlSeconds * 1000).toISOString() };
     },
+
+    /** A short-lived GET URL to show the uploaded document in the browser (inline, not a download). */
+    async presignView(key) {
+      const url = await getSignedUrl(client, new GetObjectCommand({
+        Bucket: bucket, Key: key, ResponseContentDisposition: 'inline',
+      }), { expiresIn: VIEW_URL_TTL_SECONDS });
+      return { url, expiresAt: new Date(Date.now() + VIEW_URL_TTL_SECONDS * 1000).toISOString() };
+    },
   };
 }
 
-module.exports = { createStorage, uploadKey, getSettings };
+module.exports = { createStorage, uploadKey, backKey, getSettings };
