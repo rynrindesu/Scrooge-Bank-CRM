@@ -7,8 +7,9 @@ const {
     splitFullName,
     isValidNric,
     mrzCheckDigit,
+    parseNricBack,
 } = require("../../src/parser");
-const { savedResponse, responseOf } = require("./helpers");
+const { savedResponse, responseOf, turned } = require("./helpers");
 
 const values = (fields) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value]));
 
@@ -52,6 +53,32 @@ test("Passport specimen: reads the MRZ and fixes Textract's UT0 (zero) misread",
     // MRZ line 1 was read at 82.55%: lowest field, below the default threshold of 90.
     assert.equal(result.fields.fullName.confidence, 82.55);
     assert.equal(result.overallConfidence, 82.55);
+});
+
+test("NRIC specimen photographed sideways: same values as upright, still ExtractionReady", () => {
+    const upright = parseDocument("NRIC", savedResponse("nric-specimen-front.png"));
+    const result = parseDocument("NRIC", savedResponse("nric-specimen-sideways.png"));
+
+    assert.deepEqual(values(result.fields), values(upright.fields));
+    assert.deepEqual(result.missing, []);
+    assert.equal(decideStatus(result.overallConfidence, 90), "ExtractionReady");
+});
+
+test("Passport specimen photographed upside down: same values as upright", () => {
+    const now = new Date("2026-10-09T00:00:00Z");
+    const upright = parseDocument("Passport", savedResponse("passport-specimen.png"), { now });
+    const result = parseDocument("Passport", savedResponse("passport-specimen-upside-down.png"), { now });
+
+    assert.deepEqual(values(result.fields), values(upright.fields));
+    assert.deepEqual(result.missing, []);
+});
+
+test("NRIC specimen with glare over the number and name: both missing, so ManualReview", () => {
+    const result = parseDocument("NRIC", savedResponse("nric-specimen-glare.png"));
+
+    assert.deepEqual(result.missing.sort(), ["fullName", "idNumber"]);
+    assert.equal(result.overallConfidence, 0);
+    assert.equal(decideStatus(result.overallConfidence, 90), "ManualReview");
 });
 
 // ---------- Threshold (IDT-104 acceptance criterion) ----------
@@ -111,6 +138,117 @@ test("NRIC: values are matched to the label in the same column", () => {
     assert.equal(result.fields.dateOfBirth.value, "1990-01-01");
     assert.equal(result.fields.gender.value, "Female");
     assert.equal(result.fields.gender.confidence, 97);
+});
+
+// A tightly cropped phone photo of an NRIC front, as Textract returned it for one
+// (positions kept, details made up): the name sits 0.16 below its label, the date of
+// birth and sex come back as one line, and the NRIC number isn't in the picture.
+const croppedPhoto = [
+    ["Name", 99.99, 0.01, 0.34],
+    ["LIM MEI LING", 100, 0.17, 0.35],
+    ["3 july", 48.95, 0.41, 0.5],
+    ["Race", 100, 0.51, 0.34],
+    ["CHINESE", 99.54, 0.59, 0.35],
+    ["Date of birth", 99.99, 0.67, 0.34],
+    ["Sex", 100, 0.67, 0.61],
+    ["21-03-1995 F", 99.45, 0.74, 0.35],
+    ["Country of birth", 99.98, 0.83, 0.34],
+    ["SINGAPORE", 99.97, 0.91, 0.35],
+];
+
+test("NRIC photo: a name far below its label, and a merged date + sex line, are read", () => {
+    const result = parseDocument("NRIC", responseOf(croppedPhoto));
+    assert.deepEqual(values(result.fields), {
+        fullName: "LIM MEI LING",
+        idNumber: null,
+        dateOfBirth: "1995-03-21",
+        gender: "Female",
+        countryOfBirth: "SINGAPORE",
+        firstName: "MEI LING",
+        lastName: "LIM",
+    });
+    assert.equal(result.fields.dateOfBirth.confidence, 99.45);
+    assert.equal(result.fields.gender.confidence, 99.45);
+    // No readable NRIC number: never auto-trusted, the agent types it in.
+    assert.deepEqual(result.missing, ["idNumber"]);
+    assert.equal(result.overallConfidence, 0);
+    assert.equal(decideStatus(result.overallConfidence, 90), "ManualReview");
+});
+
+test("NRIC photo: with the number visible, the same photo is ExtractionReady", () => {
+    const result = parseDocument("NRIC", responseOf([["S1234567D", 99.8, 0.0, 0.05], ...croppedPhoto]));
+    assert.deepEqual(result.missing, []);
+    assert.equal(result.overallConfidence, 99.45);
+    assert.equal(decideStatus(result.overallConfidence, 90), "ExtractionReady");
+});
+
+test("NRIC: side-by-side labels merged into one line still find the values under them", () => {
+    const result = parseDocument(
+        "NRIC",
+        responseOf([
+            ["Date of birth Sex", 99, 0.6, 0.3],
+            ["01-01-1990 M", 98, 0.66, 0.3],
+        ]),
+    );
+    assert.equal(result.fields.dateOfBirth.value, "1990-01-01");
+    assert.equal(result.fields.gender.value, "Male");
+});
+
+test("NRIC: a label with no value under it doesn't take the next label's value", () => {
+    // The name line is unreadable: the next line in the column is the Race label.
+    const result = parseDocument(
+        "NRIC",
+        responseOf([
+            ["Name", 99, 0.05, 0.3],
+            ["Race", 99, 0.3, 0.3],
+            ["CHINESE", 99, 0.36, 0.3],
+        ]),
+    );
+    assert.equal(result.fields.fullName.value, null);
+    assert.ok(result.missing.includes("fullName"));
+});
+
+test("NRIC: a date-like number inside other text is not taken as the date of birth", () => {
+    const result = parseDocument("NRIC", responseOf([["Date of birth"], ["ref 1234-05-1990x"]]));
+    assert.equal(result.fields.dateOfBirth.value, null);
+});
+
+// ---------- Sideways and upside-down photos ----------
+// Textract ignores the camera's EXIF rotation tag, so a phone photo can arrive
+// turned 90, 180 or 270 degrees. Each must read exactly like the upright page.
+
+for (const degrees of [90, 180, 270]) {
+    test(`NRIC specimen turned ${degrees}°: same fields and confidence as upright`, () => {
+        const upright = parseDocument("NRIC", savedResponse("nric-specimen-front.png"));
+        for (const reverse of [false, true]) {
+            const result = parseDocument("NRIC", turned(savedResponse("nric-specimen-front.png"), degrees, { reverse }));
+            assert.deepEqual(result, upright, `reverse=${reverse}`);
+        }
+    });
+
+    test(`Passport specimen turned ${degrees}°: the MRZ lines are still read in order`, () => {
+        const now = new Date("2026-10-09T00:00:00Z");
+        const upright = parseDocument("Passport", savedResponse("passport-specimen.png"), { now });
+        for (const reverse of [false, true]) {
+            const result = parseDocument("Passport", turned(savedResponse("passport-specimen.png"), degrees, { reverse }), { now });
+            assert.deepEqual(result, upright, `reverse=${reverse}`);
+        }
+    });
+
+    test(`NRIC phone photo turned ${degrees}°: every field is still matched to its label`, () => {
+        const photo = responseOf([["S1234567D", 99.8, 0.0, 0.05], ...croppedPhoto]);
+        const upright = parseDocument("NRIC", photo);
+        assert.deepEqual(upright.missing, []);
+        assert.deepEqual(parseDocument("NRIC", turned(photo, degrees, { reverse: true })), upright);
+    });
+}
+
+test("page rotation follows most lines, so one odd line doesn't turn the page", () => {
+    const photo = responseOf([["S1234567D", 99.8, 0.0, 0.05], ...croppedPhoto]);
+    const page = turned(photo, 90);
+    // A stray line (e.g. vertical text on the card's edge) running the other way.
+    page.Blocks.push(turned(responseOf([["SINGAPORE", 40, 0.5, 0.9]]), 270).Blocks[0]);
+    assert.deepEqual(parseDocument("NRIC", page).missing, []);
 });
 
 test("NRIC check letters: valid S, T, F and G numbers pass, wrong letters fail", () => {
@@ -179,4 +317,39 @@ test("splitFullName proposes a first/last name split", () => {
     assert.deepEqual(splitFullName("JOHN PETER SMITH"), { firstName: "JOHN PETER", lastName: "SMITH" });
     assert.deepEqual(splitFullName("SMITH, JOHN PETER"), { firstName: "JOHN PETER", lastName: "SMITH" });
     assert.deepEqual(splitFullName("MADONNA"), { firstName: "MADONNA", lastName: null });
+});
+
+// ---------- NRIC back (address) ----------
+
+test("NRIC back specimen: address block and postal code, upright or sideways", () => {
+    for (const image of ["nric-specimen-back.png", "nric-specimen-back-sideways.png"]) {
+        const fields = parseNricBack(savedResponse(image));
+        assert.deepEqual(values(fields), { postalCode: "123456", address: "BLK 123 EXAMPLE AVENUE 4, #05-67" }, image);
+        assert.ok(fields.address.confidence > 99, image);
+    }
+});
+
+test("NRIC back: no readable postal line means no address at all", () => {
+    assert.deepEqual(parseNricBack(savedResponse("nric-specimen-back-glare.png")), {});
+    assert.deepEqual(parseNricBack({ Blocks: [] }), {});
+});
+
+test("NRIC back: the barcode number, ID number and date of issue never join the address", () => {
+    const fields = parseNricBack(responseOf([
+        ["12345678901234", 0.05, 0.05],
+        ["S1234567D", 0.05, 0.12],
+        ["10 EXAMPLE STREET", 0.05, 0.2],
+        ["SINGAPORE 654321", 0.05, 0.26],
+        ["Date of issue", 0.05, 0.4],
+    ]));
+    assert.deepEqual(values(fields), { postalCode: "654321", address: "10 EXAMPLE STREET" });
+});
+
+test("NRIC back: text before SINGAPORE on the postal line is part of the address", () => {
+    const fields = parseNricBack(responseOf([
+        ["BLK 5 EXAMPLE ROAD", 0.05, 0.2],
+        ["#01-02 SINGAPORE 100005", 0.05, 0.26],
+    ]));
+    assert.equal(fields.address.value, "BLK 5 EXAMPLE ROAD, #01-02");
+    assert.equal(fields.postalCode.value, "100005");
 });

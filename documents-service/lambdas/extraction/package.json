@@ -10,6 +10,7 @@
     "build": "node scripts/build.js",
     "build:release": "node scripts/build.js --release",
     "invoke": "node --env-file=.env scripts/invoke-local.js",
+    "watch": "node --env-file=.env scripts/watch-local.js",
     "test-env:up": "docker compose -f test-env/docker-compose.yml up -d --wait",
     "test-env:down": "docker compose -f test-env/docker-compose.yml down -v",
     "capture-fixture": "node scripts/capture-textract-fixture.js"

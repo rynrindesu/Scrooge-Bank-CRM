@@ -40,10 +40,10 @@ function fakeDb() {
             return { rows: row ? [row] : [] };
           }
           assert.match(sql, /^INSERT INTO onboarding_job/);
-          const [jobId, docType, key, manualFields, createdBy] = params;
+          const [jobId, docType, key, backKey, manualFields, createdBy] = params;
           const now = new Date();
           const row = {
-            job_id: jobId, doc_type: docType, s3_object_key: key, manual_fields: JSON.parse(manualFields),
+            job_id: jobId, doc_type: docType, s3_object_key: key, back_object_key: backKey, manual_fields: JSON.parse(manualFields),
             extracted_fields: null, overall_confidence: null, status: 'Open', extraction_error: null,
             discarded_reason: null, client_id: null, created_by: createdBy, created_at: now, updated_at: now,
             confirmed_at: null, discarded_at: null,
@@ -123,6 +123,33 @@ test('an agent starts a job: 201, Open, no clientId, and an upload URL for this 
   assert.equal(job.uploadUrlExpiresAt, '2026-10-12T00:05:00.000Z');
   assert.equal(db.state.jobs.get(job.jobId).s3_object_key, `onboarding/${job.jobId}/document`);
   assert.equal(res.headers.get('cache-control'), 'no-store');
+  // No back requested: no second URL.
+  assert.equal(job.hasBack, false);
+  assert.equal(job.backUploadUrl, undefined);
+});
+
+test('an NRIC job with includeBack also gets an upload URL for the back of the card', async () => {
+  const res = await app.call('/api/onboarding/jobs', { token: 'agent', body: { docType: 'NRIC', manualFields, includeBack: true } });
+  assert.equal(res.status, 201);
+  const job = await res.json();
+  assert.equal(job.hasBack, true);
+  assert.deepEqual(storage.signed, [`onboarding/${job.jobId}/document`, `onboarding/${job.jobId}/document-back`]);
+  assert.ok(job.backUploadUrl.includes(`onboarding/${job.jobId}/document-back`));
+  assert.equal(job.backUploadUrlExpiresAt, '2026-10-12T00:05:00.000Z');
+  assert.equal(db.state.jobs.get(job.jobId).back_object_key, `onboarding/${job.jobId}/document-back`);
+  assert.equal(db.state.audit[0].afterValue.hasBack, true);
+});
+
+test('includeBack must be a boolean, and only an NRIC has a back', async () => {
+  for (const [body, issue] of [
+    [{ docType: 'Passport', manualFields, includeBack: true }, 'only an NRIC has a back to upload'],
+    [{ docType: 'NRIC', manualFields, includeBack: 'yes' }, 'must be true or false'],
+  ]) {
+    const res = await app.call('/api/onboarding/jobs', { token: 'agent', body });
+    assert.equal(res.status, 400);
+    assert.deepEqual((await res.json()).error.details, [{ field: 'includeBack', issue }]);
+  }
+  assert.equal(db.state.jobs.size, 0);
 });
 
 test('job creation is audited in the same transaction: jobId, createdBy, docType, no personal data', async () => {
@@ -134,7 +161,7 @@ test('job creation is audited in the same transaction: jobId, createdBy, docType
   assert.equal(entry.crudAction, 'Create');
   assert.equal(entry.entityId, jobId);
   assert.equal(entry.agentId, AGENT_ID);
-  assert.deepEqual(entry.afterValue, { jobId, createdBy: AGENT_ID, docType: 'Passport', status: 'Open' });
+  assert.deepEqual(entry.afterValue, { jobId, createdBy: AGENT_ID, docType: 'Passport', hasBack: false, status: 'Open' });
   assert.doesNotMatch(JSON.stringify(entry), /example\.test|6591234567|Example Road/);
 });
 

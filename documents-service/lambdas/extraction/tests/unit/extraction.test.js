@@ -9,22 +9,27 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { auditChanges } = require("@crm/shared");
+const { auditChanges, writeAudit } = require("@crm/shared");
 const { runExtraction } = require("../../src/extraction");
 const { detectDocumentText } = require("../../src/textract");
 
 const IMAGES = path.join(__dirname, "..", "..", "fixtures", "images");
 const JOB_ID = "0a7c2f10-5d3e-4b8a-9c61-2e4f7a9b1c3d";
+const AGENT = "11111111-1111-4111-8111-111111111111";
 const NRIC_PERSONAL_DATA = ["TAN", "KOW", "S1234567D", "1990-01-01", "01-01-1990"];
 
-function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front.png", bytes, textract, threshold = 90 } = {}) {
+// back: the back-of-NRIC image name, or "missing" for a back that was never uploaded.
+function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front.png", bytes, textract, threshold = 90, back } = {}) {
     const key = `onboarding/${JOB_ID}/front.png`;
+    const backKey = back ? `onboarding/${JOB_ID}/document-back` : null;
     const db = {
         job: {
             job_id: JOB_ID,
             doc_type: docType,
             s3_object_key: key,
+            back_object_key: backKey,
             status,
+            created_by: AGENT,
             extracted_fields: null,
             overall_confidence: null,
             extraction_error: null,
@@ -71,7 +76,12 @@ function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front
             }
         },
         auditChanges,
-        getObjectBytes: async () => bytes ?? fs.readFileSync(path.join(IMAGES, image)),
+        writeAudit,
+        getObjectBytes: async (bucket, objectKey) => {
+            if (objectKey !== backKey) return bytes ?? fs.readFileSync(path.join(IMAGES, image));
+            if (back === "missing") throw Object.assign(new Error("not found"), { name: "NoSuchKey" });
+            return fs.readFileSync(path.join(IMAGES, back));
+        },
         detectDocumentText: textract ?? ((b) => detectDocumentText(b, { mode: "fixture" })),
         settings: { confidenceThreshold: threshold },
     };
@@ -80,7 +90,13 @@ function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front
 
 const run = (w, receiveCount) =>
     runExtraction("crm-client-documents-local", w.key, { deps: w.deps, receiveCount });
-const auditSummary = (db) => db.audit.map((a) => `${a.attribute_name}: ${a.before_value} -> ${a.after_value}`);
+// The 'extraction' entry carries a timestamp, so it's checked on its own (extractionEntry).
+const auditSummary = (db) =>
+    db.audit
+        .filter((a) => a.attribute_name !== "extraction")
+        .map((a) => `${a.attribute_name}: ${a.before_value} -> ${a.after_value}`);
+const extractionEntries = (db) =>
+    db.audit.filter((a) => a.attribute_name === "extraction").map((a) => JSON.parse(a.after_value));
 const awsError = (name) => Object.assign(new Error(`${name} (simulated)`), { name });
 
 // ---------- Happy paths ----------
@@ -99,6 +115,11 @@ test("NRIC: Open -> ExtractionPending -> ExtractionReady, with the draft and aud
         "status: ExtractionPending -> ExtractionReady",
         "overall_confidence: null -> 94.03",
     ]);
+    const [entry, ...more] = extractionEntries(w.db);
+    assert.equal(more.length, 0);
+    const { extractedAt, ...rest } = entry;
+    assert.deepEqual(rest, { uploadedBy: AGENT, confidenceScore: 94.03, status: "ExtractionReady" });
+    assert.ok(!Number.isNaN(Date.parse(extractedAt)) && extractedAt.endsWith("Z"));
     for (const a of w.db.audit) {
         assert.equal(a.crud_action, "Update");
         assert.equal(a.entity_id, JOB_ID);
@@ -114,6 +135,10 @@ test("Passport: below the threshold ends in ManualReview with the draft kept", a
     assert.equal(w.db.job.overall_confidence, 82.55);
     assert.equal(w.db.job.extracted_fields.passportNumber.value, "L898902C3");
     assert.equal(w.db.job.extraction_error, null);
+    assert.deepEqual(
+        extractionEntries(w.db).map(({ extractedAt, ...rest }) => rest),
+        [{ uploadedBy: AGENT, confidenceScore: 82.55, status: "ManualReview" }],
+    );
 });
 
 test("the threshold comes from settings (EXTRACTION_CONFIDENCE_THRESHOLD)", async () => {
@@ -257,6 +282,20 @@ test("draft, status and audit entries commit together: a failed audit write roll
     assert.equal(w.db.job.extracted_fields, null);
     assert.equal(w.db.job.overall_confidence, null);
     assert.deepEqual(auditSummary(w.db), ["status: Open -> ExtractionPending"]);
+    assert.deepEqual(extractionEntries(w.db), []);
+});
+
+test("a failed 'extraction' audit entry rolls back the draft too", async () => {
+    const w = world();
+    w.deps.writeAudit = async () => {
+        throw new Error("audit insert failed");
+    };
+
+    await assert.rejects(run(w, 1), /audit insert failed/);
+
+    assert.equal(w.db.job.status, "ExtractionPending");
+    assert.equal(w.db.job.extracted_fields, null);
+    assert.deepEqual(auditSummary(w.db), ["status: Open -> ExtractionPending"]);
 });
 
 test("audit entries never contain the extracted personal data", async () => {
@@ -280,4 +319,39 @@ test("logs contain the jobId but no ID numbers, names or dates of birth", async 
     const logged = lines.join("");
     assert.match(logged, new RegExp(JOB_ID));
     for (const value of NRIC_PERSONAL_DATA) assert.ok(!logged.includes(value), `logs contain ${value}`);
+});
+
+// ---------- Back of the NRIC (address) ----------
+
+const extractionEntry = (db) => JSON.parse(db.audit.find((a) => a.attribute_name === "extraction").after_value);
+
+test("NRIC with its back: the address and postal code join the draft; the status still follows the front", async () => {
+    const w = world({ back: "nric-specimen-back.png" });
+    const result = await run(w);
+    assert.equal(result.outcome, "ExtractionReady");
+    assert.equal(w.db.job.extracted_fields.address.value, "BLK 123 EXAMPLE AVENUE 4, #05-67");
+    assert.equal(w.db.job.extracted_fields.postalCode.value, "123456");
+    assert.equal(w.db.job.extracted_fields.fullName.value, "TAN AH KOW");
+    // The front's confidence (94.03) decides the status; the address doesn't lower or raise it.
+    assert.equal(w.db.job.overall_confidence, 94.03);
+    assert.equal(extractionEntry(w.db).backRead, true);
+    assert.doesNotMatch(JSON.stringify(w.db.audit), /EXAMPLE AVENUE|123456/);
+});
+
+test("an unreadable back leaves the address for the agent; the identity draft is still saved", async () => {
+    for (const back of ["missing", "nric-specimen-back-glare.png"]) {
+        const w = world({ back });
+        const result = await run(w);
+        assert.equal(result.outcome, "ExtractionReady", back);
+        assert.equal(w.db.job.extracted_fields.address, undefined, back);
+        assert.equal(w.db.job.extracted_fields.fullName.value, "TAN AH KOW", back);
+        assert.equal(extractionEntry(w.db).backRead, false, back);
+    }
+});
+
+test("a job without a back reads only the front and records nothing about a back", async () => {
+    const w = world();
+    await run(w);
+    assert.equal(w.db.job.extracted_fields.address, undefined);
+    assert.equal("backRead" in extractionEntry(w.db), false);
 });
