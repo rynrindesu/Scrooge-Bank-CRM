@@ -63,7 +63,7 @@ function fakeDb(row) {
     const tx = {
       async query(sql, params) {
         state.calls.push(sql);
-        if (/^SELECT \* FROM onboarding_job WHERE job_id = \$1 FOR UPDATE/.test(sql))
+        if (/^SELECT \* FROM onboarding_job WHERE job_id = \$1( FOR UPDATE)?$/.test(sql))
           return { rows: state.row && state.row.job_id === params[0] ? [state.row] : [] };
         const at = new Date('2026-10-18T02:00:00Z');
         if (/SET status = 'Confirmed'/.test(sql)) {
@@ -115,8 +115,9 @@ async function startApp(jobs) {
 function setup(row = jobRow(), respond) {
   const db = fakeDb(row);
   const client = fakeClientService(respond);
+  const storage = { viewed: [], async presignView(key) { this.viewed.push(key); return { url: `https://s3.test/${key}?sig`, expiresAt: '2026-10-20T00:05:00.000Z' }; } };
   const jobs = createJobs({
-    db, storage: {}, callService: client.callService, clientServiceUrl: () => 'http://client.test/',
+    db, storage, callService: client.callService, clientServiceUrl: () => 'http://client.test/',
   });
   return { db, client, jobs };
 }
@@ -136,6 +137,16 @@ test('the draft merges manual and extracted fields in client field names', () =>
   assert.equal(passport.identityNumber, 'K1234567A');
   // Before extraction finishes the draft is just the manual fields.
   assert.equal(draftFields(jobRow({ extracted_fields: null })).fullName, null);
+});
+
+test('an address read from the back of the NRIC fills the draft\'s address and postal code', () => {
+  const draft = draftFields(jobRow({
+    extracted_fields: { address: { value: 'BLK 123 ANG MO KIO AVE 3, #12-34', confidence: 99 }, postalCode: { value: '560123', confidence: 99 } },
+  }));
+  assert.equal(draft.address, 'BLK 123 ANG MO KIO AVE 3, #12-34');
+  assert.equal(draft.postalCode, '560123');
+  // Without a back the agent's own address stays.
+  assert.equal(draftFields(jobRow()).address, jobRow().manual_fields.address);
 });
 
 test('the confirm key is a stable UUID v5 per job', () => {
@@ -284,4 +295,33 @@ test('audit masks keep only a hint of personal values', () => {
   assert.equal(maskAuditValue('dateOfBirth', '1990-01-02'), '****-**-**');
   assert.equal(maskAuditValue('occupation', 'Engineer'), 'Engineer');
   assert.equal(maskAuditValue('email', null), null);
+});
+
+test('the document link: owner or Admin only, audited, and not before an upload', async (t) => {
+  const { db, jobs } = setup();
+  const app = await startApp(jobs);
+  t.after(app.close);
+  const res = await app.call(`/api/onboarding/jobs/${JOB_ID}/document`, { method: 'GET', body: undefined });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { url: `https://s3.test/onboarding/${JOB_ID}/document?sig`, expiresAt: '2026-10-20T00:05:00.000Z' });
+  assert.deepEqual(db.audit, [{ crudAction: 'Read', entityId: JOB_ID, afterValue: { document: 'viewed', side: 'front' }, agentId: AGENT_ID }]);
+  assert.equal((await app.call(`/api/onboarding/jobs/${JOB_ID}/document`, { method: 'GET', token: 'admin', body: undefined })).status, 200);
+  assert.equal((await app.call(`/api/onboarding/jobs/${JOB_ID}/document`, { method: 'GET', token: 'other', body: undefined })).status, 403);
+  assert.equal((await app.call(`/api/onboarding/jobs/${CLIENT_ID}/document`, { method: 'GET', body: undefined })).status, 404);
+
+  const open = setup(jobRow({ status: 'Open' }));
+  await assert.rejects(open.jobs.document({ userId: AGENT_ID, role: 'Agent' }, JOB_ID), { code: 'INVALID_STATE' });
+  // No back was uploaded for this job; side must be front or back.
+  assert.equal((await app.call(`/api/onboarding/jobs/${JOB_ID}/document?side=back`, { method: 'GET', body: undefined })).status, 404);
+  assert.equal((await app.call(`/api/onboarding/jobs/${JOB_ID}/document?side=inside`, { method: 'GET', body: undefined })).status, 400);
+});
+
+test('the back of an NRIC can be viewed too, and the read records which side', async (t) => {
+  const { db, jobs } = setup(jobRow({ back_object_key: `onboarding/${JOB_ID}/document-back` }));
+  const app = await startApp(jobs);
+  t.after(app.close);
+  const res = await app.call(`/api/onboarding/jobs/${JOB_ID}/document?side=back`, { method: 'GET', body: undefined });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).url, `https://s3.test/onboarding/${JOB_ID}/document-back?sig`);
+  assert.deepEqual(db.audit.at(-1).afterValue, { document: 'viewed', side: 'back' });
 });

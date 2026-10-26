@@ -31,3 +31,13 @@ test('the URL carries no checksum, so a browser can PUT any file to it', async (
   const params = [...new URL(url).searchParams.keys()].map((k) => k.toLowerCase());
   assert.deepEqual(params.filter((k) => k.includes('checksum')), []);
 });
+
+test('the view URL is a short-lived GET of exactly this key, shown inline', async () => {
+  const key = uploadKey('aaaaaaaa-aaaa-4aaa-8aaa-000000000003');
+  const { url, expiresAt } = await createStorage().presignView(key);
+  const parsed = new URL(url);
+  assert.equal(parsed.pathname, `/crm-client-documents-test/${key}`);
+  assert.equal(parsed.searchParams.get('X-Amz-Expires'), '300');
+  assert.equal(parsed.searchParams.get('response-content-disposition'), 'inline');
+  assert.ok(Date.parse(expiresAt) > Date.now());
+});

@@ -28,7 +28,9 @@ Recovery stays on Cognito's sign-in page via “Forgot your password?”. See [t
 
 `src/AuditPage.jsx` reads real user-account and authentication records from `GET /api/users/audit-logs`; it never falls back to browser audit data. Admin and Root Admin have identical visibility across all user-service audit records. Agents and service clients cannot access the endpoint.
 
-The page provides action, exact actor/target ID, changed-field and local-date filters, an option to include general audit reads, page-number Previous/Next pagination, matching totals, Refresh, and record details with before/after values. Query fields use `crudAction`, `agentId`, `entityId`, `attributeName`, `from`, `to`, `includeAuditReads`, `page` and `pageSize`. Date bounds are inclusive; the final selected day ends at its last microsecond. IDs are displayed as stored; the endpoint does not return display names. Cognito's `Observed` result appears as “Outcome unconfirmed”, never as successful authentication. Successful reads are audited after fetching results. New matching records can shift results between pages.
+The page provides action, exact actor/target ID, changed-field and local-date filters, an option to include general audit reads, page-number Previous/Next pagination, matching totals, Refresh, and record details with before/after values. Query fields use `crudAction`, `agentId`, `entityId`, `attributeName`, `from`, `to`, `includeAuditReads`, `page` and `pageSize`. Date bounds are inclusive; the final selected day ends at its last microsecond. IDs are displayed as stored.
+
+Actor names and roles are resolved separately through the admin-only `GET /api/users/audit-actors` endpoint in batches of up to 100 distinct UUIDs across loaded services. The table and record details show `Name: <name>` with a role badge and a separate `User ID: <id>` line using current profiles, including disabled users; system/service identifiers show `System`. Missing profiles or unavailable lookups show `Unknown actor` while retaining the recorded ID and audit row. Refresh fetches current names again. Cognito's `Observed` result appears as “Outcome unconfirmed”, never as successful authentication. Successful reads are audited after fetching results. New matching records can shift results between pages.
 
 The page also reads the other services' audit logs, each from its own endpoint built on the shared `listAuditLogs()` handler (`src/api/audit-logs.js`): `/api/admin/clients/audit-logs`, `/api/admin/transactions/audit-logs`, `/api/scoring/audit-logs`, `/api/admin/interactions/audit-logs` and `/api/onboarding/audit-logs`. A Service selector picks one service, which pages with Previous/Next as above, or All services (the default). All services calls every endpoint in parallel with the same filters, merges the rows newest first (then by `logId`), and replaces page numbers with Load more, which fetches the next page only from services that have more. Rows older than the oldest row loaded from a service that still has more pages are held back until Load more, so the merged order never changes. A service that fails, or has not mounted its endpoint yet, shows "<Service> audit records unavailable" while the others still show. Authentication event names and outcomes are shown for user-service rows only.
 
@@ -114,7 +116,9 @@ instead, described below.
   the Read audit before responding; the UI does not add a prototype audit entry.
 - Full name is authoritative. Optional first/last names, nationality and country
   of birth display a dash when absent. Birth dates retain their calendar day.
-- New Client opens `src/NewClientForm.tsx` for manual entry with an optional identity file.
+- `+ New Client` first asks for the method (`src/NewClientChoice.tsx`): **AI-assisted**
+  opens automated onboarding, **Manual entry** opens `src/NewClientForm.tsx` with an
+  optional identity file. Each form's first screen has **← Change method**.
   It uses `POST /api/clients` and opens the saved profile only after a confirmed
   response. The Agent must review the details and any attached document before submitting.
 - Automated onboarding, document viewing, goals, interactions, tasks,
@@ -241,6 +245,10 @@ Visibility rules and dialog error handling live in `src/client-actions.js`.
 
 ### Manual client creation
 
+Manual entry and AI-assisted onboarding are separate processes (IDT-138). The manual
+form's document goes to client-service with the client (`POST /api/clients`) and is
+stored for the record only: it is never sent to the extraction Lambda.
+
 `NewClientForm.tsx` groups personal, contact/address, employment/income and identity
 fields. Full name is required; split names remain optional. Passport nationality
 and employed/self-employed occupation and employer are conditionally required.
@@ -279,8 +287,11 @@ page reload; it does not prove real Cognito/S3 connectivity.
 `src/AutomatedOnboarding.tsx` follows manual entry (`NewClientForm`): the same page
 layout, `ClientFields` sections, labels, Singapore defaults, review checkbox and
 buttons, so both creation paths ask for exactly the same fields. `+ New Client`
-stays manual entry; the client list's **Onboarding Jobs** box has **Start** for a
-new automated onboarding and **Review** for each job whose extraction finished.
+asks for the method first; **AI-assisted** opens this flow. The client list's
+**Onboarding Jobs** box lists jobs in progress, with **Review** for each job whose
+extraction finished. On a low-confidence result the review step still offers
+**Retry with another photo** or **Enter manually instead** (which keeps the uploaded
+document on the job).
 
 - Start: contact/address and employment/income details are sent as the job's
   `manualFields`, then the file is PUT straight to S3 with the presigned URL. The

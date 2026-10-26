@@ -24,18 +24,48 @@ const GENDERS = Object.freeze({ M: "Male", MALE: "Male", F: "Female", FEMALE: "F
 
 // ---------- Textract lines ----------
 
+// Phone photos often reach Textract sideways or upside down: cameras save the
+// sensor's orientation plus an EXIF "rotate when shown" tag, which Textract ignores.
+// Positions are turned upright (in 90° steps) before labels are matched to values.
+// [left, top] on the upright page, from (x, y) on a page whose text runs at that angle.
+const UPRIGHT = {
+    0: (x, y) => [x, y],
+    90: (x, y) => [y, 1 - x],
+    180: (x, y) => [1 - x, 1 - y],
+    270: (x, y) => [1 - y, x],
+};
+
+/** Direction of a line's text, snapped to 0/90/180/270. Polygons start where the text begins. */
+function textRotation(polygon) {
+    if (!Array.isArray(polygon) || polygon.length < 2) return 0;
+    const [a, b] = polygon;
+    const degrees = (Math.atan2(b.Y - a.Y, b.X - a.X) * 180) / Math.PI;
+    return ((Math.round(degrees / 90) * 90) % 360 + 360) % 360;
+}
+
+/** The page's rotation: the direction most of its lines run in. */
+function pageRotation(blocks) {
+    const counts = { 0: 0, 90: 0, 180: 0, 270: 0 };
+    for (const b of blocks) counts[textRotation(b.Geometry && b.Geometry.Polygon)] += 1;
+    return Number(Object.keys(counts).reduce((best, r) => (counts[r] > counts[best] ? r : best), "0"));
+}
+
+/** Textract LINE blocks as upright { text, confidence, top, left }, top to bottom. */
 function linesOf(response) {
-    return ((response && response.Blocks) || [])
-        .filter((b) => b.BlockType === "LINE" && typeof b.Text === "string")
+    const blocks = ((response && response.Blocks) || []).filter(
+        (b) => b.BlockType === "LINE" && typeof b.Text === "string",
+    );
+    const upright = UPRIGHT[pageRotation(blocks)];
+    return blocks
         .map((b) => {
-            const box = (b.Geometry && b.Geometry.BoundingBox) || {};
-            return {
-                text: b.Text.trim(),
-                confidence: Number(b.Confidence) || 0,
-                top: Number(box.Top) || 0,
-                left: Number(box.Left) || 0,
-            };
-        });
+            const geometry = b.Geometry || {};
+            const box = geometry.BoundingBox || {};
+            // Where the text begins: the polygon's first corner, else the box's top-left.
+            const start = (geometry.Polygon && geometry.Polygon[0]) || { X: box.Left, Y: box.Top };
+            const [left, top] = upright(Number(start.X) || 0, Number(start.Y) || 0);
+            return { text: b.Text.trim(), confidence: Number(b.Confidence) || 0, top, left };
+        })
+        .sort((a, b) => a.top - b.top || a.left - b.left);
 }
 
 const field = (value, line) => ({ value, confidence: round2(line.confidence) });
@@ -97,17 +127,22 @@ function isValidNric(id) {
     return table[sum % 11] === check;
 }
 
-/** The value printed under a label (same column, next line down), or after it on the same line. */
+/**
+ * The value printed under a label (the next line down in the same column), or after
+ * it on the same line. There is no fixed distance: on a tightly cropped photo the
+ * value can sit well below its label. Reaching another label in that column first
+ * means this one has no value, so a missing name never picks up the race line.
+ */
 function valueFor(lines, labelRe) {
     const label = lines.find((l) => labelRe.test(l.text));
     if (!label) return null;
     const sameLine = label.text.replace(labelRe, "").replace(/^[\s:.-]+/, "");
-    if (sameLine) return { ...label, text: sameLine };
+    // Textract sometimes merges side-by-side labels ("Date of birth Sex"): the rest is a label, not a value.
+    if (sameLine && !isLabel(sameLine)) return { ...label, text: sameLine };
     const below = lines
-        .filter((l) => l.top > label.top && l.top - label.top < 0.15)
-        .filter((l) => Math.abs(l.left - label.left) < 0.05 && !isLabel(l.text))
+        .filter((l) => l.top > label.top && Math.abs(l.left - label.left) < 0.05)
         .sort((a, b) => a.top - b.top);
-    return below[0] || null;
+    return below[0] && !isLabel(below[0].text) ? below[0] : null;
 }
 
 function parseNric(lines) {
@@ -124,13 +159,20 @@ function parseNric(lines) {
         fields.fullName = field(collapse(name.text).toUpperCase(), name);
     }
 
+    // The date may share its line with the sex ("13-05-1990 M") when Textract merges them.
     const dob = valueFor(lines, NRIC_LABELS.dateOfBirth);
-    const dobMatch = dob && /^(\d{2})[-/. ](\d{2})[-/. ](\d{4})$/.exec(dob.text);
+    const dobMatch = dob && /(?:^|\s)(\d{2})[-/. ](\d{2})[-/. ](\d{4})(?=\s|$)/.exec(dob.text);
     const dobIso = dobMatch && isoDate(Number(dobMatch[3]), Number(dobMatch[2]), Number(dobMatch[1]));
     if (dobIso) fields.dateOfBirth = field(dobIso, dob);
 
-    const sex = valueFor(lines, NRIC_LABELS.gender);
-    const gender = sex && GENDERS[sex.text.toUpperCase()];
+    let sex = valueFor(lines, NRIC_LABELS.gender);
+    let gender = sex && GENDERS[sex.text.toUpperCase()];
+    if (!gender && dobMatch) {
+        // Merged line: the sex is the word after the date.
+        const after = /\d{4}\s+([A-Z]+)\s*$/i.exec(dob.text);
+        gender = after && GENDERS[after[1].toUpperCase()];
+        sex = dob;
+    }
     if (gender) fields.gender = field(gender, sex);
 
     const country = valueFor(lines, NRIC_LABELS.countryOfBirth);
@@ -235,6 +277,48 @@ function parsePassport(lines, { now = new Date() } = {}) {
     return fields;
 }
 
+// ---------- NRIC back (address) ----------
+
+// The back of a Singapore NRIC prints the address as an unlabelled block ending in
+// "SINGAPORE 123456", plus the card's barcode, ID number and date of issue.
+const POSTAL_LINE = /^(.*?)\bSINGAPORE\s*(\d{6})\b/i;
+const NOT_ADDRESS = [/^date\s+of\s+issue\b/i, /^[STFGM]\s?\d{7}\s?[A-Z]$/i, /^\d{6,}$/, /^address\b/i, /specimen/i];
+// Address lines sit directly above the postal line and start at the same left edge.
+const ADDRESS_LEFT_TOLERANCE = 0.08;
+const ADDRESS_LINE_GAP = 0.12;
+const MAX_ADDRESS_LINES = 4;
+
+/**
+ * Reads { address, postalCode } from the back of an NRIC. Returns {} when no
+ * "SINGAPORE <6 digits>" line is found, so a missing or unreadable back just
+ * leaves the address for the agent to type.
+ */
+function parseNricBack(response) {
+    const lines = linesOf(response);
+    const index = lines.findIndex((l) => POSTAL_LINE.test(l.text));
+    if (index < 0) return {};
+    const postal = lines[index];
+    const [, before, digits] = POSTAL_LINE.exec(postal.text);
+    const fields = { postalCode: field(digits, postal) };
+
+    const block = [];
+    let below = postal;
+    for (let i = index - 1; i >= 0 && block.length < MAX_ADDRESS_LINES; i -= 1) {
+        const line = lines[i];
+        if (below.top - line.top > ADDRESS_LINE_GAP) break;
+        if (Math.abs(line.left - postal.left) > ADDRESS_LEFT_TOLERANCE) continue;
+        if (NOT_ADDRESS.some((re) => re.test(line.text))) break;
+        block.unshift(line);
+        below = line;
+    }
+    const parts = [...block.map((l) => collapse(l.text)), collapse(before)].filter(Boolean);
+    if (parts.length) {
+        const confidence = Math.min(...[...block, ...(before.trim() ? [postal] : [])].map((l) => l.confidence));
+        fields.address = { value: parts.join(", ").toUpperCase(), confidence: round2(confidence) };
+    }
+    return fields;
+}
+
 // ---------- Entry point ----------
 
 function parseDocument(docType, response, options = {}) {
@@ -270,6 +354,7 @@ function decideStatus(overallConfidence, threshold) {
 
 module.exports = {
     parseDocument,
+    parseNricBack,
     decideStatus,
     splitFullName,
     isValidNric,

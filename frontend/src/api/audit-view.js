@@ -1,3 +1,11 @@
+export function actorLabel(entry) {
+    const id = entry.agentId ?? '';
+    if (id.startsWith('system:') || id.startsWith('service:') || id === 'SYSTEM') return 'System';
+    if (id.startsWith('unknown:')) return 'Unknown actor';
+    if (entry.actor?.name) return entry.actor.name;
+    return 'Unknown actor';
+}
+
 export function parsedValue(value) {
     if (value == null) return null;
     try { return JSON.parse(value); } catch { return value; }

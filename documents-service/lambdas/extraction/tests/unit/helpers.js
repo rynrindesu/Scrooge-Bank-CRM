@@ -17,13 +17,49 @@ function savedResponse(imageName) {
  */
 function responseOf(lines) {
     return {
-        Blocks: lines.map(([text, confidence = 99, top, left = 0.3], i) => ({
-            BlockType: "LINE",
-            Text: text,
-            Confidence: confidence,
-            Geometry: { BoundingBox: { Top: top ?? 0.05 * (i + 1), Left: left } },
-        })),
+        Blocks: lines.map(([text, confidence = 99, top, left = 0.3], i) => {
+            const y = top ?? 0.05 * (i + 1);
+            return {
+                BlockType: "LINE",
+                Text: text,
+                Confidence: confidence,
+                Geometry: { BoundingBox: { Top: y, Left: left }, Polygon: rectangle(left, y, 0.2, 0.03) },
+            };
+        }),
     };
 }
 
-module.exports = { savedResponse, responseOf };
+// Polygon corners in Textract's order: where the text starts, then clockwise.
+const rectangle = (left, top, width, height) => [
+    { X: left, Y: top },
+    { X: left + width, Y: top },
+    { X: left + width, Y: top + height },
+    { X: left, Y: top + height },
+];
+
+// (x, y) on a photo turned by `degrees`, from (u, v) on the upright page.
+const TURN = {
+    90: (u, v) => ({ X: 1 - v, Y: u }),
+    180: (u, v) => ({ X: 1 - u, Y: 1 - v }),
+    270: (u, v) => ({ X: v, Y: 1 - u }),
+};
+
+/**
+ * The same response as Textract would give for the photo turned by 90, 180 or 270
+ * degrees: every polygon corner moved, boxes recomputed, and optionally the lines
+ * in reverse order (Textract's order isn't guaranteed on a turned page).
+ */
+function turned(response, degrees, { reverse = false } = {}) {
+    const turn = TURN[degrees];
+    const blocks = response.Blocks.map((b) => {
+        if (!b.Geometry || !b.Geometry.Polygon) return b;
+        const polygon = b.Geometry.Polygon.map((p) => turn(p.X, p.Y));
+        const xs = polygon.map((p) => p.X);
+        const ys = polygon.map((p) => p.Y);
+        const box = { Left: Math.min(...xs), Top: Math.min(...ys), Width: Math.max(...xs) - Math.min(...xs), Height: Math.max(...ys) - Math.min(...ys) };
+        return { ...b, Geometry: { BoundingBox: box, Polygon: polygon } };
+    });
+    return { ...response, Blocks: reverse ? blocks.reverse() : blocks };
+}
+
+module.exports = { savedResponse, responseOf, turned };

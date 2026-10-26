@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as auth from '../src/api/users.js';
 import {
     checkDocumentFile, startOnboardingJob, uploadDocument, getOnboardingJob, listPendingJobs, waitForExtraction,
-    confirmOnboardingJob, discardOnboardingJob,
+    confirmOnboardingJob, discardOnboardingJob, getDocumentLink, listOnboardingAudit,
 } from '../src/api/onboarding.js';
 
 let calls;
@@ -40,6 +40,16 @@ test('starting a job posts docType and manualFields with the agent session', asy
     assert.equal(calls[0].method, 'POST');
     assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
     assert.deepEqual(JSON.parse(calls[0].body), { docType: 'NRIC', manualFields: {} });
+});
+
+test('includeBack asks for a second upload URL for the back of the NRIC', async () => {
+    await signIn();
+    stubFetch({ jobId: JOB_ID, status: 'Open', uploadUrl: UPLOAD_URL, backUploadUrl: `${UPLOAD_URL}-back` });
+    const job = await startOnboardingJob({ docType: 'NRIC', includeBack: true });
+    assert.equal(job.backUploadUrl, `${UPLOAD_URL}-back`);
+    assert.deepEqual(JSON.parse(calls[0].body), { docType: 'NRIC', manualFields: {}, includeBack: true });
+    stubFetch({ jobId: JOB_ID, status: 'Open', uploadUrl: UPLOAD_URL });
+    await assert.rejects(startOnboardingJob({ docType: 'NRIC', includeBack: true }), /could not be started/);
 });
 
 test('a start response without an upload URL is treated as a failure', async () => {
@@ -139,4 +149,25 @@ test('discarding PUTs the reason', async () => {
     assert.equal(calls[0].url, `http://localhost:3000/api/onboarding/jobs/${JOB_ID}/discard`);
     assert.equal(calls[0].method, 'PUT');
     assert.deepEqual(JSON.parse(calls[0].body), { reason: 'Wrong document' });
+});
+
+test('the document link is requested for the job with the agent session', async () => {
+    await signIn();
+    stubFetch({ url: 'https://s3.example.test/onboarding/x/document?sig', expiresAt: '2026-10-20T00:05:00Z' });
+    const link = await getDocumentLink(JOB_ID);
+    assert.equal(link.url, 'https://s3.example.test/onboarding/x/document?sig');
+    assert.equal(calls[0].url, `http://localhost:3000/api/onboarding/jobs/${JOB_ID}/document`);
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
+    await getDocumentLink(JOB_ID, { side: 'back' });
+    assert.equal(calls[1].url, `http://localhost:3000/api/onboarding/jobs/${JOB_ID}/document?side=back`);
+});
+
+test('the onboarding audit trail is read from the Documents API with the session (IDT-125)', async () => {
+    await signIn();
+    const page = { items: [], page: 2, pageSize: 20, totalItems: 21 };
+    stubFetch(page);
+    assert.deepEqual(await listOnboardingAudit('page=2&pageSize=20&crudAction=Read'), page);
+    assert.equal(calls[0].url, 'http://localhost:3000/api/onboarding/audit-logs?page=2&pageSize=20&crudAction=Read');
+    assert.equal(calls[0].method, 'GET');
+    assert.equal(calls[0].headers.Authorization, 'Bearer agent-token');
 });

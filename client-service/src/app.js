@@ -40,6 +40,9 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
 
   app.use('/api/clients', createClientsRouter(controller));
   app.use('/api/accounts', createAccountsRouter(controller));
+  // IDT-125: this service's audit trail, for the Admin Audit page (under the ALB's /api/admin/clients* rule).
+  app.get('/api/admin/clients/audit-logs', shared.requireRole('Admin'),
+    shared.listAuditLogs({ getPool: () => db.getPool() }));
   app.use('/api/admin/clients', createAdminClientsRouter(controller));
 
   app.use(shared.notFoundHandler());

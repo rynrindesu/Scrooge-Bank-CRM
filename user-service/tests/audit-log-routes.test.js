@@ -27,7 +27,7 @@ function fixture() {
     { log_id: 'log-1', crud_action: 'Create', entity_id: 'system-event', attribute_name: null,
       before_value: null, after_value: 'stored value', agent_id: 'system:import', date_time: new Date('2026-10-16T07:00:00Z') },
   ];
-  const queries = [], inserts = [];
+  const queries = [], inserts = [], actorQueries = [], actorAudits = [];
   let poolCalls = 0;
   const pool = { query: async (text, values) => {
     queries.push({ text, values });
@@ -40,8 +40,18 @@ function fixture() {
     throw new Error('Unexpected audit query');
   } };
   const db = {
+    withTransaction: async fn => fn(db),
+    writeAudit: async (tx, entry) => { actorAudits.push(entry); },
     getPool: async () => { poolCalls++; return pool; },
     query: async (text, values) => {
+      if (text.includes('WHERE user_id = ANY')) {
+        actorQueries.push({ text, values });
+        return { rows: [
+          { user_id: ids.root, first_name: 'Pecky', last_name: 'Tan', role: 'Admin', is_root_admin: true },
+          { user_id: ids.agent, first_name: 'Delroy', last_name: 'Lim', role: 'Agent', is_root_admin: false },
+          { user_id: ids.disabled, first_name: 'Former', last_name: 'Admin', role: 'Admin', is_root_admin: false },
+        ].filter(row => values[0].includes(row.user_id)) };
+      }
       assert.ok(text.includes('SELECT u.*'), 'Audit route must not call the user-ID handler');
       const name = Object.keys(ids).find(name => ids[name] === values[0]);
       return { rows: [{ user_id: values[0], role: name === 'agent' ? 'Agent' : 'Admin',
@@ -54,7 +64,7 @@ function fixture() {
     return claims[token];
   } };
   const { app } = createApp({ db, identity: {}, config: {}, verifier });
-  return { app, queries, inserts, records, poolCalls: () => poolCalls };
+  return { app, queries, inserts, records, actorQueries, actorAudits, poolCalls: () => poolCalls };
 }
 
 async function start(t, app, route = path) {
@@ -181,4 +191,48 @@ test('authorized invalid queries return field-specific 400 without an audit inse
   assert.ok(body.error.details.some(detail => detail.field === 'page'));
   assert.equal(f.poolCalls(), 0);
   assert.equal(f.inserts.length, 0);
+});
+
+test('audit actor lookup returns only display metadata across management scopes, including disabled users', async t => {
+  const f = fixture();
+  const call = await start(t, f.app, '/api/users/audit-actors');
+  const missing = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  for (const token of ['admin', 'root']) {
+    const response = await call(token, `?ids=${ids.root},${ids.agent},${ids.disabled},${missing},${ids.root}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { items: [
+      { userId: ids.root, name: 'Pecky Tan', role: 'Root Admin' },
+      { userId: ids.agent, name: 'Delroy Lim', role: 'Agent' },
+      { userId: ids.disabled, name: 'Former Admin', role: 'Admin' },
+    ] });
+  }
+  assert.deepEqual(f.actorQueries[0].values, [[ids.root, ids.agent, ids.disabled, missing]]);
+  assert.equal(f.actorAudits.length, 2);
+  assert.equal(f.actorAudits[0].entityId, 'audit_log');
+  assert.equal(f.actorAudits[0].afterValue.resultCount, 3);
+  assert.deepEqual(f.actorAudits.map(entry => entry.agentId), [ids.admin, ids.root]);
+});
+
+test('audit actor lookup rejects unauthorized callers before querying profiles', async t => {
+  const f = fixture();
+  const call = await start(t, f.app, '/api/users/audit-actors');
+  for (const [token, status] of [[undefined, 401], ['tampered', 401], ['agent', 403], ['service', 403], ['disabled', 401]]) {
+    assert.equal((await call(token, '?ids=invalid')).status, status);
+  }
+  assert.equal(f.actorQueries.length, 0);
+  assert.equal(f.actorAudits.length, 0);
+});
+
+test('audit actor lookup validates its bounded UUID batch and supports empty results', async t => {
+  const f = fixture();
+  const call = await start(t, f.app, '/api/users/audit-actors');
+  for (const query of ['', '?ids=', '?ids=invalid', `?ids=${ids.root}&ids=${ids.agent}`,
+    `?ids=${ids.root}&extra=true`, `?ids=${Array(101).fill(ids.root).join(',')}`]) {
+    assert.equal((await call('admin', query)).status, 400);
+  }
+  assert.equal(f.actorQueries.length, 0);
+  assert.equal(f.actorAudits.length, 0);
+  const response = await call('admin', '?ids=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { items: [] });
 });
