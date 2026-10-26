@@ -8,7 +8,8 @@
  *  3. Open -> ExtractionPending, committed with its audit entry before extracting
  *  4. download; over 5 MB or not JPEG / PNG / single-page PDF is an extraction error
  *  5. Textract DetectDocumentText
- *  6. parse into fields + overall confidence
+ *  6. parse into fields + overall confidence; for an NRIC with a back uploaded, also
+ *     read the address and postal code from the back (never blocks the front's result)
  *  7. one transaction: draft + status (ExtractionReady | ManualReview) + audit,
  *     including one 'extraction' entry: uploadedBy, confidenceScore, status, extractedAt
  *  8. unreadable file -> ManualReview with extraction_error; temporary error -> throw
@@ -20,7 +21,7 @@
 const { logger } = require("@crm/shared/logging");
 const { getSettings } = require("./settings");
 const { detectFileType, pdfPageCount } = require("./filetype");
-const { parseDocument, decideStatus } = require("./parser");
+const { parseDocument, parseNricBack, decideStatus } = require("./parser");
 
 const AGENT_ID = "system:extraction";
 const MAX_ATTEMPTS = 3; // must match the queue's maxReceiveCount in extraction.yaml
@@ -82,6 +83,25 @@ async function readText(deps, bytes) {
             throw new UnreadableFileError("Textract could not read the document");
         }
         throw err;
+    }
+}
+
+/**
+ * Address fields from the back of an NRIC. The back is extra: if it is missing or
+ * unreadable the identity draft still stands and the agent types the address,
+ * so only temporary errors (which SQS retries) are thrown.
+ * @returns {Promise<{ fields: object, backRead: boolean }>}
+ */
+async function readBack(deps, bucket, job) {
+    if (!job.back_object_key) return { fields: {}, backRead: false };
+    try {
+        const bytes = await downloadImage(deps, bucket, job.back_object_key);
+        const fields = parseNricBack(await readText(deps, bytes));
+        return { fields, backRead: Boolean(fields.postalCode) };
+    } catch (err) {
+        if (!(err instanceof UnreadableFileError)) throw err;
+        logger.warn("Back of NRIC not read; the agent enters the address", { jobId: job.job_id, reason: err.message });
+        return { fields: {}, backRead: false };
     }
 }
 
@@ -156,8 +176,12 @@ async function runExtraction(bucket, key, { receiveCount = 1, deps = defaultDeps
         // 4-6. Download, read, parse.
         const bytes = await downloadImage(deps, bucket, key);
         const response = await readText(deps, bytes);
-        const { fields, overallConfidence, missing } = parseDocument(job.doc_type, response);
+        const parsed = parseDocument(job.doc_type, response);
+        const { overallConfidence, missing } = parsed;
         const status = decideStatus(overallConfidence, deps.settings.confidenceThreshold);
+        // The address is checked on review like any field, but doesn't change the status.
+        const back = await readBack(deps, bucket, job);
+        const fields = { ...parsed.fields, ...back.fields };
 
         // 7. Draft, status and audit entries in one transaction.
         const saved = await deps.withTransaction(async (tx) => {
@@ -183,6 +207,7 @@ async function runExtraction(bucket, key, { receiveCount = 1, deps = defaultDeps
                     uploadedBy: job.created_by,
                     confidenceScore: overallConfidence,
                     status,
+                    ...(job.back_object_key && { backRead: back.backRead }),
                     extractedAt: new Date().toISOString(),
                 },
                 agentId: AGENT_ID,
@@ -198,6 +223,7 @@ async function runExtraction(bucket, key, { receiveCount = 1, deps = defaultDeps
             status,
             overallConfidence,
             missingFieldCount: missing.length,
+            ...(job.back_object_key && { backRead: back.backRead }),
         });
         return { outcome: status, jobId };
     } catch (err) {

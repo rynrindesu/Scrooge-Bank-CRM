@@ -9,11 +9,11 @@ function readPending(agentId: string) {
   try { return pendingCreation(agentId) } catch { return { key: '', fingerprint: '' } }
 }
 
-export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onBackToAutomated }: {
+export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onChangeMethod }: {
   agent: { id: string; name: string }; api?: typeof clientApi
   onCreated: (clientId: string) => void; onCancel: () => void
-  // Set when manual entry was opened from automated onboarding ("Enter details manually instead").
-  onBackToAutomated?: () => void
+  // Back to the + New Client method choice (manual entry or AI-assisted).
+  onChangeMethod?: () => void
 }) {
   const [values, setValues] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(clientSections.flatMap(section => section.fields.map(([key]) => [key, '']))),
@@ -68,7 +68,7 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onB
 
   return <Panel title="New client · Manual entry" right={<Button size="sm" disabled={busy} onClick={onCancel}>Back to clients</Button>}>
     <form onSubmit={submit} className="p-4 sm:p-6 space-y-6">
-      {onBackToAutomated && <button type="button" disabled={busy} onClick={onBackToAutomated} className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← Back to automated onboarding</button>}
+      {onChangeMethod && <button type="button" disabled={busy} onClick={onChangeMethod} className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← Change method</button>}
       <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Enter the client’s details. Upload an identity document and review it against the client’s details. Fields marked * are required.</p>
       {pending && <div className="border border-amber/40 p-3 text-sm space-y-2" role="status">
         <p>A submission is saved for retry. Use the same details and attachment if the result was uncertain. Closing this tab loses its retry reference.</p>

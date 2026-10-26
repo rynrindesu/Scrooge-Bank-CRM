@@ -114,7 +114,9 @@ instead, described below.
   the Read audit before responding; the UI does not add a prototype audit entry.
 - Full name is authoritative. Optional first/last names, nationality and country
   of birth display a dash when absent. Birth dates retain their calendar day.
-- New Client opens `src/NewClientForm.tsx` for manual entry with an optional identity file.
+- `+ New Client` first asks for the method (`src/NewClientChoice.tsx`): **AI-assisted**
+  opens automated onboarding, **Manual entry** opens `src/NewClientForm.tsx` with an
+  optional identity file. Each form's first screen has **← Change method**.
   It uses `POST /api/clients` and opens the saved profile only after a confirmed
   response. The Agent must review the details and any attached document before submitting.
 - Automated onboarding, document viewing, goals, interactions, tasks,
@@ -241,6 +243,10 @@ Visibility rules and dialog error handling live in `src/client-actions.js`.
 
 ### Manual client creation
 
+Manual entry and AI-assisted onboarding are separate processes (IDT-138). The manual
+form's document goes to client-service with the client (`POST /api/clients`) and is
+stored for the record only: it is never sent to the extraction Lambda.
+
 `NewClientForm.tsx` groups personal, contact/address, employment/income and identity
 fields. Full name is required; split names remain optional. Passport nationality
 and employed/self-employed occupation and employer are conditionally required.
@@ -279,8 +285,11 @@ page reload; it does not prove real Cognito/S3 connectivity.
 `src/AutomatedOnboarding.tsx` follows manual entry (`NewClientForm`): the same page
 layout, `ClientFields` sections, labels, Singapore defaults, review checkbox and
 buttons, so both creation paths ask for exactly the same fields. `+ New Client`
-stays manual entry; the client list's **Onboarding Jobs** box has **Start** for a
-new automated onboarding and **Review** for each job whose extraction finished.
+asks for the method first; **AI-assisted** opens this flow. The client list's
+**Onboarding Jobs** box lists jobs in progress, with **Review** for each job whose
+extraction finished. On a low-confidence result the review step still offers
+**Retry with another photo** or **Enter manually instead** (which keeps the uploaded
+document on the job).
 
 - Start: contact/address and employment/income details are sent as the job's
   `manualFields`, then the file is PUT straight to S3 with the presigned URL. The

@@ -7,5 +7,6 @@
 
 BEGIN;
 \i /migrations/documents/001_onboarding_job.sql
+\i /migrations/documents/002_onboarding_job_back.sql
 -- Add future documents migrations here in filename order.
 COMMIT;

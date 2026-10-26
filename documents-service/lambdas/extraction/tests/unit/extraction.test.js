@@ -18,13 +18,16 @@ const JOB_ID = "0a7c2f10-5d3e-4b8a-9c61-2e4f7a9b1c3d";
 const AGENT = "11111111-1111-4111-8111-111111111111";
 const NRIC_PERSONAL_DATA = ["TAN", "KOW", "S1234567D", "1990-01-01", "01-01-1990"];
 
-function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front.png", bytes, textract, threshold = 90 } = {}) {
+// back: the back-of-NRIC image name, or "missing" for a back that was never uploaded.
+function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front.png", bytes, textract, threshold = 90, back } = {}) {
     const key = `onboarding/${JOB_ID}/front.png`;
+    const backKey = back ? `onboarding/${JOB_ID}/document-back` : null;
     const db = {
         job: {
             job_id: JOB_ID,
             doc_type: docType,
             s3_object_key: key,
+            back_object_key: backKey,
             status,
             created_by: AGENT,
             extracted_fields: null,
@@ -74,7 +77,11 @@ function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front
         },
         auditChanges,
         writeAudit,
-        getObjectBytes: async () => bytes ?? fs.readFileSync(path.join(IMAGES, image)),
+        getObjectBytes: async (bucket, objectKey) => {
+            if (objectKey !== backKey) return bytes ?? fs.readFileSync(path.join(IMAGES, image));
+            if (back === "missing") throw Object.assign(new Error("not found"), { name: "NoSuchKey" });
+            return fs.readFileSync(path.join(IMAGES, back));
+        },
         detectDocumentText: textract ?? ((b) => detectDocumentText(b, { mode: "fixture" })),
         settings: { confidenceThreshold: threshold },
     };
@@ -312,4 +319,39 @@ test("logs contain the jobId but no ID numbers, names or dates of birth", async 
     const logged = lines.join("");
     assert.match(logged, new RegExp(JOB_ID));
     for (const value of NRIC_PERSONAL_DATA) assert.ok(!logged.includes(value), `logs contain ${value}`);
+});
+
+// ---------- Back of the NRIC (address) ----------
+
+const extractionEntry = (db) => JSON.parse(db.audit.find((a) => a.attribute_name === "extraction").after_value);
+
+test("NRIC with its back: the address and postal code join the draft; the status still follows the front", async () => {
+    const w = world({ back: "nric-specimen-back.png" });
+    const result = await run(w);
+    assert.equal(result.outcome, "ExtractionReady");
+    assert.equal(w.db.job.extracted_fields.address.value, "BLK 123 EXAMPLE AVENUE 4, #05-67");
+    assert.equal(w.db.job.extracted_fields.postalCode.value, "123456");
+    assert.equal(w.db.job.extracted_fields.fullName.value, "TAN AH KOW");
+    // The front's confidence (94.03) decides the status; the address doesn't lower or raise it.
+    assert.equal(w.db.job.overall_confidence, 94.03);
+    assert.equal(extractionEntry(w.db).backRead, true);
+    assert.doesNotMatch(JSON.stringify(w.db.audit), /EXAMPLE AVENUE|123456/);
+});
+
+test("an unreadable back leaves the address for the agent; the identity draft is still saved", async () => {
+    for (const back of ["missing", "nric-specimen-back-glare.png"]) {
+        const w = world({ back });
+        const result = await run(w);
+        assert.equal(result.outcome, "ExtractionReady", back);
+        assert.equal(w.db.job.extracted_fields.address, undefined, back);
+        assert.equal(w.db.job.extracted_fields.fullName.value, "TAN AH KOW", back);
+        assert.equal(extractionEntry(w.db).backRead, false, back);
+    }
+});
+
+test("a job without a back reads only the front and records nothing about a back", async () => {
+    const w = world();
+    await run(w);
+    assert.equal(w.db.job.extracted_fields.address, undefined);
+    assert.equal("backRead" in extractionEntry(w.db), false);
 });

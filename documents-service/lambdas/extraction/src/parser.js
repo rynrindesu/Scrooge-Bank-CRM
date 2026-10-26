@@ -277,6 +277,48 @@ function parsePassport(lines, { now = new Date() } = {}) {
     return fields;
 }
 
+// ---------- NRIC back (address) ----------
+
+// The back of a Singapore NRIC prints the address as an unlabelled block ending in
+// "SINGAPORE 123456", plus the card's barcode, ID number and date of issue.
+const POSTAL_LINE = /^(.*?)\bSINGAPORE\s*(\d{6})\b/i;
+const NOT_ADDRESS = [/^date\s+of\s+issue\b/i, /^[STFGM]\s?\d{7}\s?[A-Z]$/i, /^\d{6,}$/, /^address\b/i, /specimen/i];
+// Address lines sit directly above the postal line and start at the same left edge.
+const ADDRESS_LEFT_TOLERANCE = 0.08;
+const ADDRESS_LINE_GAP = 0.12;
+const MAX_ADDRESS_LINES = 4;
+
+/**
+ * Reads { address, postalCode } from the back of an NRIC. Returns {} when no
+ * "SINGAPORE <6 digits>" line is found, so a missing or unreadable back just
+ * leaves the address for the agent to type.
+ */
+function parseNricBack(response) {
+    const lines = linesOf(response);
+    const index = lines.findIndex((l) => POSTAL_LINE.test(l.text));
+    if (index < 0) return {};
+    const postal = lines[index];
+    const [, before, digits] = POSTAL_LINE.exec(postal.text);
+    const fields = { postalCode: field(digits, postal) };
+
+    const block = [];
+    let below = postal;
+    for (let i = index - 1; i >= 0 && block.length < MAX_ADDRESS_LINES; i -= 1) {
+        const line = lines[i];
+        if (below.top - line.top > ADDRESS_LINE_GAP) break;
+        if (Math.abs(line.left - postal.left) > ADDRESS_LEFT_TOLERANCE) continue;
+        if (NOT_ADDRESS.some((re) => re.test(line.text))) break;
+        block.unshift(line);
+        below = line;
+    }
+    const parts = [...block.map((l) => collapse(l.text)), collapse(before)].filter(Boolean);
+    if (parts.length) {
+        const confidence = Math.min(...[...block, ...(before.trim() ? [postal] : [])].map((l) => l.confidence));
+        fields.address = { value: parts.join(", ").toUpperCase(), confidence: round2(confidence) };
+    }
+    return fields;
+}
+
 // ---------- Entry point ----------
 
 function parseDocument(docType, response, options = {}) {
@@ -312,6 +354,7 @@ function decideStatus(overallConfidence, threshold) {
 
 module.exports = {
     parseDocument,
+    parseNricBack,
     decideStatus,
     splitFullName,
     isValidNric,

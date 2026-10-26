@@ -12,7 +12,7 @@ import * as onboardingApi from './api/onboarding.js'
 export type JobStatus = 'Open' | 'ExtractionPending' | 'ManualReview' | 'ExtractionReady' | 'Confirmed' | 'Discarded'
 type Tone = 'signal' | 'amber' | 'danger' | 'neutral' | 'cyan' | 'violet'
 type Job = {
-  jobId: string; docType: 'NRIC' | 'Passport'; status: JobStatus; overallConfidence: number | null
+  jobId: string; docType: 'NRIC' | 'Passport'; status: JobStatus; overallConfidence: number | null; hasBack?: boolean
   extractionError: string | null; clientId: string | null
   extractedFields: Record<string, { value: string | null; confidence: number }> | null
   draft: Record<string, string | null>
@@ -31,6 +31,8 @@ const REVIEWABLE: JobStatus[] = ['ManualReview', 'ExtractionReady']
 const CHECK_BELOW = 90
 // Read from the document, so not asked for before upload. identityType stays: it is the document type.
 const IDENTITY_FIELDS = ['fullName', 'firstName', 'lastName', 'dateOfBirth', 'gender', 'countryOfBirth', 'nationality', 'identityNumber', 'expiryDate']
+// Read from the back of an NRIC when one is uploaded, so not asked for before upload either.
+const BACK_FIELDS = ['address', 'postalCode']
 const ALL_FIELDS = clientSections.flatMap(section => section.fields.map(([key]) => key))
 const LABELS = Object.fromEntries(clientSections.flatMap(section => section.fields.map(([key, label]) => [key, label])))
 // What crm-extraction reads (the NRIC front carries no address).
@@ -46,17 +48,19 @@ function emptyValues(): Record<string, string> {
 /**
  * jobId null starts a new job; otherwise opens an existing one (from Onboarding
  * Jobs or the dashboard's Pending Verification) at whatever step it has reached.
- * onManual switches to manual entry (NewClientForm) before a job is started.
+ * onChangeMethod goes back to the + New Client method choice before a job is started.
  */
-export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardingApi, onBack, onConfirmed, onManual }: {
+export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardingApi, onBack, onConfirmed, onChangeMethod }: {
   agent: { id: string; name: string }; jobId: string | null; api?: typeof onboardingApi
-  onBack: () => void; onConfirmed: (clientId: string) => void; onManual?: () => void
+  onBack: () => void; onConfirmed: (clientId: string) => void; onChangeMethod?: () => void
 }) {
   const [jobId, setJobId] = useState(initialJobId)
   const [job, setJob] = useState<Job | null>(null)
   const [loadError, setLoadError] = useState('')
   const [values, setValues] = useState(emptyValues)
   const [file, setFile] = useState<File | null>(null)
+  // Optional back of the NRIC: its address and postal code are read too.
+  const [backFile, setBackFile] = useState<File | null>(null)
   const [reviewed, setReviewed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -69,6 +73,7 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
   // A short-lived link to the uploaded ID, shown above the review form.
   const [documentView, setDocumentView] = useState<{ url: string; image: boolean } | 'failed' | null>(null)
   const [documentRevision, setDocumentRevision] = useState(0)
+  const [documentSide, setDocumentSide] = useState<'front' | 'back'>('front')
   const active = useRef(false)
   const sending = useRef(false)
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
@@ -101,17 +106,18 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
     setReviewed(false)
     setManual(false)
     setRetry(null)
+    setDocumentSide('front')
   }, [draftReady])
 
   useEffect(() => {
     if (!draftReady) return
     const controller = new AbortController()
     setDocumentView(null)
-    api.getDocumentLink(draftReady, { signal: controller.signal })
+    api.getDocumentLink(draftReady, { signal: controller.signal, side: documentSide })
       .then((link: { url: string }) => setDocumentView({ url: link.url, image: true }))
       .catch(() => { if (!controller.signal.aborted) setDocumentView('failed') })
     return () => controller.abort()
-  }, [api, draftReady, documentRevision])
+  }, [api, draftReady, documentRevision, documentSide])
 
   function failureMessage(failure: Failure, fallback: string) {
     return failure.status === 401 ? 'Sign in again, then retry.'
@@ -119,15 +125,23 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
       : failure.message || fallback
   }
 
+  // Whether the back of the NRIC goes with this upload (its address replaces the typed one).
+  const withBack = (docType: string) => docType === 'NRIC' && backFile !== null
   // The details the document doesn't carry (contact, address, employment), as typed so far.
-  const manualFields = () => Object.fromEntries(ALL_FIELDS
-    .filter(key => !IDENTITY_FIELDS.includes(key) && key !== 'identityType')
+  const manualFields = (docType: string) => Object.fromEntries(ALL_FIELDS
+    .filter(key => !IDENTITY_FIELDS.includes(key) && key !== 'identityType' && !(withBack(docType) && BACK_FIELDS.includes(key)))
     .map(key => [key, values[key].trim()]).filter(([, value]) => value))
 
-  /** Starts a job with those details and PUTs the file straight to S3; returns the new job's ID. */
+  /**
+   * Starts a job with those details and PUTs the file(s) straight to S3; returns the new job's ID.
+   * The back goes first: the front's upload is what starts extraction.
+   */
   async function upload(docType: string, chosen: File | null) {
     api.checkDocumentFile(chosen)
-    const created = await api.startOnboardingJob({ docType, manualFields: manualFields() })
+    const includeBack = withBack(docType)
+    if (includeBack) api.checkDocumentFile(backFile)
+    const created = await api.startOnboardingJob({ docType, manualFields: manualFields(docType), includeBack })
+    if (includeBack) await api.uploadDocument(created.backUploadUrl, backFile)
     await api.uploadDocument(created.uploadUrl, chosen)
     return created.jobId as string
   }
@@ -196,15 +210,16 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
   const onChange = (key: string, value: string) => {
     setValues(previous => ({ ...previous, [key]: value }))
     setReviewed(false)
-    if (key === 'identityType') setFile(null)
+    if (key === 'identityType') { setFile(null); setBackFile(null) }
   }
   const extracted = job?.extractedFields ?? {}
   const confidence = (key: string) => extracted[sourceField(key, values.identityType)]
-  const hints = Object.fromEntries(IDENTITY_FIELDS.flatMap(key => {
+  const READ_FIELDS = [...IDENTITY_FIELDS, ...BACK_FIELDS]
+  const hints = Object.fromEntries(READ_FIELDS.flatMap(key => {
     const read = confidence(key)
     return read?.value != null ? [[key, `${Math.round(read.confidence)}% confidence`]] : []
   }))
-  const checkFirst = IDENTITY_FIELDS.filter(key => {
+  const checkFirst = READ_FIELDS.filter(key => {
     const read = confidence(key)
     return read?.value != null && read.confidence < CHECK_BELOW && values[key] === read.value
   }).map(key => LABELS[key])
@@ -212,16 +227,20 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
   const lowScore = job?.status === 'ManualReview'
   const errorBox = error && <div role="alert" className="text-sm text-danger border border-danger/40 p-3">{error}</div>
 
-  return <Panel title={manual ? 'New client · Manual entry' : 'New client · Automated onboarding'} right={<div className="flex gap-2">
-    {stage === 'capture' && onManual && <Button size="sm" variant="ghost" disabled={busy} onClick={onManual}>Enter details manually instead</Button>}
-    <Button size="sm" disabled={busy} onClick={onBack}>Back to clients</Button>
-  </div>}>
+  return <Panel title={manual ? 'New client · Manual entry' : 'New client · AI-assisted onboarding'} right={<Button size="sm" disabled={busy} onClick={onBack}>Back to clients</Button>}>
     {stage === 'capture' && <form onSubmit={startJob} className="p-4 sm:p-6 space-y-6">
-      <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Enter the client’s contact, employment and income details and upload their identity document. The {values.identityType === 'NRIC' ? 'NRIC' : 'passport'}’s {EXTRACTS[values.identityType as 'NRIC' | 'Passport']} are read automatically, and you review everything before the client is created. Fields marked * are required.</p>
+      {onChangeMethod && <button type="button" disabled={busy} onClick={onChangeMethod} className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← Change method</button>}
+      <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Enter the client’s contact, employment and income details and upload their identity document. The {values.identityType === 'NRIC' ? 'NRIC' : 'passport'}’s {EXTRACTS[values.identityType as 'NRIC' | 'Passport']}{withBack(values.identityType) ? ', and the address on the back,' : ''} are read automatically, and you review everything before the client is created. Fields marked * are required.</p>
       <fieldset disabled={busy} className="space-y-6">
-        <ClientFields values={values} details={[]} omit={IDENTITY_FIELDS} onChange={onChange}
-          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2">
-            <DocumentFileField file={file} onFile={chosen => { setFile(chosen); setError('') }} />
+        <ClientFields values={values} details={[]} omit={backFile && values.identityType === 'NRIC' ? [...IDENTITY_FIELDS, ...BACK_FIELDS] : IDENTITY_FIELDS} onChange={onChange}
+          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 grid sm:grid-cols-2 gap-4">
+            <DocumentFileField file={file} label={values.identityType === 'NRIC' ? 'Front of NRIC *' : 'Document file *'} onFile={chosen => { setFile(chosen); setError('') }} />
+            {values.identityType === 'NRIC' && <div>
+              <DocumentFileField file={backFile} label="Back of NRIC (optional)" onFile={chosen => { setBackFile(chosen); setError('') }} />
+              <p className="text-xs text-fg-dim mt-1">{backFile
+                ? <>The address and postal code are read from the back. <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => setBackFile(null)}>Remove</button></>
+                : 'Add it to have the address read too, instead of typing it.'}</p>
+            </div>}
           </div>} />
       </fieldset>
       {errorBox}
@@ -236,7 +255,7 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
 
     {stage === 'processing' && job && <div className="p-4 sm:p-6 space-y-6">
       <div role="status" className="border border-line p-3 text-sm space-y-2">
-        <div className="flex items-center gap-3"><Badge tone="cyan" dot>{ONBOARDING_STATUS_LABEL[job.status]}</Badge><span className="text-fg-dim">{job.docType}{file ? ` · ${file.name}` : ''}</span></div>
+        <div className="flex items-center gap-3"><Badge tone="cyan" dot>{ONBOARDING_STATUS_LABEL[job.status]}</Badge><span className="text-fg-dim">{job.docType}{file ? ` · ${file.name}` : ''}{job.hasBack ? ' · with back' : ''}</span></div>
         <p>Reading the document. The details will appear here when it’s done, usually within a few seconds.</p>
         <p className="text-fg-dim">You can go back to the client list: extraction carries on, and the job waits under Onboarding Jobs.</p>
       </div>
@@ -284,7 +303,13 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
         </div>}
       <section className="border border-line">
         <h2 className="font-mono text-xs uppercase tracking-wider bg-panel-2 border-b border-line px-4 py-3 flex items-center justify-between gap-3">
-          <span>Uploaded document</span>
+          <span className="flex items-center gap-3">Uploaded document
+            {job.hasBack && <span role="group" aria-label="Side" className="flex gap-1 normal-case tracking-normal text-[11px]">
+              {(['front', 'back'] as const).map(side => <button key={side} type="button" aria-pressed={documentSide === side}
+                className={`px-2 py-0.5 border cursor-pointer ${documentSide === side ? 'border-signal text-signal' : 'border-line text-fg-dim hover:text-fg'}`}
+                onClick={() => setDocumentSide(side)}>{side === 'front' ? 'Front' : 'Back'}</button>)}
+            </span>}
+          </span>
           {documentView && documentView !== 'failed' && <a href={documentView.url} target="_blank" rel="noreferrer" className="normal-case tracking-normal text-[11px] text-signal hover:underline">Open full size</a>}
         </h2>
         <div className="p-4 flex justify-center bg-ink">
@@ -294,7 +319,7 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
             <Button type="button" size="sm" onClick={() => setDocumentRevision(n => n + 1)}>Try again</Button>
           </div>}
           {documentView && documentView !== 'failed' && (documentView.image
-            ? <img src={documentView.url} alt="Uploaded identity document"
+            ? <img src={documentView.url} alt={documentSide === 'back' ? 'Back of the uploaded NRIC' : 'Uploaded identity document'}
                 className="max-h-[28rem] max-w-full object-contain" style={{ imageOrientation: 'from-image' }}
                 onError={() => setDocumentView({ ...documentView, image: false })} />
             // Not an image (a PDF), or the 5-minute link expired: open it in a new tab instead.

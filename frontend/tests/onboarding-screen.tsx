@@ -46,7 +46,7 @@ function Fixture() {
     let retried = false
     return {
       ...realApi,
-      async startOnboardingJob(input: any) { entered = input.manualFields; log(`START ${input.docType} manual=${Object.keys(input.manualFields).length}`); await delay(300); return { jobId: crypto.randomUUID(), uploadUrl: 'about:blank' } },
+      async startOnboardingJob(input: any) { entered = input.manualFields; log(`START ${input.docType} manual=${Object.keys(input.manualFields).length}`); await delay(300); return { jobId: crypto.randomUUID(), uploadUrl: 'about:blank', ...(input.includeBack ? { backUploadUrl: 'about:blank' } : {}) } },
       async uploadDocument() { log('PUT document'); await delay(500) },
       async getOnboardingJob() {
         log('GET job')
@@ -79,7 +79,7 @@ function Fixture() {
       </div>
       {!open && <div className="border border-line bg-panel"><OnboardingJobsSection api={api} onReview={() => setOpen(true)} /></div>}
       {open && <AutomatedOnboarding agent={{ id: 'agent-1', name: 'Example Agent' }} jobId={resumed} api={api} onBack={() => setOpen(false)}
-        onConfirmed={id => { log(`DONE ${id}`); setOpen(false) }} onManual={() => log('MANUAL ENTRY')} />}
+        onConfirmed={id => { log(`DONE ${id}`); setOpen(false) }} onChangeMethod={() => log('CHANGE METHOD')} />}
     </div>
   </>
 }

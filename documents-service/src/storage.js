@@ -26,6 +26,11 @@ function uploadKey(jobId) {
   return `onboarding/${jobId}/document`;
 }
 
+/** The back of an NRIC (address side). Its own S3 event is ignored; extraction reads it with the front. */
+function backKey(jobId) {
+  return `onboarding/${jobId}/document-back`;
+}
+
 function createStorage() {
   const { uploadUrlTtlSeconds, s3Endpoint } = getSettings();
   const bucket = requireEnv('DOCUMENTS_BUCKET');
@@ -65,4 +70,4 @@ function createStorage() {
   };
 }
 
-module.exports = { createStorage, uploadKey, getSettings };
+module.exports = { createStorage, uploadKey, backKey, getSettings };
