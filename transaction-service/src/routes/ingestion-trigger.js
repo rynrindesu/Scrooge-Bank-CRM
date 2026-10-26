@@ -8,8 +8,10 @@
  * triggered_by = 'Admin'. Nothing is ingested here, so the answer is 202 "queued".
  *
  * A run that finds nothing new saves no batch, so the request itself is recorded in the audit log (who asked, and the
- * request ID that also appears in the Lambda's logs). The audit row and the queue send share one transaction: if the
- * send fails, the audit row is rolled back, and no run is left unrecorded or recorded without having been queued.
+ * request ID that also appears in the Lambda's logs). The audit row is written in the same transaction as the queue
+ * send, and the send happens before the commit: if the send fails, the audit row is rolled back, so nothing is recorded
+ * for a run that was never queued. In the rare case that the send succeeds but the commit then fails, the run is queued
+ * without an audit row.
  */
 const { randomUUID } = require('node:crypto');
 

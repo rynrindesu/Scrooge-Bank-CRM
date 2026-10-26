@@ -32,6 +32,16 @@ caller has already made it, and its read is audited under the service's client I
 List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults to 20 (max 100).
 `from` and `to` take a UTC date or timestamp; a date alone covers the whole day.
 
+## When deployed (the `crm-transaction-service` stack)
+
+The ECS task needs these:
+
+- `INGESTION_QUEUE_URL` from `!ImportValue crm-ingestion-QueueUrl`, and `sqs:SendMessage` on `crm-ingestion-QueueArn` for the
+  task role. Without them, "Run ingestion now" (`POST /api/transactions/ingest`) answers a clean 503.
+- `CLIENT_SERVICE_URL`, for the currency lookup on the Admin transaction list and for the client access check. Without it the
+  list still loads, with `currency: null`, and Agents are refused on the per-client routes (the check fails closed).
+- The service-client credentials (`SERVICE_CLIENT_SECRET_ARN`, `COGNITO_TOKEN_URL`) for those service-to-service calls.
+
 ## Layout
 
 | Path | What |
