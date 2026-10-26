@@ -58,6 +58,12 @@ npm run test-env:down
 
 `test-env/` runs the team's `infrastructure/sql/setup-schemas.sql` and `local-passwords.sql`, then applies this service's migrations as `documents_svc`. It uses [Adobe S3Mock](https://github.com/adobe/S3Mock) as the local S3 because MinIO no longer publishes Docker images. It's temporary until the team has a shared `docker-compose.yml`.
 
+Initialization uses `test-env/03-migrate-documents.sql`, which psql reads directly
+to avoid executable-script permission failures on Docker Desktop bind mounts.
+When adding a documents migration, add its `\i` statement there in filename
+order. Initialization runs only for an empty PostgreSQL data directory; apply
+new migrations separately to existing databases without recreating their data.
+
 ## Textract fixtures
 
 `TEXTRACT_MODE=fixture` (local default) returns saved responses, so tests are offline and free. To add a fixture for a new **specimen** image:
