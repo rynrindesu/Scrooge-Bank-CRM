@@ -1683,7 +1683,7 @@ export function RiskPage({ onViewClient, initialAgentId = null, onInitialAgentCo
                 </div>
               </div>
               <div className="flex items-center justify-between border-t border-line-soft px-4 py-2">
-                <span className="font-mono text-[10px] text-fg-faint">Last calculated: {fmtDate(r.calculatedAt)}</span>
+                <span className="font-mono text-[10px] text-fg-faint">Last calculated: {fmtDate(r.calculatedAt)}{high && r.reasoningGeneratedAt ? ` · Reasoning generated ${fmtDate(r.reasoningGeneratedAt)}` : ''}</span>
                 <Button size="sm" variant="ghost" onClick={() => onViewClient?.(r.clientId)}>View Client →</Button>
               </div>
             </Panel>

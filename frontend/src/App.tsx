@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { StoreProvider, useStore } from './store'
 import { Button } from './ui'
 import { MyProfilePage } from './MyProfilePage.jsx'
-import { Dashboard, UsersPage, AdminsPage, ClientsPage, RiskPage, TasksPage, AuditPage, RiskAnalysisIndicator, RiskAnalysisNotification } from './pages'
+import { RiskPage } from './RiskPage'
+import { Dashboard, UsersPage, AdminsPage, ClientsPage, TasksPage, AuditPage } from './pages'
 import { AdminInteractionsPage } from './AdminInteractionsPage'
 
 function useTheme() {
@@ -192,9 +193,6 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
         </main>
       </div>
 
-      {/* Background churn-risk analysis: progress on every page, then a non-blocking completion notice */}
-      <RiskAnalysisIndicator />
-      <RiskAnalysisNotification onViewResults={() => setView('risk')} onViewTasks={() => { setTaskSourceTarget('system'); setView('tasks') }} />
     </div>
   )
 }
