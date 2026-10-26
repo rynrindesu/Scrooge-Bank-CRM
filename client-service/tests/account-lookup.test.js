@@ -4,7 +4,7 @@ process.env.DB_SCHEMA = 'clients';
 /**
  * POST /api/accounts/lookup, the ingestion Lambda's ownership check:
  *   - service tokens only: Agents, Admins and anonymous callers are refused before any data is read
- *   - one query for the distinct, lower-case IDs, answering { accounts: [{ accountId, clientId, accountStatus }] }
+ *   - one query for the distinct, lower-case IDs, answering { accounts: [{ accountId, clientId, accountStatus, currency }] }
  *   - Closed accounts and accounts of deactivated clients are returned like any other, unknown ones are left out
  *   - 1 to 100 different UUIDs: repeats are fine, anything else is 400 before the database is touched
  *   - it is a system check, so it writes no audit row
@@ -34,8 +34,8 @@ function lookupDb(accounts = []) {
 const post = (call, body, token = 'service') => call('/api/accounts/lookup', token, 'POST', json(body));
 
 test('a service gets the owner and status of each account, including Closed ones and those of deactivated clients', async t => {
-  const active = { accountId: randomUUID(), clientId: CLIENT_A, accountStatus: 'Active' };
-  const closed = { accountId: randomUUID(), clientId: CLIENT_B, accountStatus: 'Closed' };
+  const active = { accountId: randomUUID(), clientId: CLIENT_A, accountStatus: 'Active', currency: 'SGD' };
+  const closed = { accountId: randomUUID(), clientId: CLIENT_B, accountStatus: 'Closed', currency: 'USD' };
   const state = lookupDb([active, closed]); // the query does not look at the client's status at all
   const call = await serve(t, createApp({ ...auth, db: state.db }));
 
@@ -44,10 +44,11 @@ test('a service gets the owner and status of each account, including Closed ones
   assert.deepEqual(result.body, { accounts: [active, closed] });
   assert.equal(state.queries.length, 1, 'one query for the whole list');
   assert.doesNotMatch(state.queries[0].sql, /clients\.client\b/, 'accounts of deactivated clients are not filtered out');
+  assert.match(state.queries[0].sql, /\bcurrency\b/, 'the account currency is selected, for transaction-service to show next to amounts');
 });
 
 test('unknown accounts are left out, and no match is an empty list with 200, not 404', async t => {
-  const known = { accountId: randomUUID(), clientId: CLIENT_A, accountStatus: 'Active' };
+  const known = { accountId: randomUUID(), clientId: CLIENT_A, accountStatus: 'Active', currency: 'SGD' };
   const call = await serve(t, createApp({ ...auth, db: lookupDb([known]).db }));
 
   const some = await post(call, { accountIds: [known.accountId, randomUUID()] });

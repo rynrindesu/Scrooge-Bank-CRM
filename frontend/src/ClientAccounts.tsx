@@ -6,6 +6,7 @@ import { balanceAsOfLabel, formatMoney, formatSgDate } from './money.js'
 import { canCloseAccount } from './client-actions.js'
 import { ReasonDialog } from './ReasonDialog'
 import { ClientTransactions } from './ClientTransactions'
+import { BalanceTrend } from './BalanceTrend'
 
 type Account = {
   accountId: string; type: string; currency: string; branchId: string; status: string; openedAt: string
@@ -187,7 +188,7 @@ export function ClientAccounts({ client, agent, api = clientApi }: {
           </div>
           <div className="border border-line-soft p-3">
             <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint mb-2">Balance Trend – Last 30 Days</div>
-            <p className="font-mono text-[11px] text-fg-faint">Not available yet. The trend needs transaction history from the Transactions service.</p>
+            <BalanceTrend clientId={client.clientId} account={account} />
           </div>
           <div className="flex justify-end gap-2">
             {canCloseAccount(agent, account) && <Button variant="danger" onClick={() => setView({ kind: 'close', account })}>Close Account</Button>}

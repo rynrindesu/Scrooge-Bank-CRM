@@ -21,6 +21,7 @@
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "invoke:local": "node scripts/invoke-local.js",
     "invoke:bundle": "node scripts/invoke-local.js --bundle",
+    "worker:local": "node scripts/local-worker.js",
     "verify:bundle": "node scripts/verify-bundle.js",
     "test:bundle": "npm run build && npm run verify:bundle && node --test tests/integration-bundle/*.test.js"
   },
@@ -31,6 +32,7 @@
     "ssh2-sftp-client": "^12.1.1"
   },
   "devDependencies": {
+    "@aws-sdk/client-sqs": "^3.1148.0",
     "esbuild": "^0.28.2"
   }
 }

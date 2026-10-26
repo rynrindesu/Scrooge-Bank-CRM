@@ -45,8 +45,14 @@ test('isUuid accepts a UUID in either case, with spaces around it, and nothing e
 test('a transaction keeps the fields the screen needs and drops the rest', () => {
     assert.deepEqual(mapTransaction(apiRow), {
         transactionId: apiRow.transactionId, clientId: CLIENT, accountId: apiRow.accountId,
-        type: 'Deposit', amount: '1500.00', date: apiRow.date, status: 'Completed'
+        type: 'Deposit', amount: '1500.00', date: apiRow.date, status: 'Completed', currency: null
     });
+});
+
+test('the account currency is kept when the API sends it, and is null when it does not', () => {
+    assert.equal(mapTransaction({ ...apiRow, currency: 'USD' }).currency, 'USD');
+    assert.equal(mapTransaction({ ...apiRow, currency: null }).currency, null);
+    assert.equal(mapTransaction({ ...apiRow, currency: 5 }).currency, null);
 });
 
 test('a page maps its items and keeps the paging numbers; a bad reply is an empty page', () => {
@@ -116,7 +122,7 @@ test('a transaction detail adds the batch, source file and ingestion time, and a
     const full = mapTransactionDetail({ ...apiRow, sourceFile: 'raw/transactions/2026/10/14/transactions_20261014.csv', ingestedAt: '2026-10-14T18:00:09.000Z' });
     assert.deepEqual(full, {
         transactionId: apiRow.transactionId, clientId: CLIENT, accountId: apiRow.accountId, type: 'Deposit', amount: '1500.00',
-        date: apiRow.date, status: 'Completed', batchId: apiRow.batchId,
+        date: apiRow.date, status: 'Completed', currency: null, batchId: apiRow.batchId,
         sourceFile: 'raw/transactions/2026/10/14/transactions_20261014.csv', ingestedAt: '2026-10-14T18:00:09.000Z'
     });
     const bare = mapTransactionDetail({ ...apiRow, batchId: null });

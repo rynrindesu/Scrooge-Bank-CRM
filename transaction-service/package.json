@@ -10,6 +10,7 @@
     "test:integration": "node --test tests/integration/*.test.js"
   },
   "dependencies": {
+    "@aws-sdk/client-sqs": "^3.1148.0",
     "@crm/shared": "*",
     "express": "^5.2.1"
   },

@@ -88,7 +88,8 @@ These are for **fresh feature database** whose service tables have not been crea
   PGPASSWORD=localdev psql -h 127.0.0.1 -p 5432 -U transactions_svc -d postgres \
     -v ON_ERROR_STOP=1 --single-transaction \
     -f transaction-service/migrations/001_create_ingestion_batch.sql \
-    -f transaction-service/migrations/002_create_transaction.sql
+    -f transaction-service/migrations/002_create_transaction.sql \
+    -f transaction-service/migrations/003_create_account_summary_index.sql
 
   # Interaction Service — fresh database only
   PGPASSWORD=localdev psql -h 127.0.0.1 -p 5432 -U interactions_svc -d postgres \

@@ -56,3 +56,25 @@ test('an error from the request reaches the caller unchanged', async () => {
     await assert.rejects(api.listIngestionBatches(), (error) => error === failure);
     await assert.rejects(api.getIngestionBatch('x'), (error) => error === failure);
 });
+
+test('asking for an ingestion run posts to the transaction-service address with no body, and returns the request id', async () => {
+    const calls = [];
+    const post = async (baseUrl, path, body, key, options) => { calls.push({ baseUrl, path, body, key, options }); return { status: 'queued', requestId: '22222222-2222-4222-8222-222222222222' }; };
+    const api = createIngestionApi(async () => ({}), 'http://svc.test', post);
+    const signal = new AbortController().signal;
+    const result = await api.triggerIngestion({ signal });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].baseUrl, 'http://svc.test');
+    assert.equal(calls[0].path, '/api/transactions/ingest');
+    assert.equal(calls[0].body, undefined, 'there is no body');
+    assert.match(calls[0].key, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'the shared POST helper gets a fresh key');
+    assert.equal(calls[0].options.signal, signal);
+    assert.deepEqual(result, { status: 'queued', requestId: '22222222-2222-4222-8222-222222222222' });
+});
+
+test('an answer that is not "queued" is not treated as success, and a refused request passes its status on', async () => {
+    const unexpected = createIngestionApi(async () => ({}), 'http://svc.test', async () => ({ status: 'done' }));
+    await assert.rejects(unexpected.triggerIngestion(), /not confirmed/);
+    const refused = createIngestionApi(async () => ({}), 'http://svc.test', async () => { throw Object.assign(new Error('Forbidden'), { status: 403 }); });
+    await assert.rejects(refused.triggerIngestion(), (error) => error.status === 403);
+});

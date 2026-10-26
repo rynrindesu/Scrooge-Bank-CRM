@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { StoreProvider, useStore } from './store'
 import { Button } from './ui'
 import { MyProfilePage } from './MyProfilePage.jsx'
+import { IngestionRunNotice } from './IngestionRunNotice'
 import { RiskPage } from './RiskPage'
 import { Dashboard, UsersPage, AdminsPage, ClientsPage, TasksPage, AuditPage } from './pages'
 import { AdminInteractionsPage } from './AdminInteractionsPage'
@@ -193,6 +194,8 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
         </main>
       </div>
 
+      {/* An ingestion run an Admin asked for: progress, then the result, on every page */}
+      {!isAgent && <IngestionRunNotice onOpen={() => setView('clients')} />}
     </div>
   )
 }

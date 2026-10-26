@@ -1,4 +1,4 @@
-import { Children, type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { Children, type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useStore } from './store'
 import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Empty, KeyVal, DashCard, ConfirmDialog } from './ui'
 import * as clientApi from './api/clients.js'
@@ -8,6 +8,7 @@ import { COMPLAINT_STATUSES, needsFollowUpTask, nextComplaintStatus } from './in
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
 import { IngestionPage } from './IngestionPage'
+import { ingestionRun } from './api/ingestion-run.js'
 import { AdminTransactionsPage } from './AdminTransactionsPage'
 import { EditClientForm } from './EditClientForm'
 import { ReasonDialog } from './ReasonDialog'
@@ -101,6 +102,15 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
     if (initialClientId || initialJobId) onInitialClientConsumed?.()
   }, [initialClientId, initialJobId, onInitialClientConsumed])
 
+  // The card in the corner of the app was clicked after an ingestion run: show the Ingestion Runs window, from whatever this page was showing.
+  const ingestionRequest = useSyncExternalStore(ingestionRun.subscribe, ingestionRun.getSnapshot).openRequested
+  useEffect(() => {
+    if (!ingestionRequest || !allClients) return
+    setSelected(null); setCreating(false); setOnboarding(null)
+    setShowIngestion(true)
+    ingestionRun.consumeOpen()
+  }, [ingestionRequest, allClients])
+
   if (agent.role !== 'agent' && !allClients) return <Panel title="Clients">
     <Empty label="Your account cannot access this client view." />
   </Panel>
@@ -135,8 +145,8 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
       onRetry={() => setRevision(value => value + 1)} onCreate={() => setChoosing(true)}
       onReview={jobId => setOnboarding({ jobId })}
       onTransactions={() => setShowTransactions(true)} onIngestion={() => setShowIngestion(true)} />
-    {showTransactions && <Modal title="Transactions" onClose={() => setShowTransactions(false)} wide centered viewport><AdminTransactionsPage /></Modal>}
-    {showIngestion && <Modal title="Transaction Ingestion" onClose={() => setShowIngestion(false)} wide centered viewport><IngestionPage /></Modal>}
+    {showTransactions && <Modal title="All Transactions" onClose={() => setShowTransactions(false)} wide centered viewport><AdminTransactionsPage /></Modal>}
+    {showIngestion && <Modal title="Ingestion Runs" onClose={() => setShowIngestion(false)} wide centered viewport><IngestionPage /></Modal>}
   </>
 }
 
@@ -150,7 +160,7 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
   const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
 
   return <div className="enter">
-    <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>↻ Transaction Ingestion</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
+    <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>All Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>Ingestion Runs</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
       {!admin && <OnboardingJobsSection onReview={onReview} />}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
         <div className="w-full max-w-md"><Field label="Search this page"><Input placeholder="name / id / email…" value={query} disabled={loading || !!error} onChange={event => setQuery(event.target.value)} /></Field></div>

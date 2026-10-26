@@ -774,11 +774,12 @@ function createClients(
     }
 
     // Which client owns each account, for transaction ingestion's ownership check. Every existing account is
-    // returned, Closed ones and those of deactivated clients too, and unknown IDs are left out. It is a
+    // returned (with its currency, which transaction-service shows next to amounts), Closed ones and those of deactivated
+    // clients too, and unknown IDs are left out. It is a
     // machine-to-machine check, not a user action, so it is not audited.
     async function lookupAccounts(accountIds) {
         const { rows } = await db.query(
-            `SELECT account_id AS "accountId", client_id AS "clientId", status AS "accountStatus"
+            `SELECT account_id AS "accountId", client_id AS "clientId", status AS "accountStatus", currency
        FROM clients.account WHERE account_id = ANY($1::uuid[])`,
             [accountIds],
         );

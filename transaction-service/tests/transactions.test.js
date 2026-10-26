@@ -4,7 +4,8 @@
  * records the SQL it is given. Checks:
  *   - the list returns the agreed JSON shape, newest first, with the right paging
  *   - every filter reaches the database as a parameter, never inside the SQL text
- *   - amounts stay decimal strings, and there is no currency (the table has none)
+ *   - amounts stay decimal strings; the table has no currency, so the Admin list asks client-service for each
+ *     account's currency once per page (and shows null when it cannot)
  *   - bad input is refused before any query runs
  *   - each successful read writes one Read audit entry, and a refused one writes none
  * The single-transaction handler is checked at the end of the file. No real database, web server
@@ -50,9 +51,11 @@ function fakeDb({ rows = [row], total = rows.length } = {}) {
   };
 }
 
-async function run(db, query = {}) {
+const noCurrencies = { lookup: async () => new Map() };
+
+async function run(db, query = {}, accountCurrency = noCurrencies) {
   const res = { body: undefined, json(b) { this.body = b; return this; } };
-  await createTransactionRoutes({ db }).list({ query, user: { userId: ADMIN } }, res);
+  await createTransactionRoutes({ db, accountCurrency }).list({ query, user: { userId: ADMIN } }, res);
   return res.body;
 }
 
@@ -68,13 +71,39 @@ test('the list has the agreed shape, with only the documented fields', async () 
       date: '2026-10-04T08:30:00.000Z',
       status: 'Completed',
       batchId: row.batch_id,
+      currency: null,
     }],
     page: 1,
     pageSize: 20,
     totalItems: 1,
   });
-  assert.equal(body.items[0].currency, undefined);
   assert.equal(body.items[0].created_at, undefined);
+});
+
+test('each row carries its account\'s currency, from one lookup of the page\'s distinct accounts', async () => {
+  const OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const asked = [];
+  const accountCurrency = { lookup: async (ids) => { asked.push(ids); return new Map([[ACCOUNT, 'SGD'], [OTHER, 'USD']]); } };
+  const rows = [row, { ...row, transaction_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', account_id: OTHER }, { ...row, transaction_id: 'ffffffff-ffff-4fff-8fff-ffffffffffff' }];
+  const body = await run(fakeDb({ rows }), {}, accountCurrency);
+  assert.deepEqual(body.items.map((i) => i.currency), ['SGD', 'USD', 'SGD']);
+  assert.equal(asked.length, 1, 'one lookup for the whole page, never one per row');
+  assert.deepEqual([...new Set(asked[0])].sort(), [ACCOUNT, OTHER].sort());
+});
+
+test('an account the lookup does not know has currency null, and the page is still returned', async () => {
+  const body = await run(fakeDb(), {}, { lookup: async () => new Map([['99999999-9999-4999-8999-999999999999', 'EUR']]) });
+  assert.equal(body.items.length, 1);
+  assert.equal(body.items[0].currency, null);
+  assert.equal(body.items[0].amount, '250.00', 'the amount itself is untouched');
+});
+
+test('an empty page does not ask client-service for anything', async () => {
+  let asked = 0;
+  const accountCurrency = { lookup: async (ids) => { asked += 1; assert.deepEqual(ids, []); return new Map(); } };
+  const body = await run(fakeDb({ rows: [], total: 0 }), {}, accountCurrency);
+  assert.deepEqual(body.items, []);
+  assert.ok(asked <= 1);
 });
 
 test('amounts stay decimal strings, however the driver hands them over', async () => {
@@ -272,6 +301,16 @@ async function runClientList(db, clientAccess, { clientId = CLIENT, query = {}, 
   );
   return res.body;
 }
+
+test('a client\'s own list does not ask for currencies: the page already knows its accounts', async () => {
+  let asked = 0;
+  const accountCurrency = { lookup: async () => { asked += 1; return new Map(); } };
+  const res = { body: undefined, json(b) { this.body = b; return this; } };
+  await createTransactionRoutes({ db: fakeDb(), clientAccess: allow(true), accountCurrency })
+    .clientList({ params: { clientId: CLIENT }, query: {}, user: AGENT }, res);
+  assert.equal(asked, 0);
+  assert.equal(res.body.items[0].currency, undefined);
+});
 
 test('client list pins the path client in the SQL as a parameter, newest first, in one snapshot', async () => {
   const db = fakeDb({ total: 3 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ingestionQuery, mapBatch, mapBatchDetail, mapBatchPage, pageOf } from '../src/api/ingestion-view.js';
+import { ingestionQuery, mapBatch, mapBatchDetail, mapBatchPage, pageOf, triggerErrorMessage, batchesSince, summariseRun } from '../src/api/ingestion-view.js';
 
 const api = {
     batchId: '11111111-1111-4111-8111-111111111111',
@@ -143,4 +143,61 @@ test('a list that fits on one page, an empty list and a missing list are one pag
     assert.deepEqual(pageOf(undefined, 3, 5), { rows: [], page: 1, pages: 1, start: 0, total: 0 });
     assert.equal(pageOf([1, 2, 3, 4, 5], 1, 5).pages, 1, 'exactly 5 rows is still one page');
     assert.equal(pageOf([1, 2, 3, 4, 5, 6], 1, 5).pages, 2, '6 rows is two pages');
+});
+
+test('a failed request for an ingestion run is explained by its status only, never by what the server said', () => {
+    assert.match(triggerErrorMessage({ status: 401, message: 'secret detail' }), /session ended/);
+    assert.match(triggerErrorMessage({ status: 403 }), /do not have permission/);
+    for (const error of [{ status: 503, message: 'SQS arn:aws:sqs:secret' }, { status: 500 }, new Error('network down'), undefined, null]) {
+        const message = triggerErrorMessage(error);
+        assert.equal(message, 'Ingestion could not be started. Try again later.');
+        assert.doesNotMatch(message, /arn:|secret|network/);
+    }
+});
+
+// ---- following a run the Admin just asked for ----
+
+const REQUESTED_AT = Date.parse('2026-10-24T09:00:00Z');
+const adminBatch = (overrides = {}) => ({ batchId: 'b', triggeredBy: 'Admin', status: 'Successful', startedAt: '2026-10-24T09:00:05Z', processed: 39, accepted: 39, rejected: 0, ...overrides });
+
+test('only Admin batches that started at or after the request belong to the run just asked for', () => {
+    const batches = [
+        adminBatch({ batchId: 'after' }),
+        adminBatch({ batchId: 'slightly-before', startedAt: '2026-10-24T08:59:50Z' }), // the clocks may differ by a few seconds
+        adminBatch({ batchId: 'much-earlier', startedAt: '2026-10-24T08:00:00Z' }),
+        adminBatch({ batchId: 'scheduled', triggeredBy: 'Ingestion Scheduler' }),
+        adminBatch({ batchId: 'no-date', startedAt: undefined }),
+    ];
+    assert.deepEqual(batchesSince(batches, REQUESTED_AT).map(b => b.batchId), ['after', 'slightly-before']);
+    assert.deepEqual(batchesSince(undefined, REQUESTED_AT), []);
+});
+
+test('waiting for a run: no batch yet is "waiting", and after the waiting time it says nothing new was saved', () => {
+    assert.deepEqual(summariseRun([]), { text: 'Ingestion queued. Waiting for the run to finish…', tone: 'neutral' });
+    const slow = summariseRun([], { waitedMs: 15000 });
+    assert.match(slow.text, /No new transactions have been saved yet/);
+    assert.match(slow.text, /already been ingested/, 'it explains why nothing may show up');
+    assert.match(slow.text, /stop automatically after 90 seconds/, 'and says when it will end');
+    assert.equal(summariseRun([], { waitedMs: 14000 }).text, 'Ingestion queued. Waiting for the run to finish…');
+    assert.match(summariseRun([adminBatch()], { waitedMs: 60000 }).text, /^Run finished/, 'batches always win over the waiting message');
+    const done = summariseRun([], { timedOut: true });
+    assert.equal(done.tone, 'neutral');
+    assert.match(done.text, /No new batch was saved/);
+    assert.match(done.text, /already ingested/);
+    assert.match(done.text, /check that the ingestion is running/, 'it does not claim the run happened');
+});
+
+test('a finished run is described with its batches, accepted and rejected records, and the worst outcome decides the tone', () => {
+    const clean = summariseRun([adminBatch()]);
+    assert.equal(clean.text, 'Run finished: 1 new batch · 39 records accepted · 0 rejected.');
+    assert.equal(clean.tone, 'signal');
+
+    const rejected = summariseRun([adminBatch({ status: 'Partially Successful', accepted: 27, rejected: 2 }), adminBatch({ accepted: 31 })]);
+    assert.equal(rejected.text, 'Run finished: 2 new batches · 58 records accepted · 2 rejected · 1 partially successful.');
+    assert.equal(rejected.tone, 'amber');
+
+    const failed = summariseRun([adminBatch({ status: 'Failed', accepted: 0, rejected: 0 }), adminBatch({ accepted: 1 })]);
+    assert.match(failed.text, /1 failed/);
+    assert.match(failed.text, /1 record accepted/);
+    assert.equal(failed.tone, 'danger');
 });
