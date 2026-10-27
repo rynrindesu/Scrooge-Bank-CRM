@@ -5,6 +5,7 @@ const {
     uuidParameter,
     clientIdParameter,
     clientStatusParameter,
+    searchParameter,
     pagination,
 } = require("../validation/params");
 const { submissionKey } = require("../middleware/idempotency");
@@ -25,9 +26,16 @@ function createClientsController(service) {
     }
 
     async function listAll(req, res) {
-        const paging = pagination(req.query, ["status"]);
+        const paging = pagination(req.query, ["status", "assignedAgentId", "search"]);
         const status = clientStatusParameter(req.query.status);
-        res.json(await service.listAll(req.user.userId, { ...paging, status }));
+        const assignedAgentId =
+            req.query.assignedAgentId === undefined
+                ? undefined
+                : uuidParameter(req.query.assignedAgentId, "assignedAgentId").toLowerCase();
+        const search = searchParameter(req.query.search);
+        res.json(
+            await service.listAll(req.user.userId, { ...paging, status, assignedAgentId, search }),
+        );
     }
 
     async function get(req, res) {

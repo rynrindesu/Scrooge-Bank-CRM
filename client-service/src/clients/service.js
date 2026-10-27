@@ -158,9 +158,9 @@ function createClients(
     { callService = shared.callService } = {},
 ) {
     // One list query for both views: an Agent's own Active clients, or (no agentId)
-    // every client for Admins, optionally filtered by status. The list and COUNT(*)
-    // share the same filter.
-    async function listClients({ actorId, agentId, status, page, pageSize }) {
+    // every client for Admins, optionally filtered by status, assigned agent and a
+    // name / client ID / email search. The list and COUNT(*) share the same filter.
+    async function listClients({ actorId, agentId, assignedAgentId, status, search, page, pageSize }) {
         return db.withTransaction(async (tx) => {
             const offset = (page - 1) * pageSize;
             const params = [];
@@ -173,8 +173,17 @@ function createClients(
                 filters.push(`assigned_agent_id = ${bind(agentId)}`);
                 // Agents only ever see Active clients.
                 filters.push("status = 'Active'");
-            } else if (status) {
-                filters.push(`status = ${bind(status)}`);
+            } else {
+                if (status) filters.push(`status = ${bind(status)}`);
+                if (assignedAgentId)
+                    filters.push(`assigned_agent_id = ${bind(assignedAgentId)}`);
+            }
+            if (search) {
+                // Escape LIKE wildcards so the search is a plain substring match.
+                const pattern = bind(`%${search.replace(/[\\%_]/g, "\\$&")}%`);
+                filters.push(
+                    `(full_name ILIKE ${pattern} OR client_id::text ILIKE ${pattern} OR email ILIKE ${pattern})`,
+                );
             }
             const where = filters.length
                 ? `WHERE ${filters.join(" AND ")}`
@@ -202,7 +211,14 @@ function createClients(
                 crudAction: "Read",
                 entityId: "clients:list",
                 agentId: actorId,
-                afterValue: { page, pageSize, ...(status && { status }) },
+                // The search text itself is left out: it may be a name or email.
+                afterValue: {
+                    page,
+                    pageSize,
+                    ...(status && { status }),
+                    ...(assignedAgentId && { assignedAgentId }),
+                    ...(search && { search: true }),
+                },
             });
 
             return {
@@ -219,8 +235,8 @@ function createClients(
     }
 
     // Admins see clients across all agents, including Deactivated ones.
-    function listAll(adminId, { status, ...paging }) {
-        return listClients({ actorId: adminId, status, ...paging });
+    function listAll(adminId, { status, assignedAgentId, search, ...paging }) {
+        return listClients({ actorId: adminId, status, assignedAgentId, search, ...paging });
     }
 
     // Agents read only their assigned clients; Admins (no agentId) read any client.

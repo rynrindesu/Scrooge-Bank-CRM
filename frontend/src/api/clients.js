@@ -35,12 +35,15 @@ export function listClientAudit(query = '', { signal } = {}) {
 }
 
 /**
- * Admin: every agent's clients. An empty status means All.
- * @param {{ page?: number, pageSize?: number, status?: string, signal?: AbortSignal }} options
+ * Admin: every agent's clients. An empty status, agent or search means no filter.
+ * search matches name, client ID or email across every page.
+ * @param {{ page?: number, pageSize?: number, status?: string, assignedAgentId?: string, search?: string, signal?: AbortSignal }} options
  */
-export function listAdminClients({ page = 1, pageSize = 20, status = '', signal } = {}) {
+export function listAdminClients({ page = 1, pageSize = 20, status = '', assignedAgentId = '', search = '', signal } = {}) {
     const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
     if (status) query.set('status', status);
+    if (assignedAgentId) query.set('assignedAgentId', assignedAgentId);
+    if (search.trim()) query.set('search', search.trim());
     return authenticatedGet(base, `/api/admin/clients?${query}`, { signal });
 }
 
