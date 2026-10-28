@@ -11,7 +11,7 @@ import { formatAmount, signedAmount, weeklyBuckets, niceCeil, axisLabel } from '
    the table. Clicking a row opens that transaction's details (GET /api/transactions/{id}). */
 
 type Tone = NonNullable<React.ComponentProps<typeof Badge>['tone']>
-type Account = { accountId: string; type: string }
+type Account = { accountId: string; type: string; currency: string }
 type Summary = { days: number; totalDeposits: string; totalWithdrawals: string; netFlow: string; daily: { date: string; deposits: string; withdrawals: string }[] }
 type Row = { transactionId: string; accountId: string; type: string; amount: string; date: string; status: string }
 type Detail = Row & { clientId: string; batchId: string | null; sourceFile: string | null; ingestedAt: string | null }
@@ -86,9 +86,9 @@ function CashFlowChart({ daily }: { daily: Summary['daily'] }) {
   )
 }
 
-export function ClientTransactions({ clientId }: { clientId: string }) {
+export function ClientTransactions({ clientId, initialAccountId = 'all' }: { clientId: string; initialAccountId?: string }) {
   const [accounts, setAccounts] = useState<Account[]>([])
-  const [accountId, setAccountId] = useState('all')
+  const [accountId, setAccountId] = useState(initialAccountId)
   const [type, setType] = useState('all')
   const [status, setStatus] = useState('all')
   const [page, setPage] = useState(1)
@@ -150,12 +150,20 @@ export function ClientTransactions({ clientId }: { clientId: string }) {
   const net = summary?.netFlow ?? '0.00'
   const netTone = net.startsWith('-') ? 'text-danger' : net === '0.00' ? 'text-fg' : 'text-signal'
 
+  // A transaction has no currency of its own: it is the currency of its account, taken from the accounts loaded above.
+  // When the whole view is in one currency it is shown once (header, totals, chart); with mixed currencies each row shows its own.
+  const currencyOf = (id: string) => accounts.find((a) => a.accountId === id)?.currency
+  const currencies = [...new Set(accounts.map((a) => a.currency))]
+  const mixed = accountId === 'all' && currencies.length > 1
+  const scope = accountId !== 'all' ? currencyOf(accountId) : currencies.length === 1 ? currencies[0] : undefined
+  const withScope = (text: string) => (scope ? text.replace(/^([+−-]?)/, `$1${scope} `) : text)
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap gap-3">
         <FilterSelect label="Account" width="w-72" value={accountId} onChange={filter(setAccountId)}>
           <option value="all">All Accounts</option>
-          {accounts.map((a) => <option key={a.accountId} value={a.accountId}>{a.accountId.slice(0, 8)}… · {a.type}</option>)}
+          {accounts.map((a) => <option key={a.accountId} value={a.accountId}>{a.accountId.slice(0, 8)}… · {a.type} · {a.currency}</option>)}
         </FilterSelect>
         <FilterSelect label="Type" width="w-40" value={type} onChange={filter(setType)}>
           <option value="all">All</option><option>Deposit</option><option>Withdrawal</option>
@@ -173,20 +181,18 @@ export function ClientTransactions({ clientId }: { clientId: string }) {
       ) : !summary ? <Empty label="Loading totals…" /> : (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
-            {([['Total Deposits', formatAmount(summary.totalDeposits), 'text-signal'], ['Total Withdrawals', formatAmount(summary.totalWithdrawals), 'text-amber'], ['Net Flow', signedAmount(net), netTone]] as const).map(([label, value, tone]) => (
+            {([['Total Deposits', withScope(formatAmount(summary.totalDeposits)), 'text-signal'], ['Total Withdrawals', withScope(formatAmount(summary.totalWithdrawals)), 'text-amber'], ['Net Flow', withScope(signedAmount(net)), netTone]] as const).map(([label, value, tone]) => (
               <div key={label} className="border border-line-soft px-4 py-3"><div className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">{label} · {summary.days} days</div><div className={`mt-1 font-mono text-lg tnum ${tone}`}>{value}</div></div>
             ))}
           </div>
           <div className="border border-line-soft p-3">
-            <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint mb-2">Cash Flow – Last {summary.days} Days</div>
+            <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint mb-2">Cash Flow – Last {summary.days} Days{scope ? ` · ${scope}` : ''}</div>
             <CashFlowChart daily={summary.daily} />
-          </div>
-          <div className="font-mono text-[10px] text-fg-faint">Totals and chart count Completed transactions only and follow the account filter.</div>
-        </>
+          </div>        </>
       )}
 
       <div>
-        <h4 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim mb-2">Transactions · {list ? list.totalItems : '—'}</h4>
+        <h4 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim mb-2">Transactions</h4>
         {listError ? (
           <div role="alert" className="flex items-center justify-between gap-3 border border-danger/40 bg-danger-dim/40 px-3 py-2">
             <span className="text-[13px] text-fg">{listError}</span>
@@ -196,19 +202,19 @@ export function ClientTransactions({ clientId }: { clientId: string }) {
           : rows.length === 0 ? <Empty label={filtered ? 'No transactions match these filters' : 'No transactions yet'} /> : (
             <div className="overflow-auto max-h-80">
               <table className="w-full border-separate border-spacing-0 text-[12px]" style={{ tableLayout: 'fixed', minWidth: 640 }}>
-                <colgroup><col style={{ width: '24%' }} /><col style={{ width: '15%' }} /><col style={{ width: '17%' }} /><col style={{ width: '14%' }} /><col style={{ width: '14%' }} /><col style={{ width: '16%' }} /></colgroup>
+                <colgroup><col /><col style={{ width: 116 }} /><col /><col style={{ width: 100 }} /><col style={{ width: 130 }} /><col style={{ width: 104 }} /></colgroup>
                 <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">
                   {['Transaction ID', 'Date / Time', 'Account', 'Type', 'Amount', 'Status'].map((label) => (
-                    <th key={label} className="sticky top-0 z-10 bg-panel border-b border-line font-normal px-2 py-2 truncate text-left">{label}</th>
+                    <th key={label} className="sticky top-0 z-10 bg-panel border-b border-line font-normal px-2 py-2 truncate text-left">{label === 'Amount' && scope ? `Amount (${scope})` : label}</th>
                   ))}
                 </tr></thead>
                 <tbody>{rows.map((t) => (
                   <tr key={t.transactionId} onClick={() => setSelectedId(t.transactionId)} className="cursor-pointer hover:bg-panel-2">
                     <td className="border-b border-line-soft overflow-hidden px-2 py-2.5 font-mono text-fg-dim"><span className="block truncate" title={t.transactionId}>{t.transactionId}</span></td>
-                    <td className="border-b border-line-soft truncate whitespace-nowrap px-2 py-2.5 font-mono text-fg-faint">{fmtTime(t.date)}</td>
+                    <td className="border-b border-line-soft whitespace-nowrap px-2 py-2.5 font-mono text-fg-faint">{fmtTime(t.date)}</td>
                     <td className="border-b border-line-soft overflow-hidden px-2 py-2.5 font-mono text-fg-dim"><span className="block truncate" title={t.accountId}>{t.accountId}</span></td>
                     <td className="border-b border-line-soft truncate px-2 py-2.5 text-fg">{t.type}</td>
-                    <td className={`border-b border-line-soft truncate whitespace-nowrap px-2 py-2.5 font-mono tnum ${t.type === 'Deposit' ? 'text-signal' : 'text-fg'}`}>{t.type === 'Deposit' ? '+' : '−'}{formatAmount(t.amount)}</td>
+                    <td className={`border-b border-line-soft truncate whitespace-nowrap px-2 py-2.5 font-mono tnum ${t.type === 'Deposit' ? 'text-signal' : 'text-fg'}`}>{t.type === 'Deposit' ? '+' : '−'}{formatAmount(t.amount)}{mixed && currencyOf(t.accountId) && <span className="ml-1 text-[10px] text-fg-faint">{currencyOf(t.accountId)}</span>}</td>
                     <td className="border-b border-line-soft overflow-hidden whitespace-nowrap px-2 py-2.5"><Badge tone={statusTone(t.status)}>{t.status}</Badge></td>
                   </tr>
                 ))}</tbody>
@@ -226,7 +232,7 @@ export function ClientTransactions({ clientId }: { clientId: string }) {
         )}
       </div>
       {selectedId && (
-        <Modal title={`Transaction Details · ${selectedId}`} onClose={() => setSelectedId(null)} centered>
+        <Modal title="Transaction Details" onClose={() => setSelectedId(null)} centered hideClose>
           {detailFailure ? (
             <div className="space-y-4">
               <div role="alert" className="flex items-center justify-between gap-3 border border-danger/40 bg-danger-dim/40 px-3 py-2">
@@ -235,20 +241,24 @@ export function ClientTransactions({ clientId }: { clientId: string }) {
               </div>
               <div className="flex justify-end"><Button onClick={() => setSelectedId(null)}>Close</Button></div>
             </div>
-          ) : !detail ? <Empty label="Loading transaction…" /> : (
+          ) : !detail ? (
+            <div className="space-y-4">
+              <Empty label="Loading transaction…" />
+              <div className="flex justify-end"><Button onClick={() => setSelectedId(null)}>Close</Button></div>
+            </div>
+          ) : (
             <div className="space-y-4">
               <div className="grid sm:grid-cols-2 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
                 <KeyVal k="Transaction ID" v={detail.transactionId} />
                 <KeyVal k="Status" v={<Badge tone={statusTone(detail.status)}>{detail.status}</Badge>} />
                 <KeyVal k="Date" v={fmtTime(detail.date)} />
                 <KeyVal k="Type" v={detail.type} mono={false} />
-                <KeyVal k="Amount" v={`${detail.type === 'Deposit' ? '+' : '−'}${formatAmount(detail.amount)}`} />
+                <KeyVal k="Amount" v={`${detail.type === 'Deposit' ? '+' : '−'}${currencyOf(detail.accountId) ? `${currencyOf(detail.accountId)} ` : ''}${formatAmount(detail.amount)}`} />
                 <KeyVal k="Account" v={detail.accountId} />
                 <div className="sm:col-span-2"><KeyVal k="Batch ID" v={detail.batchId ?? '—'} /></div>
                 <div className="sm:col-span-2"><KeyVal k="Source File" v={detail.sourceFile ?? '—'} /></div>
                 <div className="sm:col-span-2"><KeyVal k="Ingested At" v={detail.ingestedAt ? fmtTime(detail.ingestedAt) : '—'} /></div>
               </div>
-              <div className="font-mono text-[10px] text-fg-faint">Read-only · ingested from the core-banking system</div>
               <div className="flex justify-end"><Button onClick={() => setSelectedId(null)}>Close</Button></div>
             </div>
           )}

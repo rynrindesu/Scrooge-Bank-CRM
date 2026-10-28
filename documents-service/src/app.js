@@ -12,9 +12,11 @@ const v = require('./validation');
  *
  * Options are for tests only: `verifier` replaces the Cognito token check,
  * `checkActive` replaces the user-service "is this user Active?" lookup and
- * `jobs` replaces the database and S3 layer.
+ * `jobs` replaces the database and S3 layer, and `getPool` the audit trail's pool.
  */
-function createApp({ verifier, checkActive, jobs = createJobs({ storage: createStorage() }) } = {}) {
+function createApp({
+  verifier, checkActive, jobs = createJobs({ storage: createStorage() }), getPool = () => shared.getPool(),
+} = {}) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -40,11 +42,17 @@ function createApp({ verifier, checkActive, jobs = createJobs({ storage: createS
     res.json(await jobs.list(req.user, v.listJobsQuery(req.query))));
   app.get('/api/onboarding/jobs/:jobId', shared.requireRole('Agent', 'Admin'), async (req, res) =>
     res.json(await jobs.get(req.user, v.uuid(req.params.jobId, 'jobId'))));
+  // The uploaded ID, shown beside the review form (short-lived S3 link).
+  // ?side=back shows the back of an NRIC, when one was uploaded.
+  app.get('/api/onboarding/jobs/:jobId/document', shared.requireRole('Agent', 'Admin'), async (req, res) =>
+    res.json(await jobs.document(req.user, v.uuid(req.params.jobId, 'jobId'), v.documentQuery(req.query))));
   // IDT-96/97: review submit creates the client through client-service (Path 2).
   app.post('/api/onboarding/jobs/:jobId/confirm', shared.requireRole('Agent'), async (req, res) =>
     res.json(await jobs.confirm(req.user, v.uuid(req.params.jobId, 'jobId'), v.confirmJobInput(req.body))));
   app.put('/api/onboarding/jobs/:jobId/discard', shared.requireRole('Agent'), async (req, res) =>
     res.json(await jobs.discard(req.user, v.uuid(req.params.jobId, 'jobId'), v.discardJobInput(req.body))));
+  // IDT-125: this service's audit trail, for the Admin Audit page.
+  app.get('/api/onboarding/audit-logs', shared.requireRole('Admin'), shared.listAuditLogs({ getPool }));
 
   app.use(shared.notFoundHandler());
   app.use(shared.errorHandler());

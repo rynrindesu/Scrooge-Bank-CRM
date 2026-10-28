@@ -38,7 +38,7 @@ const COLUMNS = [
   { key: 'client', label: 'Client', width: 110 },
   { key: 'account', label: 'Account', width: 110 },
   { key: 'type', label: 'Type', width: 100 },
-  { key: 'amount', label: 'Amount', width: 110 },
+  { key: 'amount', label: 'Amount', width: 130 },
   { key: 'status', label: 'Status', width: 115 },
 ] as const
 const MIN_COLUMN_WIDTH = 60
@@ -164,7 +164,7 @@ export function AdminTransactionsPage() {
                     <td className="border-b border-line-soft overflow-hidden px-2 py-2.5 font-mono text-fg-dim"><CopyId id={t.clientId} /></td>
                     <td className="border-b border-line-soft overflow-hidden px-2 py-2.5 font-mono text-fg-dim"><CopyId id={t.accountId} /></td>
                     <td className="border-b border-line-soft truncate px-2 py-2.5 text-fg">{t.type}</td>
-                    <td className={`border-b border-line-soft truncate whitespace-nowrap px-2 py-2.5 text-left font-mono tnum ${t.type === 'Deposit' ? 'text-signal' : 'text-fg'}`}>{t.type === 'Deposit' ? '+' : '−'}{formatAmount(t.amount)}</td>
+                    <td className={`border-b border-line-soft truncate whitespace-nowrap px-2 py-2.5 text-left font-mono tnum ${t.type === 'Deposit' ? 'text-signal' : 'text-fg'}`}>{t.type === 'Deposit' ? '+' : '−'}{formatAmount(t.amount)}{t.currency && <span className="ml-1 text-[10px] text-fg-faint">{t.currency}</span>}</td>
                     <td className="border-b border-line-soft overflow-hidden whitespace-nowrap px-2 py-2.5"><Badge tone={statusTone(t.status)}>{t.status}</Badge></td>
                   </tr>
                 ))}</tbody>

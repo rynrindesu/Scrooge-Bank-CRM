@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal, ConfirmDialog } from './ui'
 import { fmtTime } from './store'
-import { listIngestionBatches, getIngestionBatch } from './api/ingestion.js'
-import { pageOf } from './api/ingestion-view.js'
+import { listIngestionBatches, getIngestionBatch, triggerIngestion } from './api/ingestion.js'
+import { pageOf, triggerErrorMessage } from './api/ingestion-view.js'
+import { ingestionRun } from './api/ingestion-run.js'
 
-/* The Ingestion screen, opened from the "Transaction Ingestion" button on the Admin's Clients page.
+/* The Ingestion screen, opened from the "Ingestion Runs" button on the Admin's Clients page.
    It lives in its own file, like ClientsPage.tsx, so ClientsPage can use it without importing pages.tsx
    (pages.tsx re-exports ClientsPage, which would make a circular import). */
 
@@ -23,6 +24,12 @@ function FilterSelect({ label, width, value, onChange, children }: { label: stri
 const ingestionTone = (s: string): Tone => (s === 'Successful' ? 'signal' : s === 'Failed' ? 'danger' : 'amber')
 const INGESTION_PAGE_SIZE = 20
 const REJECTIONS_PER_PAGE = 5 // rows of the rejection table shown at once in the batch detail window
+const runTone: Record<string, string> = {
+  signal: 'border-signal/40 bg-panel-2 text-fg',
+  amber: 'border-amber/40 bg-panel-2 text-fg',
+  danger: 'border-danger/40 bg-danger-dim/40 text-fg',
+  neutral: 'border-line bg-panel-2 text-fg-dim',
+}
 const ingestionError = (error: any) =>
   error?.status === 401 ? 'Your session ended. Sign in again to view the ingestion history.'
     : error?.status === 403 ? 'You do not have permission to view the ingestion history.'
@@ -43,6 +50,20 @@ export function IngestionPage() {
   const [detail, setDetail] = useState<any>(null)
   const [detailError, setDetailError] = useState('')
   const [rejectionPage, setRejectionPage] = useState(1)
+  const [confirmingRun, setConfirmingRun] = useState(false)
+  const [startingRun, setStartingRun] = useState(false)
+  const [runError, setRunError] = useState('')
+  // The run being followed lives outside this window (see api/ingestion-run.js), so closing the window does not lose it.
+  const run = useSyncExternalStore(ingestionRun.subscribe, ingestionRun.getSnapshot)
+  const watching = run.phase === 'watching'
+  // While this window is open and this browser tab is in front, the Admin sees the run here, so the card in the corner stays
+  // hidden. In a background tab the card still appears, so a finished run is not missed.
+  useEffect(() => {
+    const update = () => ingestionRun.setViewing(!document.hidden)
+    update()
+    document.addEventListener('visibilitychange', update)
+    return () => { document.removeEventListener('visibilitychange', update); ingestionRun.setViewing(false) }
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -74,6 +95,26 @@ export function IngestionPage() {
     return () => controller.abort()
   }, [selectedId])
 
+  // Asks for the same ingestion run the daily schedule does. The answer only says "queued", so the result is followed in the history.
+  const startRun = async () => {
+    setConfirmingRun(false)
+    setStartingRun(true)
+    setRunError('')
+    ingestionRun.reset()
+    const requestedAt = Date.now()
+    try {
+      await triggerIngestion()
+      ingestionRun.start(requestedAt)
+    } catch (error: any) {
+      setRunError(triggerErrorMessage(error))
+    } finally {
+      setStartingRun(false)
+    }
+  }
+
+  // New batches, or the end of the run, change what the table and the latest run should show.
+  useEffect(() => { if (run.version > 0) setReload((n) => n + 1) }, [run.batches, run.phase])
+
   const filter = (set: (value: string) => void) => (value: string) => { set(value); setPage(1) }
   const filtered = status !== 'all' || from !== '' || to !== ''
   const batches = list?.items ?? []
@@ -84,7 +125,20 @@ export function IngestionPage() {
 
   return (
     <div className="enter space-y-4">
-      <Panel title="Ingestion Status">
+      <Panel title="Ingestion Status" right={
+        <Button size="sm" variant="primary" disabled={startingRun || watching} onClick={() => setConfirmingRun(true)}>
+          {startingRun ? 'Starting…' : watching ? 'Run in progress…' : 'Run ingestion now'}
+        </Button>
+      }>
+        {runError && (
+          <div role="alert" className="mx-5 mt-3 border border-danger/40 bg-danger-dim/40 px-3 py-2 text-[13px] text-fg">{runError}</div>
+        )}
+        {run.phase !== 'idle' && (
+          <div role="status" className={`mx-5 mt-3 flex items-start justify-between gap-3 border px-3 py-2 text-[13px] ${runTone[run.tone] ?? runTone.neutral}`}>
+            <span>{watching && <span aria-hidden="true" className="mr-2 inline-block h-1.5 w-1.5 animate-pulse bg-signal" />}{run.text}</span>
+            {!watching && <button onClick={() => ingestionRun.reset()} className="shrink-0 font-mono text-[11px] text-fg-faint hover:text-fg cursor-pointer" aria-label="Dismiss">✕</button>}
+          </div>
+        )}
         <div className="px-5 py-2">
           <KeyVal k="Latest Run" v={latest ? <span className="flex items-center gap-2"><Badge tone={ingestionTone(latest.status)}>{latest.status}</Badge><span className="text-fg-dim">{fmtTime(latest.completedAt)}</span></span> : '—'} />
         </div>
@@ -135,6 +189,12 @@ export function IngestionPage() {
           </div>
         )}
       </Panel>
+
+      {confirmingRun && (
+        <ConfirmDialog title="Run ingestion now" confirmLabel="Run ingestion"
+          message={<>This starts the same ingestion run as the daily schedule. New files and files that failed before are loaded, and files that were already ingested are skipped. This screen follows the run and shows its result.</>}
+          onConfirm={startRun} onClose={() => setConfirmingRun(false)} />
+      )}
 
       {selectedId && (
         <Modal title={`Ingestion Batch · ${selectedId}`} onClose={() => setSelectedId(null)} wide centered viewport>

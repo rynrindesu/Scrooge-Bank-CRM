@@ -207,6 +207,8 @@ Sign-in, callbacks, session handling, the dedicated Admin/Agent Management pages
 
 ## Authorized audit viewing
 
+`GET /api/users/audit-actors?ids=<comma-separated UUIDs>` resolves up to 100 actor IDs for the Audit Trail. It uses the same Admin/Root Admin authorization as audit reads and returns only `{items: [{userId, name, role}]}` across management scopes, including disabled users.
+
 `GET /api/users/audit-logs` uses the shared `listAuditLogs()` handler after `requireRole('Admin')`, before `/api/users/:userId`. It is protected by the same token, active-status and revocation checks as user management. Admin and Root Admin have identical visibility across the current service's audit rows. Agents and service tokens receive 403; missing tokens receive 401. The endpoint is not added to `serviceRoutes`. The legacy `/api/user-audit` route and its service-specific handler have been removed. There are no audit update/delete routes.
 
 Optional query parameters: `page` (default 1), `pageSize` (1–100; default 20), `crudAction` (Create/Read/Update/Delete), `agentId`, `entityId` (exact strings up to 255 characters, including system identifiers), `attributeName` (exact match), `from` and `to` (inclusive UTC timestamps), and `includeAuditReads` (`true` or `false`; default false). Combined filters use AND. Invalid inputs return field-specific 400 `VALIDATION_FAILED` errors. Rows are sorted by `date_time DESC, log_id DESC`. Responses contain `items`, `page`, `pageSize` and `totalItems` across all matching rows. New matching entries can shift records between pages.

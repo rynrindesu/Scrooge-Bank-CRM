@@ -52,13 +52,28 @@ function manualFields(value) {
   return out;
 }
 
-/** POST /api/onboarding/jobs body: { docType, manualFields }. */
+/**
+ * POST /api/onboarding/jobs body: { docType, manualFields, includeBack? }.
+ * includeBack (NRIC only) asks for a second upload URL for the back of the card,
+ * whose address extraction reads too.
+ */
 function createJobInput(body) {
   if (!isObject(body)) invalid('body', 'must be a JSON object');
   for (const key of Object.keys(body))
-    if (!['docType', 'manualFields'].includes(key)) invalid(key, 'is not supported');
+    if (!['docType', 'manualFields', 'includeBack'].includes(key)) invalid(key, 'is not supported');
   if (!DOC_TYPES.includes(body.docType)) invalid('docType', `must be one of ${DOC_TYPES.join(', ')}`);
-  return { docType: body.docType, manualFields: manualFields(body.manualFields) };
+  const includeBack = body.includeBack ?? false;
+  if (typeof includeBack !== 'boolean') invalid('includeBack', 'must be true or false');
+  if (includeBack && body.docType !== 'NRIC') invalid('includeBack', 'only an NRIC has a back to upload');
+  return { docType: body.docType, manualFields: manualFields(body.manualFields), includeBack };
+}
+
+/** GET /api/onboarding/jobs/{jobId}/document query: ?side=front|back (default front). */
+function documentQuery(query) {
+  for (const key of Object.keys(query)) if (key !== 'side') invalid(key, 'is not supported');
+  const side = query.side ?? 'front';
+  if (!['front', 'back'].includes(side)) invalid('side', 'must be front or back');
+  return { side };
 }
 
 /**
@@ -128,5 +143,5 @@ function listJobsQuery(query) {
 
 module.exports = {
   DOC_TYPES, STATUSES, MANUAL_FIELDS, CONFIRM_FIELDS, invalid, uuid,
-  createJobInput, listJobsQuery, confirmJobInput, discardJobInput,
+  createJobInput, documentQuery, listJobsQuery, confirmJobInput, discardJobInput,
 };

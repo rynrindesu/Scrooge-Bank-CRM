@@ -54,6 +54,25 @@ function createUsers(db, { notifyJob = async () => {} } = {}) {
   }
   return {
     row, current, queueCreate, notifyJob,
+    async auditActors(actor, filters) {
+      if (actor.role !== 'Admin') throw new AppError('FORBIDDEN');
+      v.object(filters, ['ids']);
+      const ids = v.text(filters.ids, 'ids', 3699).split(',');
+      if (ids.length > 100) v.invalid('ids', 'must contain at most 100 UUIDs');
+      const uniqueIds = [...new Set(ids.map(id => v.uuid(id, 'ids').toLowerCase()))];
+      // Audit readers can identify actors across management scopes, but receive
+      // only display metadata. Disabled users remain identifiable in old records.
+      return db.withTransaction(async tx => {
+        const { rows } = await tx.query(`SELECT user_id, first_name, last_name, role, is_root_admin
+          FROM "user" WHERE user_id = ANY($1::uuid[])`, [uniqueIds]);
+        const items = rows.map(user => ({ userId: user.user_id,
+          name: `${user.first_name} ${user.last_name}`.trim(),
+          role: user.is_root_admin ? 'Root Admin' : user.role }));
+        await db.writeAudit(tx, { crudAction: 'Read', entityId: 'audit_log', agentId: actor.userId,
+          afterValue: { resource: 'audit_actors', actorIds: uniqueIds, resultCount: items.length } });
+        return { items };
+      });
+    },
     async get(actor, id) {
       return db.withTransaction(async tx => {
         const target = await row(tx,id);

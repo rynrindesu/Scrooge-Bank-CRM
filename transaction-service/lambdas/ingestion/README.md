@@ -248,3 +248,19 @@ The `audit_log` table already comes from `infrastructure/sql/setup-schemas.sql`.
 
 - The SFTP server's identity is not verified (the secret has no host key).
 - Not yet tried against real AWS (S3 with KMS, Aurora over TLS).
+
+## Trying the Admin "Run ingestion now" button locally
+
+In AWS the queue is connected to the Lambda, so a message from the button starts a run by itself. A local queue has nothing
+attached, so the message would just wait. `npm run worker:local --workspace @crm/ingestion` plays that part on your computer:
+it watches the local queue, runs the real handler for each message (through `scripts/invoke-local.js`), and then deletes the
+message, retries it, or drops it after 3 failed tries, as SQS would.
+
+1. Start a local SQS-compatible queue and point transaction-service at it (`INGESTION_QUEUE_URL` and `AWS_ENDPOINT_URL_SQS`
+   in `transaction-service/.env`, see its `.env.example`). The worker reads those two settings from that file.
+2. Make sure the local database, S3 (MinIO) and mock SFTP are up, as for `invoke:local`.
+3. Run `npm run worker:local --workspace @crm/ingestion` and leave it running.
+4. Click **Run ingestion now** on the Ingestion Runs screen. A few seconds later the run shows in the history with
+   **Triggered By: Admin**, if there was a new or failed file to load. Otherwise every file is skipped and no batch is saved.
+
+The worker refuses any queue that is not on this computer, so it can never pick up a message from the real queue.

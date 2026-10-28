@@ -10,11 +10,18 @@ const shared = require('@crm/shared');
  * (Cognito token verification, and the user-service status check via USER_SERVICE_URL, or
  * AUTH_SKIP_ACTIVE_CHECK=true for local development).
  */
-function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
+function createApp({ db = shared, verifier, checkActive, clientAccess, accountCurrency, ingestionQueue } = {}) {
   const { createIngestionBatchRoutes } = require('./routes/ingestion-batches');
   const batches = createIngestionBatchRoutes({ db });
   const { createTransactionRoutes } = require('./routes/transactions');
-  const transactions = createTransactionRoutes({ db, ...(clientAccess && { clientAccess }) });
+  const transactions = createTransactionRoutes({ db, ...(clientAccess && { clientAccess }), ...(accountCurrency && { accountCurrency }) });
+  const { createAccountSummaryRoutes } = require('./routes/account-summaries');
+  const accountSummaries = createAccountSummaryRoutes({ db });
+  const { createIngestionTriggerRoutes } = require('./routes/ingestion-trigger');
+  const { createIngestionQueue } = require('./lib/ingestion-queue');
+  const ingestion = createIngestionTriggerRoutes({ db, queue: ingestionQueue || createIngestionQueue() });
+  const { createSignalRoutes } = require('./routes/signals');
+  const signals = createSignalRoutes({ db });
   // A signed-in Agent or an internal service. Admins have no per-client access, so they are refused.
   const agentOrService = (req, res, next) => {
     if (req.caller && req.caller.type === 'service') return next();
@@ -27,8 +34,13 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   app.get('/health', shared.health());
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
-    // Routes that accept service tokens: the client snapshot reads a client's transactions.
-    serviceRoutes: [{ method: 'GET', path: '/api/clients/:clientId/transactions' }],
+    // Routes that accept service tokens: the client snapshot reads a client's transactions, and
+    // client-service asks for account totals to work out balances.
+    serviceRoutes: [
+      { method: 'GET', path: '/api/clients/:clientId/transactions' },
+      { method: 'POST', path: '/api/transactions/account-summaries' },
+      { method: 'POST', path: '/api/transactions/signals' },
+    ],
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive }),
   }));
@@ -40,7 +52,10 @@ function createApp({ db = shared, verifier, checkActive, clientAccess } = {}) {
   app.get('/api/clients/:clientId/transactions', agentOrService, shared.asyncHandler(transactions.clientList));
   app.get('/api/clients/:clientId/transactions/summary', shared.requireRole('Agent'), shared.asyncHandler(transactions.summary));
   app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent'), shared.asyncHandler(transactions.accountList));
+  app.post('/api/transactions/signals', shared.requireService(), shared.asyncHandler(signals.signals));
   app.get('/api/transactions/:transactionId', shared.requireRole('Agent'), shared.asyncHandler(transactions.detail));
+  app.post('/api/transactions/ingest', shared.requireRole('Admin'), shared.asyncHandler(ingestion.trigger));
+  app.post('/api/transactions/account-summaries', shared.requireService(), shared.asyncHandler(accountSummaries.summarise));
 
   app.use(shared.notFoundHandler());
   app.use(shared.errorHandler());

@@ -15,6 +15,7 @@
 const { parseListQuery } = require('../lib/pagination');
 const { AppError } = require('@crm/shared');
 const { transactionItem, transactionDetail } = require('../lib/mappers');
+const { createAccountCurrency } = require('../lib/account-currency');
 const { createClientAccess } = require('../lib/client-access');
 const { singaporeWindow, buildSummary } = require('../lib/summary');
 
@@ -29,15 +30,16 @@ const COLUMNS = 'transaction_id, client_id, account_id, transaction_type, amount
 
 /**
  * @param {{ db: { query: Function, withTransaction: Function, writeAudit: Function },
- *           clientAccess?: { canViewClient: Function }, now?: () => Date }} deps  `now` is for tests
+ *           clientAccess?: { canViewClient: Function }, accountCurrency?: { lookup: Function },
+ *           now?: () => Date }} deps  `now` is for tests
  */
-function createTransactionRoutes({ db, clientAccess = createClientAccess(), now = () => new Date() }) {
+function createTransactionRoutes({ db, clientAccess = createClientAccess(), accountCurrency = createAccountCurrency(), now = () => new Date() }) {
   /**
    * Runs one list query. `uuids` are the filters the caller may send; `fixed` pins a filter that
    * came from the path (the client), so it can never be overridden from the query string.
    * Records one Read audit entry for the whole read in the same snapshot.
    */
-  async function runList(req, res, { uuids, fixed = {}, audit }) {
+  async function runList(req, res, { uuids, fixed = {}, audit, withCurrency = false }) {
     const { page, pageSize, offset, filters: supplied, from, to } = parseListQuery(req.query, {
       enums: { status: STATUSES, transactionType: TYPES },
       uuids,
@@ -74,14 +76,22 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), now 
       return { total: count.rows[0].count, rows: pageRows.rows };
     });
 
-    res.json({ items: rows.map(transactionItem), page, pageSize, totalItems: total });
+    let items = rows.map(transactionItem);
+    if (withCurrency) {
+      // One call to client-service for the page's accounts, after the read has finished. A page with no
+      // currencies (client-service unavailable) is still returned, with currency null.
+      const currencies = await accountCurrency.lookup(items.map((item) => item.accountId));
+      items = items.map((item) => ({ ...item, currency: currencies.get(item.accountId) ?? null }));
+    }
+    res.json({ items, page, pageSize, totalItems: total });
   }
 
-  /** All clients' transactions, for Admins. */
+  /** All clients' transactions, for Admins. Each row also carries its account's currency. */
   async function list(req, res) {
     await runList(req, res, {
       uuids: ['clientId', 'accountId'],
       audit: { entityId: 'transactions:list', agentId: req.user.userId },
+      withCurrency: true,
     });
   }
 

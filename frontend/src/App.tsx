@@ -2,7 +2,10 @@ import { useState, useEffect, useCallback } from 'react'
 import { StoreProvider, useStore } from './store'
 import { Button } from './ui'
 import { MyProfilePage } from './MyProfilePage.jsx'
-import { Dashboard, UsersPage, AdminsPage, ClientsPage, RiskPage, TasksPage, AuditPage, RiskAnalysisIndicator, RiskAnalysisNotification } from './pages'
+import { IngestionRunNotice } from './IngestionRunNotice'
+import { RiskPage } from './RiskPage'
+import { Dashboard, UsersPage, AdminsPage, ClientsPage, TasksPage, AuditPage } from './pages'
+import { AdminInteractionsPage } from './AdminInteractionsPage'
 
 function useTheme() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -18,7 +21,7 @@ function useTheme() {
   return { theme, toggle }
 }
 
-type View = 'dashboard' | 'clients' | 'risk' | 'tasks' | 'users' | 'admins' | 'audit' | 'profile'
+type View = 'dashboard' | 'clients' | 'risk' | 'tasks' | 'users' | 'admins' | 'interactions' | 'audit' | 'profile'
 
 function getClientRouteId() {
   const match = window.location.pathname.match(/^\/clients\/([^/]+)$/)
@@ -32,6 +35,7 @@ const NAV: { id: View; label: string; code: string; roles: ('root_admin' | 'admi
   { id: 'tasks', label: 'Tasks', code: '05', roles: ['agent'] },
   { id: 'users', label: 'Agent Management', code: '01', roles: ['root_admin', 'admin'] },
   { id: 'admins', label: 'Admin Management', code: '03', roles: ['root_admin'] },
+  { id: 'interactions', label: 'Interactions', code: '07', roles: ['root_admin', 'admin'] },
   { id: 'audit', label: 'Audit Trail', code: '★', roles: ['root_admin', 'admin'] }, // admin-only; agent actions still log to the shared trail
   { id: 'profile', label: 'My Profile', code: '06', roles: ['root_admin', 'admin', 'agent'] },
 ]
@@ -184,14 +188,14 @@ function Console({ theme, toggle }: { theme: 'dark' | 'light'; toggle: () => voi
           {view === 'tasks' && <TasksPage initialSource={taskSourceTarget} onInitialSourceConsumed={() => setTaskSourceTarget(null)} onViewInteraction={(clientId, interactionId) => { setClientTarget({ clientId, from: 'tasks', interactionId }); setView('clients') }} onViewChurnRisk={(clientId) => { setRiskFocusTarget(clientId); setView('risk') }} />}
           {view === 'users' && <UsersPage />}
           {view === 'admins' && <AdminsPage />}
+          {view === 'interactions' && !isAgent && <AdminInteractionsPage />}
           {view === 'audit' && !isAgent && <AuditPage />}
           {view === 'profile' && <MyProfilePage />}
         </main>
       </div>
 
-      {/* Background churn-risk analysis: progress on every page, then a non-blocking completion notice */}
-      <RiskAnalysisIndicator />
-      <RiskAnalysisNotification onViewResults={() => setView('risk')} onViewTasks={() => { setTaskSourceTarget('system'); setView('tasks') }} />
+      {/* An ingestion run an Admin asked for: progress, then the result, on every page */}
+      {!isAgent && <IngestionRunNotice onOpen={() => setView('clients')} />}
     </div>
   )
 }
