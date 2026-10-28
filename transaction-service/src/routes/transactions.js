@@ -100,7 +100,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
    * - An Agent must be the client's assigned Agent (checked with client-service before any read).
    * - An internal service (the interaction-service snapshot) has already checked that, so the
    *   check is skipped, and the read is audited under the service's client ID.
-   * The role gate is applied where the route is registered (Agent or service, never Admin).
+   * The role gate is applied where the route is registered (Agent, Admin or service).
    */
   async function clientList(req, res) {
     const { clientId } = req.params;

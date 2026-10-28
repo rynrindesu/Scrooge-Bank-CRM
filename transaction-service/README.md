@@ -13,11 +13,11 @@ Feature routes are added one at a time.
 | GET | `/health` | public | Health check |
 | GET | `/api/admin/ingestion-batches?status=&from=&to=&page=&pageSize=` | Admin | Ingestion batch history (one batch = one ingested file), newest first |
 | GET | `/api/admin/ingestion-batches/{batchId}` | Admin | One batch with its checksum and per-record rejection reasons |
-| GET | `/api/transactions/{transactionId}` | Agent (client assigned to them) | One transaction, with its ingestion source file and ingestion time |
+| GET | `/api/transactions/{transactionId}` | Agent (client assigned to them), or Admin | One transaction, with its ingestion source file and ingestion time |
 | GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date. Each row also has `currency`, the currency of its account: one call to client-service per page (`POST /api/accounts/lookup`), `null` if client-service cannot answer. Other transaction endpoints do not return it, since a client's page already has its accounts |
 | GET | `/api/accounts/{accountId}/transactions?status=&transactionType=&from=&to=&page=&pageSize=` | Agent (client assigned to them) | One account's transactions, newest first by transaction date |
-| GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), or an internal service | One client's transactions across all their accounts, newest first by transaction date |
-| GET | `/api/clients/{clientId}/transactions/summary?days=&accountId=` | Agent (client assigned to them) | One client's money in and out over the last `days` Singapore days (default 30, at most 90): `totalDeposits`, `totalWithdrawals`, `netFlow` and a `daily` list with every day of the window. Completed transactions only. Service tokens are refused |
+| GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), Admin, or an internal service | One client's transactions across all their accounts, newest first by transaction date |
+| GET | `/api/clients/{clientId}/transactions/summary?days=&accountId=` | Agent (client assigned to them), or Admin | One client's money in and out over the last `days` Singapore days (default 30, at most 90): `totalDeposits`, `totalWithdrawals`, `netFlow` and a `daily` list with every day of the window. Completed transactions only. Service tokens are refused |
 | POST | `/api/transactions/account-summaries` | Service token only (client-service) | Body `{ "accountIds": [...] }` (1 to 100 UUIDs). Per account, the totals client-service needs to work out a balance: `netFlow` (Completed deposits minus Completed withdrawals, 2 decimals), `pendingCount` and `lastTransactionDate`, plus `asOf` (the end of the Singapore day of the newest Successful or PartiallySuccessful file). Accounts with no transactions are left out. No audit entry: only totals leave this service |
 | POST | `/api/transactions/ingest` | Admin | Manually re-trigger ingestion (recovery). Puts the same message the daily schedule sends on the ingestion queue, with `triggeredBy: "Admin"` and the Admin's user ID as `requestedBy`, and answers `202 { "status": "queued", "requestId": "..." }`. The Lambda does the work exactly as for a scheduled run: files already ingested are skipped, failed ones are retried, and the batch is recorded as `Admin`. Needs `INGESTION_QUEUE_URL`. The request is audited |
 
@@ -26,7 +26,7 @@ Each successful read writes a `Read` entry to the audit log (who looked, and the
 
 Two routes accept service tokens. `/api/clients/{clientId}/transactions` is read by the
 interaction-service client snapshot: a service caller skips the assigned-Agent check, because the
-caller has already made it, and its read is audited under the service's client ID. Admins are refused.
+caller has already made it, and its read is audited under the service's client ID. Admins may read any client's transactions on the three client routes above (their read is audited under their user ID)
 `/api/transactions/account-summaries` is for service tokens only (client-service): user tokens get 403.
 
 List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults to 20 (max 100).
