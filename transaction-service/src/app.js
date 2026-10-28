@@ -48,6 +48,8 @@ function createApp({ db = shared, verifier, checkActive, clientAccess, accountCu
   // Feature routes are registered here, each wrapped in shared.asyncHandler().
   app.get('/api/admin/ingestion-batches', shared.requireRole('Admin'), shared.asyncHandler(batches.list));
   app.get('/api/admin/ingestion-batches/:batchId', shared.requireRole('Admin'), shared.asyncHandler(batches.detail));
+  app.get('/api/admin/transactions/audit-logs', shared.requireRole('Admin'),
+    shared.listAuditLogs({ getPool: () => db.getPool() }));
   app.get('/api/admin/transactions', shared.requireRole('Admin'), shared.asyncHandler(transactions.list));
   app.get('/api/clients/:clientId/transactions', userOrService, shared.asyncHandler(transactions.clientList));
   app.get('/api/clients/:clientId/transactions/summary', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.summary));
