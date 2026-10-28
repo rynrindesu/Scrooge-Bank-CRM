@@ -234,10 +234,27 @@ test("the audit entry is a Create of the batch with the documented afterValue", 
             startTime: START.toISOString(),
             endTime: END.toISOString(),
             errorMessage: null,
+            rejections: [rejection(4)],
+            rejectionsTruncated: false,
         },
         agentId: SYSTEM_AGENT,
     });
     assert.equal(SYSTEM_AGENT, "system:ingestion");
+});
+
+test("the audit entry lists why records were rejected, and caps the list at 50 with a flag", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => rejection(i + 1));
+    const db = fakeDatabase();
+    await save(db, { summary: buildBatchSummary(result([record(1)], many)), records: [record(1)] });
+    const { recordsRejected, rejections, rejectionsTruncated } = db.state.audits[0].afterValue;
+    assert.equal(recordsRejected, 60, "the count stays exact");
+    assert.deepEqual(rejections, many.slice(0, 50));
+    assert.equal(rejectionsTruncated, true);
+    assert.equal(JSON.parse(db.state.statements[0].params[7]).length, 60, "the batch row keeps every rejection");
+
+    const few = fakeDatabase();
+    await save(few, { summary: buildBatchSummary(result([record(1)], many.slice(0, 50))), records: [record(1)] });
+    assert.equal(few.state.audits[0].afterValue.rejectionsTruncated, false, "exactly 50 is not truncated");
 });
 
 test("the audit actor is the requester when there is one, otherwise system:ingestion", async () => {
@@ -269,6 +286,8 @@ test("a Failed batch is saved the same way, and audited too", async () => {
         startTime: START.toISOString(),
         endTime: END.toISOString(),
         errorMessage: "The account lookup request failed",
+        rejections: [],
+        rejectionsTruncated: false,
     });
     assert.equal(db.state.committed, true);
 });

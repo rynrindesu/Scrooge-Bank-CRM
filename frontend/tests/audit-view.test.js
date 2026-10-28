@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {auditQuery,auditSummary,auditOutcome,parsedValue,displayValue} from '../src/api/audit-view.js';
+import {auditQuery,auditSummary,auditOutcome,ingestionTarget,ingestionDetails,transactionReadTarget,parsedValue,displayValue} from '../src/api/audit-view.js';
 test('authentication outcomes remain distinct from CRUD Create and unknown outcomes',()=>{
     const entry={crudAction:'Create',afterValue:JSON.stringify({event:'COGNITO_AUTH_EVENT',operation:'Mfa_POST',result:'Observed'})};
     assert.equal(auditSummary(entry),'Mfa_POST');assert.equal(auditOutcome(entry),'Outcome unconfirmed');
@@ -54,4 +54,69 @@ test('recorded values preserve plain text and JSON without fabricating missing v
     assert.equal(displayValue(parsedValue('<script>example</script>')),'<script>example</script>');
     assert.equal(displayValue(parsedValue('false')),'false');
     assert.equal(displayValue(parsedValue('{"event":"LOGIN"}')),'{\n  "event": "LOGIN"\n}');
+});
+
+const batch=(over={})=>({crudAction:'Create',service:'transactions',entityId:'b1',afterValue:JSON.stringify({sourceFile:'raw/a.csv',status:'Successful',recordsProcessed:4,recordsAccepted:4,recordsRejected:0,errorMessage:null,rejections:[],rejectionsTruncated:false,...over})});
+test('transaction-service ingestion batches say how the run went, in the list',()=>{
+    assert.equal(auditSummary(batch()),'Ingestion successful: 4 of 4 accepted');
+    assert.equal(auditOutcome(batch()),null,'the summary already says it');
+    assert.equal(ingestionTarget(batch()),'Ingestion batch');
+    const partial=batch({status:'PartiallySuccessful',recordsAccepted:2,recordsRejected:2});
+    assert.equal(auditSummary(partial),'Ingestion partially successful: 2 of 4 accepted, 2 rejected');
+    assert.equal(auditOutcome(partial),null);
+    const failed=batch({status:'Failed',recordsProcessed:0,recordsAccepted:0,errorMessage:'SFTP connection failed'});
+    assert.equal(auditSummary(failed),'Ingestion failed: SFTP connection failed');
+    assert.equal(auditOutcome(failed),null);
+});
+test('a manual ingestion request is labelled as a request',()=>{
+    const entry={crudAction:'Create',service:'transactions',entityId:'r1',afterValue:JSON.stringify({action:'IngestionRequested',triggeredBy:'Admin'})};
+    assert.equal(auditSummary(entry),'Ingestion run requested');
+    assert.equal(ingestionTarget(entry),'Ingestion request');
+});
+test('the ingestion wording never reaches other services or other transaction rows',()=>{
+    for(const service of ['users','clients','scoring','interactions','documents',undefined]){
+        const entry={...batch(),service};
+        assert.equal(auditSummary(entry),'Event recorded',String(service));
+        assert.equal(ingestionTarget(entry),null);
+    }
+    assert.equal(auditSummary({...batch(),crudAction:'Read'}),'Records viewed');
+    assert.equal(auditSummary({crudAction:'Create',service:'transactions',afterValue:'{"status":"Active"}'}),'Event recorded');
+    assert.equal(auditSummary({crudAction:'Create',service:'transactions',afterValue:'not json'}),'Event recorded');
+    assert.equal(auditSummary({crudAction:'Create',service:'transactions',afterValue:null}),'Event recorded');
+    assert.equal(auditOutcome({...batch(),service:'clients'}),null);
+});
+
+test('ingestion details are shaped for the detail window, and only for ingestion rows',()=>{
+    const rejections=[{row:3,transactionId:null,accountId:null,reasons:['row: expected 7 fields but found 5']}];
+    const d=ingestionDetails(batch({status:'PartiallySuccessful',recordsAccepted:3,recordsRejected:1,startTime:'2026-10-29T01:06:38.000Z',endTime:'2026-10-29T01:06:41.400Z',rejections,rejectionsTruncated:true}));
+    assert.deepEqual(d,{kind:'batch',file:'raw/a.csv',status:'Partially successful',startTime:'2026-10-29T01:06:38.000Z',endTime:'2026-10-29T01:06:41.400Z',seconds:3,processed:4,accepted:3,rejected:1,error:null,rejections,truncated:true});
+    const old=ingestionDetails(batch({rejections:undefined,rejectionsTruncated:undefined}));
+    assert.deepEqual([old.rejections,old.truncated,old.seconds],[[],false,null],'rows written before the rejection list existed still open');
+    assert.deepEqual(ingestionDetails({crudAction:'Create',service:'transactions',afterValue:JSON.stringify({action:'IngestionRequested',triggeredBy:'Admin'})}),{kind:'request',triggeredBy:'Admin'});
+    for(const service of ['users','clients',undefined]) assert.equal(ingestionDetails({...batch(),service}),null);
+    assert.equal(ingestionDetails({...batch(),crudAction:'Read'}),null);
+    assert.equal(ingestionDetails({crudAction:'Create',service:'transactions',afterValue:'x'}),null);
+});
+
+const read=(entityId,resource,service='transactions')=>({crudAction:'Read',service,entityId,afterValue:resource?JSON.stringify({resource}):null});
+test('transaction-service reads say what was read',()=>{
+    const cases=[['c1','client-transactions',"Viewed a client's transactions",'Client'],['c1','client-transactions-summary',"Viewed a client's transaction summary",'Client'],
+        ['a1','account-transactions',"Viewed an account's transactions",'Account'],['t1','transaction','Viewed a transaction','Transaction'],['b1','ingestion-batch','Viewed an ingestion batch','Ingestion batch'],
+        ['transactions:list',null,'Viewed all transactions','Transaction list'],['ingestion-batches:list',null,'Viewed ingestion history','Ingestion history'],['transactions:signals',null,'Scoring read transaction signals','Transaction signals']];
+    for(const [id,resource,summary,target] of cases){
+        assert.equal(auditSummary(read(id,resource)),summary,id);
+        assert.equal(transactionReadTarget(read(id,resource)),target,id);
+    }
+    assert.equal(auditSummary(read('c1',null)),'Records viewed','rows written before the tag existed keep the old wording');
+    assert.equal(transactionReadTarget(read('c1',null)),null);
+});
+test('the transaction read wording never reaches other services, other actions or the audit trail',()=>{
+    for(const service of ['users','clients','scoring','interactions','documents',undefined]){
+        assert.equal(auditSummary({...read('c1','client-transactions'),service}),'Records viewed',String(service));
+        assert.equal(transactionReadTarget({...read('transactions:list',null),service}),null);
+    }
+    assert.equal(auditSummary({...read('c1','client-transactions'),crudAction:'Create'}),'Event recorded');
+    assert.equal(auditSummary(read('audit_log','audit_log')),'Audit records viewed');
+    assert.equal(transactionReadTarget(read('audit_log','audit_log')),null);
+    for(const odd of ['constructor','__proto__','toString','unknown']) assert.equal(auditSummary(read('x',odd)),'Records viewed',odd);
 });
