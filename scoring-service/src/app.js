@@ -2,6 +2,7 @@
 const express = require('express');
 const shared = require('@crm/shared');
 const { createScores } = require('./scores');
+const { createActions } = require('./actions');
 const { createClientLookup } = require('./clients');
 const { createRunQueue } = require('./queue');
 const v = require('./validation');
@@ -18,6 +19,7 @@ const v = require('./validation');
  */
 function createApp({ verifier, checkActive, db = shared, findClient = createClientLookup(), queueRun = createRunQueue() } = {}) {
   const scores = createScores(db);
+  const actions = createActions(db);
   const app = express();
   app.disable('x-powered-by');
 
@@ -30,7 +32,8 @@ function createApp({ verifier, checkActive, db = shared, findClient = createClie
     res.set('Cache-Control', 'no-store');
     next();
   });
-  app.use(express.json({ limit: '1kb' }));
+  // 8kb: the only body with content is a logged action, whose notes may be up to 4000 characters.
+  app.use(express.json({ limit: '8kb' }));
   app.use(shared.authenticate({
     ...(verifier && { verifier }),
     ...(checkActive && { checkActive }),
@@ -80,6 +83,37 @@ function createApp({ verifier, checkActive, db = shared, findClient = createClie
   // Admin: current scores across all Agents (each item names its assignedAgentId).
   app.get('/api/admin/churn-scores', shared.requireRole('Admin'), async (req, res) => {
     res.json(await scores.list(req.user.userId, v.listQuery(req.query)));
+  });
+
+  // IDT-80: an Agent completed a churn follow-up task; record what they did (the Actions Taken).
+  // 201 when recorded, 200 when the same completion was already recorded (a retry).
+  app.post('/api/scoring/actions', shared.requireRole('Agent'), async (req, res) => {
+    const input = v.actionInput(req.body);
+    const client = await findClient(input.clientId);
+    if (!client || client.assignedAgentId !== req.user.userId) throw new shared.AppError('NOT_FOUND', 'Client not found');
+    const { action, created } = await actions.record(req.user, input);
+    res.status(created ? 201 : 200).json(action);
+  });
+
+  // Every action recorded for a client, newest first. An Agent only for a client assigned to them now.
+  app.get('/api/scoring/clients/:clientId/actions', shared.requireRole('Agent', 'Admin'), async (req, res) => {
+    const clientId = v.uuid(req.params.clientId, 'clientId');
+    if (req.user.role === 'Agent') {
+      const client = await findClient(clientId);
+      if (!client || client.assignedAgentId !== req.user.userId) throw new shared.AppError('NOT_FOUND', 'Client not found');
+    }
+    res.json(await actions.listForClient(req.user, clientId));
+  });
+
+  // IDT-81: the clients flagged High now, with their task and the actions taken since the flag.
+  // Admins see every Agent's (or one, with ?agentId=); an Agent sees their own.
+  app.get('/api/scoring/flagged', shared.requireRole('Agent', 'Admin'), async (req, res) => {
+    const query = v.flaggedQuery(req.query);
+    if (req.user.role === 'Agent') {
+      if (query.agentId && query.agentId !== req.user.userId) throw new shared.AppError('NOT_FOUND', 'Churn flags not found');
+      query.agentId = req.user.userId;
+    }
+    res.json(await actions.flagged(req.user, query));
   });
 
   app.use(shared.notFoundHandler());

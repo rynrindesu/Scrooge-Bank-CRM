@@ -15,7 +15,8 @@
 
 const scoreColumns = (t) => `
   ${t}.client_id::text AS client_id, ${t}.assigned_agent_id::text AS assigned_agent_id, ${t}.risk_score, ${t}.risk_level,
-  ${t}.based_on_account_count, ${t}.reasons, ${t}.suggested_actions, ${t}.reasoning, ${t}.model_version, ${t}.calculated_at`;
+  ${t}.based_on_account_count, ${t}.reasons, ${t}.suggested_actions, ${t}.reasoning, ${t}.model_version, ${t}.calculated_at,
+  ${t}.reasoning_generated_at, ${t}.task_id::text AS task_id`;
 
 const CURRENT_SCORES = `
   WITH last_full_run AS (
@@ -44,6 +45,10 @@ function toScore(row) {
     reasoning: row.reasoning ?? null,
     modelVersion: row.model_version,
     calculatedAt: iso(row.calculated_at),
+    // High only: when the reasoning was written (it is reused for up to REASONING_TTL_DAYS), and the
+    // follow-up task created for it, so the frontend can match a churn task to this score.
+    reasoningGeneratedAt: iso(row.reasoning_generated_at),
+    taskId: row.task_id ?? null,
   };
 }
 
@@ -100,4 +105,4 @@ function createScores(db) {
   return { latestForClient, list };
 }
 
-module.exports = { createScores, toScore, CURRENT_SCORES };
+module.exports = { createScores, toScore, CURRENT_SCORES, iso };

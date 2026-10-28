@@ -18,6 +18,7 @@ import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboardin
 import { NewClientChoice } from './NewClientChoice'
 import { getSnapshot } from './api/interactions.js'
 import { ClientTransactions } from './ClientTransactions'
+import { useClientRisk, ClientRiskSummary, ClientRiskCard, useRiskLevels, RiskBadge } from './ChurnRisk'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -83,7 +84,7 @@ export function ClientsPage(props: Props) {
 
 // API dependency injection lets the screen be exercised with isolated test fixtures.
 // Production always receives the authenticated API module above.
-export function AssignedClients({ agent, api = clientApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn }: Props & { agent: Agent; api?: typeof clientApi }) {
+export function AssignedClients({ agent, api = clientApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn, onViewChurnDetails }: Props & { agent: Agent; api?: typeof clientApi }) {
   const [selected, setSelected] = useState(initialClientId)
   const [returnTo] = useState(initialClientId ? initialReturn : null)
   const [page, setPage] = useState(1)
@@ -122,7 +123,7 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
       setSelected(null)
     }
   }
-  if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
+  if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} onViewChurnDetails={onViewChurnDetails} />
 
   // + New Client asks for the method first; manual entry and AI-assisted onboarding are separate processes.
   if (choosing && !allClients) return <NewClientChoice onCancel={() => setChoosing(false)} onChoose={method => {
@@ -157,7 +158,12 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
     : api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, admin, page, status])
   const { data, error, loading } = useClientResource<ClientPage>(load)
   const clients = data?.items ?? []
+  // IDT-79: each client's current churn risk, and a filter by level (like search, on this page).
+  const risks = useRiskLevels()
+  const [riskFilter, setRiskFilter] = useState('')
+  const matchesRisk = (clientId: string) => !riskFilter || (riskFilter === 'none' ? !risks?.has(clientId) : risks?.get(clientId)?.riskLevel === riskFilter)
   const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
+    .filter(client => matchesRisk(client.clientId))
 
   return <div className="enter">
     <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>All Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>Ingestion Runs</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
@@ -167,21 +173,25 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
         {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>
           <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
         </Select></Field></div>}
+        <div className="w-44"><Field label="Churn risk"><Select name="riskLevel" value={riskFilter} disabled={loading || !risks} onChange={event => setRiskFilter(event.target.value)}>
+          <option value="">All</option><option value="High">High</option><option value="Med">Medium</option><option value="Low">Low</option><option value="Unscored">Unscored</option><option value="none">Not scored yet</option>
+        </Select></Field></div>
         {data && <span className="font-mono text-[10px] text-fg-faint">Showing {filtered.length} of {clients.length} on this page</span>}
       </div>
       {loading && <p role="status" className="p-6 text-sm text-fg-dim">Loading clients…</p>}
       {error && <LoadError message={error} onRetry={onRetry} />}
       {data && <div className="overflow-x-auto"><table className={`w-full ${admin ? 'min-w-[820px]' : 'min-w-[640px]'} table-fixed text-[13px]`}>
-        <colgroup><col />{admin && <col className="w-80" />}<col className="w-28" /><col className="w-36" /><col className="w-10" /></colgroup>
+        <colgroup><col />{admin && <col className="w-80" />}<col className="w-28" /><col className="w-36" /><col className="w-36" /><col className="w-10" /></colgroup>
         <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line">
-          <th className="text-left font-normal px-4 py-2.5">Client</th>{admin && <th className="text-left font-normal px-4 py-2.5">Assigned agent</th>}<th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
+          <th className="text-left font-normal px-4 py-2.5">Client</th>{admin && <th className="text-left font-normal px-4 py-2.5">Assigned agent</th>}<th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Churn risk</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
         </tr></thead>
         <tbody>
-          {filtered.length === 0 && <tr><td colSpan={admin ? 5 : 4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
+          {filtered.length === 0 && <tr><td colSpan={admin ? 6 : 5}><Empty label={query || riskFilter ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
           {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
             <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
             {admin && <td className="px-4 py-3 font-mono text-[11px] text-fg-dim break-all">{client.assignedAgentId}</td>}
             <td className="px-4 py-3 text-center text-fg-dim" aria-label="Account count not available yet" title="Not available yet">—</td>
+            <td className="px-4 py-3"><RiskBadge score={risks?.get(client.clientId)} /></td>
             <td className="px-4 py-3"><Status status={client.status} /></td><td className="px-4 py-3 text-fg-faint" aria-hidden="true">▸</td>
           </tr>)}
         </tbody>
@@ -799,9 +809,11 @@ function dateText(value: string) {
   return new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
 }
 
-function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientId: string; agent: Agent; api: typeof clientApi; onBack: () => void; onRetry: () => void; backLabel: string }) {
+function Profile({ clientId, agent, api, onBack, onRetry, backLabel, onViewChurnDetails }: { clientId: string; agent: Agent; api: typeof clientApi; onBack: () => void; onRetry: () => void; backLabel: string; onViewChurnDetails?: (clientId: string) => void }) {
   const load = useCallback((signal: AbortSignal) => api.getClient(clientId, { signal }), [api, clientId])
   const { data: client, error, loading } = useClientResource<ClientProfile>(load)
+  // IDT-78: this client's churn risk from scoring-service (Agents for their own clients, Admins any).
+  const { state: risk, reload: reloadRisk } = useClientRisk(clientId)
   const [showDetails, setShowDetails] = useState(false)
   const [editing, setEditing] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
@@ -837,7 +849,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
                 {/* Sits on the right of the header; contents are left-aligned within it */}
                 <div className="flex flex-col items-start gap-1.5">
                   <div className="flex flex-wrap gap-2"><Status status={client.status} /><Badge tone={client.verificationStatus === 'Verified' ? 'signal' : client.verificationStatus === 'Rejected' ? 'danger' : 'amber'}>{client.verificationStatus}</Badge></div>
-                  <span className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-fg-faint">Churn Risk · Not available yet</span>
+                  <ClientRiskSummary state={risk} onViewDetails={onViewChurnDetails ? () => onViewChurnDetails(client.clientId) : undefined} />
                 </div>
               </div>
               {client.status === 'Deactivated' && client.deactivationReason && <p className="mt-2 text-xs text-fg-dim break-words whitespace-pre-line"><span className="font-mono uppercase tracking-[0.12em] text-fg-faint">Deactivation reason · </span>{client.deactivationReason}</p>}
@@ -852,6 +864,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
         <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
         <SnapshotTransactionsCard clientId={client.clientId} />
         <CaseSummaryCard clientId={client.clientId} />
+        <ClientRiskCard state={risk} onRetry={reloadRisk} />
       </div>}
       {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
         explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}

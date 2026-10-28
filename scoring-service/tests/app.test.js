@@ -117,7 +117,7 @@ test('an Agent sees their own client\'s score in the agreed shape, audited', asy
   assert.deepEqual(res.body, {
     clientId: CLIENT, assignedAgentId: AGENT, riskScore: 0.8123, riskLevel: 'High', basedOnAccountCount: 2,
     reasons: ['No recent transactions'], suggestedActions: ['Call the client'], reasoning: 'Activity stopped.',
-    modelVersion: 'churn-lr-v1', calculatedAt: '2026-10-24T18:05:00.000Z',
+    modelVersion: 'churn-lr-v1', calculatedAt: '2026-10-24T18:05:00.000Z', reasoningGeneratedAt: null, taskId: null,
   });
   assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: AGENT }]);
 });

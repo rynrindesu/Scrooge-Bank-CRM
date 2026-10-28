@@ -4,6 +4,8 @@ import { Panel, Button, Select, Badge, Empty } from './ui'
 import { canRecalculate, createRiskController, type RiskSnapshot } from './risk-controller.js'
 import * as scoringApi from './api/scoring.js'
 import * as clientsApi from './api/clients.js'
+import { useAgentNames, useFlags, useTaskStatuses, ActionsTakenColumn, OversightSummary } from './ChurnRisk'
+import { agentName, formatSgt, taskState } from './churn-view.js'
 
 type Props = {
   onViewClient?: (clientId: string) => void
@@ -35,6 +37,12 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
   const [openMenu, setOpenMenu] = useState<string | null>(null)
   const [highlightId, setHighlightId] = useState(focusClientId)
   const admin = canRecalculate(actor)
+  // Names for the Agent filter and cards (user-service lets Admins list Agents).
+  const agentNames = useAgentNames(admin)
+  // IDT-81: High clients' flags (task, Actions Taken) and their tasks' status, reloaded with the scores.
+  const flags = useFlags(data?.scores, api)
+  const flagOf = new Map((flags?.items ?? []).map(flag => [flag.clientId, flag]))
+  const taskStatuses = useTaskStatuses((flags?.items ?? []).filter(flag => flag.taskId).map(flag => flag.assignedAgentId), flags)
 
   useEffect(() => {
     const resource = createRiskController({ actor, api, clientApi, onChange: setData })
@@ -103,19 +111,24 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
           <label htmlFor="risk-agent" className="font-mono text-[10px] uppercase text-fg-faint">Agent</label>
           <Select id="risk-agent" value={agentFilter} onChange={event => setAgentFilter(event.target.value)} className="max-w-72">
             <option value="all">All Agents</option>
-            {agentFilter !== 'all' && !agentIds.includes(agentFilter) && <option value={agentFilter}>{agentFilter}</option>}
-            {agentIds.map(id => <option key={id} value={id}>{id}</option>)}
+            {agentFilter !== 'all' && !agentIds.includes(agentFilter) && <option value={agentFilter}>{agentName(agentNames, agentFilter)}</option>}
+            {agentIds.map(id => <option key={id} value={id}>{agentName(agentNames, id)}</option>)}
           </Select>
         </div>}
       </div>
+
+      {admin && <OversightSummary flags={flags} statuses={taskStatuses} agentId={agentFilter} />}
 
       {!rows.length && <Panel title="Risk Scores"><Empty label="No active clients match these filters." /></Panel>}
       <div className="grid gap-4">{rows.map(client => {
         const score = scores.get(client.clientId)
         const high = score?.riskLevel === 'High'
         const waiting = data.watch && (data.watch.clientId === null || data.watch.clientId === client.clientId)
+        const flag = high ? flagOf.get(client.clientId) : undefined
+        const task = high && flags ? taskState(flag?.taskId ?? null, flag?.taskId ? taskStatuses.get(flag.taskId) : undefined) : null
         return <div key={client.clientId} id={`risk-card-${client.clientId}`} className={highlightId === client.clientId ? 'ring-1 ring-signal' : ''}>
           <Panel title={client.fullName} right={<div className="flex items-center gap-2">
+            {task && <Badge tone={task.tone as any} dot>{task.label}</Badge>}
             {admin && <div className="relative">
               <Button size="sm" variant="ghost" aria-label={`Actions for ${client.fullName}`} aria-expanded={openMenu === client.clientId}
                 onClick={() => setOpenMenu(id => id === client.clientId ? null : client.clientId)}>⋯</Button>
@@ -128,10 +141,10 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
           </div>}>
             <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-line-soft px-4 py-2 font-mono text-[10px] text-fg-dim">
               <span className="break-all">Client: {client.clientId}</span>
-              {admin && <span className="break-all">Assigned agent: {client.assignedAgentId}</span>}
+              {admin && <span className="break-all">Assigned agent: {agentName(agentNames, client.assignedAgentId)}</span>}
             </div>
             {waiting && <p className="border-b border-line-soft px-4 py-2 text-[12px] text-fg-dim">Checking for saved score updates…</p>}
-            <div className="grid gap-3 p-4 lg:grid-cols-[180px_1fr_1fr]">
+            <div className={`grid gap-3 p-4 ${flags ? 'lg:grid-cols-[180px_1fr_1fr_1fr]' : 'lg:grid-cols-[180px_1fr_1fr]'}`}>
               <div className="border border-line-soft bg-panel-2 p-4 text-center">
                 <div className="font-mono text-[10px] uppercase text-fg-faint">Risk Score</div>
                 <div className={`mt-2 text-4xl font-mono font-bold ${score?.riskLevel === 'High' ? 'text-danger' : score?.riskLevel === 'Med' ? 'text-amber' : score?.riskLevel === 'Low' ? 'text-signal' : 'text-fg-dim'}`}>{score?.riskScore == null ? '—' : (score.riskScore * 100).toFixed(0)}</div>
@@ -144,16 +157,22 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
                   : 'No saved calculation available.'}</div>
               </div>
               <div className="border border-line-soft bg-panel-2 p-4">
-                <div className="mb-2 font-mono text-[10px] uppercase text-fg-faint">Reasons (LLM-Generated)</div>
+                {/* reasons are the model's top factors; reasoning is the AI-written (Bedrock) explanation */}
+                <div className="mb-2 font-mono text-[10px] uppercase text-fg-faint">Reasons · from the model's signals</div>
                 {high && score.reasons.length ? <ul className="space-y-1.5">{score.reasons.map((reason, i) => <li key={i} className="text-[13px]">▸ {reason}</li>)}</ul>
                   : <p className="text-[12px] text-fg-dim">{!score ? 'Waiting for the first saved score.'
-                    : score.riskLevel === 'Unscored' ? 'Client has no active accounts.' : high ? 'No saved reasoning available.' : '—'}</p>}
+                    : score.riskLevel === 'Unscored' ? 'Client has no active accounts.' : high ? 'No saved reasons available.' : '—'}</p>}
+                {high && <div className="mt-3 border-t border-line-soft pt-3">
+                  <div className="mb-1 font-mono text-[10px] uppercase text-fg-faint">AI reasoning{score.reasoningGeneratedAt ? ` · written ${formatSgt(score.reasoningGeneratedAt, { time: false })}` : ''}</div>
+                  <p className={`text-[13px] leading-relaxed ${score.reasoning ? 'text-fg' : 'text-fg-dim'}`}>{score.reasoning || 'AI reasoning is not available for this score.'}</p>
+                </div>}
               </div>
               <div className="border border-line-soft bg-panel-2 p-4">
                 <div className="mb-2 font-mono text-[10px] uppercase text-fg-faint">Suggested Actions · Advisory</div>
                 {high && score.suggestedActions.length ? <ul className="space-y-1.5">{score.suggestedActions.map((action, i) => <li key={i} className="text-[13px] text-signal">▸ {action}</li>)}</ul>
                   : <p className="text-[12px] text-fg-dim">{high ? 'No saved suggested actions available.' : '—'}</p>}
               </div>
+              {flags && <ActionsTakenColumn flag={flag} />}
             </div>
             <div className="flex items-center justify-between gap-2 border-t border-line-soft px-4 py-2">
               <span className="text-[10px] text-fg-faint">Last calculated: {score ? `${fmtDate(score.calculatedAt)} ${new Date(score.calculatedAt).toLocaleTimeString()}` : '—'}</span>
