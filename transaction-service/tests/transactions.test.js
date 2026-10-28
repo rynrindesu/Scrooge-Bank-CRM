@@ -250,7 +250,7 @@ test('the access check is asked about the transaction\'s client, for the Agent m
 test('viewing is logged: a Read entry with the transaction id and the Agent, written after the access check', async () => {
   const db = detailDb();
   await runDetail(db, allow(true));
-  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: row.transaction_id, agentId: AGENT.userId }]);
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: row.transaction_id, agentId: AGENT.userId, afterValue: { resource: 'transaction' } }]);
   assert.deepEqual(db.order, ['read', 'audit']);
 });
 
@@ -351,7 +351,7 @@ test('an assigned Agent gets the list, with the access check asked about the pat
 test('client list is logged as a Read on the client, attributed to the Agent', async () => {
   const db = fakeDb();
   await runClientList(db, allow(true), { clientId: CLIENT.toUpperCase() });
-  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: AGENT.userId }]);
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: AGENT.userId, afterValue: { resource: 'client-transactions' } }]);
 });
 
 test('an Agent who is not assigned is FORBIDDEN, with no query and nothing logged', async () => {
@@ -367,7 +367,7 @@ test('a service caller is not asked the assignment check, and the read is logged
   const body = await runClientList(db, allow(() => (asked += 1, false)), { caller: SERVICE });
   assert.equal(asked, 0);
   assert.equal(body.items.length, 1);
-  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: SERVICE.clientId }]);
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: SERVICE.clientId, afterValue: { resource: 'client-transactions' } }]);
 });
 
 test('a malformed client id is VALIDATION_FAILED before the check or the database', async () => {
@@ -434,7 +434,7 @@ test('account list finds the owner from the account, asks the access check, and 
 test('account list is logged as a Read on the account, attributed to the Agent', async () => {
   const db = accountDb();
   await runAccountList(db, allow(true), { accountId: ACCOUNT.toUpperCase() });
-  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: ACCOUNT, agentId: AGENT.userId }]);
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: ACCOUNT, agentId: AGENT.userId, afterValue: { resource: 'account-transactions' } }]);
 });
 
 test('an account of another Agent\'s client is FORBIDDEN, with no list query and nothing logged', async () => {

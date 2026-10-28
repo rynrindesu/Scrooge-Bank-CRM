@@ -72,7 +72,12 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, pageSize, offset],
       );
-      await db.writeAudit(tx, { crudAction: 'Read', entityId: audit.entityId, agentId: audit.agentId });
+      await db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: audit.entityId,
+        agentId: audit.agentId,
+        ...(audit.resource && { afterValue: { resource: audit.resource } }),
+      });
       return { total: count.rows[0].count, rows: pageRows.rows };
     });
 
@@ -118,7 +123,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     await runList(req, res, {
       uuids: ['accountId'],
       fixed: { clientId: id },
-      audit: { entityId: id, agentId: req.user ? req.user.userId : req.caller.clientId },
+      audit: { entityId: id, agentId: req.user ? req.user.userId : req.caller.clientId, resource: 'client-transactions' },
     });
   }
 
@@ -161,7 +166,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     await runList(req, res, {
       uuids: [],
       fixed: { accountId: id, clientId: ownerId },
-      audit: { entityId: id, agentId: req.user.userId },
+      audit: { entityId: id, agentId: req.user.userId, resource: 'account-transactions' },
     });
   }
 
@@ -194,7 +199,12 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
 
     // Viewing is logged. If the entry cannot be written, nothing is returned.
     await db.withTransaction((tx) =>
-      db.writeAudit(tx, { crudAction: 'Read', entityId: transactionId.toLowerCase(), agentId: req.user.userId }),
+      db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: transactionId.toLowerCase(),
+        agentId: req.user.userId,
+        afterValue: { resource: 'transaction' },
+      }),
     );
     res.json(transactionDetail(rows[0]));
   }
@@ -251,7 +261,12 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
          GROUP BY 1, 2`,
         params,
       );
-      await db.writeAudit(tx, { crudAction: 'Read', entityId: id, agentId: req.user.userId });
+      await db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: id,
+        agentId: req.user.userId,
+        afterValue: { resource: 'client-transactions-summary' },
+      });
       return result.rows;
     });
 
