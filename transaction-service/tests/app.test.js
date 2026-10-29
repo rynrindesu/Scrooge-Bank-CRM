@@ -179,11 +179,11 @@ test('an Admin can list transactions, and the read is audited', async () => {
   });
 });
 
-test('transaction detail is for Agents: 401 without a token, 403 for an Admin or a service token', async () => {
+test('transaction detail: 401 without a token, 200 for an Admin, 403 for a service token', async () => {
   await withServer(async (call) => {
     const path = '/api/transactions/cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     assert.equal((await call(path)).status, 401);
-    assert.equal((await call(path, 'admin')).status, 403);
+    assert.equal((await call(path, 'admin')).status, 200);
     assert.equal((await call(path, 'service')).status, 403);
   });
 });
@@ -208,11 +208,12 @@ test('an Agent can open the transaction of their client, and the view is audited
 const OWN_CLIENT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const OTHER_CLIENT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
-test('client transactions: 401 without a token, 403 for an Admin', async () => {
+test('client transactions: 401 without a token, 200 for an Admin', async () => {
   await withServer(async (call) => {
     const path = `/api/clients/${OWN_CLIENT}/transactions`;
     assert.equal((await call(path)).status, 401);
-    assert.equal((await call(path, 'admin')).status, 403);
+    assert.equal((await call(path, 'admin')).status, 200);
+    assert.equal((await call(`/api/clients/${OTHER_CLIENT}/transactions`, 'admin')).status, 200);
   });
 });
 
@@ -273,11 +274,12 @@ test('listing the client route for service tokens does not open any other route 
   });
 });
 
-test('account transactions: 401 without a token, 403 for an Admin or a service token', async () => {
+test('account transactions: 401 without a token, 200 for an Admin, 403 for a service token', async () => {
   await withServer(async (call) => {
     const path = `/api/accounts/${OWN_ACCOUNT}/transactions`;
     assert.equal((await call(path)).status, 401);
-    assert.equal((await call(path, 'admin')).status, 403);
+    assert.equal((await call(path, 'admin')).status, 200);
+    assert.equal((await call(`/api/accounts/${OTHER_ACCOUNT}/transactions`, 'admin')).status, 200);
     assert.equal((await call(path, 'service')).status, 403);
   });
 });
@@ -320,11 +322,12 @@ test('account transactions: a malformed id or an unsupported filter gives 400', 
   });
 });
 
-test('client transaction summary: Agent only, and only for their own client', async () => {
+test('client transaction summary: 401 without a token, 200 for Admin, 403 for service; Agent only for their own client', async () => {
   await withServer(async (call) => {
     const path = `/api/clients/${OWN_CLIENT}/transactions/summary`;
     assert.equal((await call(path)).status, 401);
-    assert.equal((await call(path, 'admin')).status, 403);
+    assert.equal((await call(path, 'admin')).status, 200);
+    assert.equal((await call(`/api/clients/${OTHER_CLIENT}/transactions/summary`, 'admin')).status, 200);
     assert.equal((await call(path, 'service')).status, 403);
     assert.equal((await call(`/api/clients/${OTHER_CLIENT}/transactions/summary`, 'agent')).status, 403);
     assert.equal((await call(`${path}?days=500`, 'agent')).status, 400);
