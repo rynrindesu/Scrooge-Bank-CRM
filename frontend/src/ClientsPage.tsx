@@ -822,10 +822,23 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
   const [editing, setEditing] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
   const [reactivating, setReactivating] = useState(false)
+  const [assignedAgentName, setAssignedAgentName] = useState<string | null>(null)
   // Hidden for other roles and states; the API enforces the same rules.
   const canEdit = canManageClient(agent, client)
   const isAgent = agent.role === 'agent'
   const canReactivate = canReactivateClient(agent, client)
+  useEffect(() => {
+    if (isAgent || !client) return
+    let cancelled = false
+    userApi.listUsers(new URLSearchParams({ role: 'Agent', status: 'Active', pageSize: '100' }).toString())
+      .then((result: { items: { userId: string; firstName: string; lastName: string }[] }) => {
+        if (cancelled) return
+        const found = result.items.find(u => u.userId === client.assignedAgentId)
+        if (found) setAssignedAgentName(`${found.firstName} ${found.lastName}`)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [isAgent, client?.assignedAgentId])
   useEffect(() => {
     if (!showDetails) return
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowDetails(false) }
@@ -848,7 +861,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h1 className="text-2xl font-mono font-semibold text-fg break-words">{client.fullName}</h1>
-                  <div className="font-mono text-[11px] text-fg-dim mt-1">{agent.role === 'agent' ? `Relationship agent: ${agent.name}` : `Assigned agent: ${client.assignedAgentId}`} · onboarded {dateText(client.createdAt)}</div>
+                  <div className="font-mono text-[11px] text-fg-dim mt-1">{agent.role === 'agent' ? `Relationship agent: ${agent.name}` : `Assigned agent: ${assignedAgentName ? `${assignedAgentName} (${client.assignedAgentId})` : client.assignedAgentId}`} · onboarded {dateText(client.createdAt)}</div>
                 </div>
                 {/* Sits on the right of the header; contents are left-aligned within it */}
                 <div className="flex flex-col items-start gap-1.5">
