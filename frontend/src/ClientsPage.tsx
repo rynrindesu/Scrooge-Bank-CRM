@@ -150,14 +150,29 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   </>
 }
 
-function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onReview, onTransactions, onIngestion }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void }) {
+function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onReview, onTransactions, onIngestion, users = userApi }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void; users?: typeof userApi }) {
   const [query, setQuery] = useState('')
+  const [agentNames, setAgentNames] = useState<Record<string, string>>({})
   const load = useCallback((signal: AbortSignal) => admin
     ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, signal })
     : api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, admin, page, status])
   const { data, error, loading } = useClientResource<ClientPage>(load)
   const clients = data?.items ?? []
   const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
+  useEffect(() => {
+    if (!admin) return
+    let cancelled = false
+    users.listUsers(new URLSearchParams({ role: 'Agent', status: 'Active', pageSize: '100' }).toString())
+      .then((result: { items: { userId: string; firstName: string; lastName: string }[] }) => {
+        if (!cancelled) {
+          const map: Record<string, string> = {}
+          for (const a of result.items) map[a.userId] = `${a.firstName} ${a.lastName}`
+          setAgentNames(map)
+        }
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [admin, users])
 
   return <div className="enter">
     <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>All Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>Ingestion Runs</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
@@ -180,7 +195,7 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
           {filtered.length === 0 && <tr><td colSpan={admin ? 5 : 4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
           {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
             <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
-            {admin && <td className="px-4 py-3 font-mono text-[11px] text-fg-dim break-all">{client.assignedAgentId}</td>}
+            {admin && <td className="px-4 py-3">{agentNames[client.assignedAgentId] && <div className="text-fg">{agentNames[client.assignedAgentId]}</div>}<div className="font-mono text-[11px] text-fg-faint break-all">{client.assignedAgentId}</div></td>}
             <td className="px-4 py-3 text-center text-fg-dim" aria-label="Account count not available yet" title="Not available yet">—</td>
             <td className="px-4 py-3"><Status status={client.status} /></td><td className="px-4 py-3 text-fg-faint" aria-hidden="true">▸</td>
           </tr>)}
