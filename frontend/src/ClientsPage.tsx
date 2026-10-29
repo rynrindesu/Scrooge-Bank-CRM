@@ -2,6 +2,7 @@ import { Children, type FormEvent, useCallback, useEffect, useRef, useState, use
 import { useStore } from './store'
 import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Empty, KeyVal, DashCard, ConfirmDialog } from './ui'
 import * as clientApi from './api/clients.js'
+import { FilterCombobox } from './pages.js'
 import * as interactionApi from './api/interactions.js'
 import { formatMoney } from './money.js'
 import { COMPLAINT_STATUSES, needsFollowUpTask, nextComplaintStatus } from './interaction-rules.js'
@@ -84,6 +85,8 @@ export function ClientsPage(props: Props) {
 
 // API dependency injection lets the screen be exercised with isolated test fixtures.
 // Production always receives the authenticated API module above.
+type AgentOption = { value: string; label: string }
+
 export function AssignedClients({ agent, api = clientApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn }: Props & { agent: Agent; api?: typeof clientApi }) {
   const [selected, setSelected] = useState(initialClientId)
   const [returnTo] = useState(initialClientId ? initialReturn : null)
@@ -97,8 +100,20 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [showIngestion, setShowIngestion] = useState(false)
   const [showTransactions, setShowTransactions] = useState(false)
   const [status, setStatus] = useState<StatusFilter>('')
+  const [agentFilter, setAgentFilter] = useState('')
+  const [agentOptions, setAgentOptions] = useState<AgentOption[]>([])
   // Admins get the All clients view; Agents keep their own assigned list.
   const allClients = canViewAllClients(agent)
+  useEffect(() => {
+    if (!allClients) return
+    let cancelled = false
+    userApi.listUsers(new URLSearchParams({ role: 'Agent', status: 'Active', pageSize: '100' }).toString())
+      .then((result: { items: { userId: string; firstName: string; lastName: string }[] }) => {
+        if (!cancelled) setAgentOptions(result.items.map(u => ({ value: u.userId, label: `${u.firstName} ${u.lastName}` })))
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [allClients])
   useEffect(() => {
     if (initialClientId || initialJobId) onInitialClientConsumed?.()
   }, [initialClientId, initialJobId, onInitialClientConsumed])
@@ -141,48 +156,39 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
     onChangeMethod={() => { setOnboarding(null); setChoosing(true) }} />
 
   return <>
-    <ClientList key={`${page}:${status}:${revision}`} api={api} admin={allClients} status={status}
+    <ClientList key={`${page}:${status}:${agentFilter}:${revision}`} api={api} admin={allClients} status={status}
       onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
       onRetry={() => setRevision(value => value + 1)} onCreate={() => setChoosing(true)}
       onReview={jobId => setOnboarding({ jobId })}
+      agentFilter={agentFilter} onAgentFilter={next => { setAgentFilter(next); setPage(1) }} agentOptions={agentOptions}
       onTransactions={() => setShowTransactions(true)} onIngestion={() => setShowIngestion(true)} />
     {showTransactions && <Modal title="All Transactions" onClose={() => setShowTransactions(false)} wide centered viewport><AdminTransactionsPage /></Modal>}
     {showIngestion && <Modal title="Ingestion Runs" onClose={() => setShowIngestion(false)} wide centered viewport><IngestionPage /></Modal>}
   </>
 }
 
-function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onReview, onTransactions, onIngestion, users = userApi }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void; users?: typeof userApi }) {
-  const [query, setQuery] = useState('')
-  const [agentNames, setAgentNames] = useState<Record<string, string>>({})
+function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onReview, onTransactions, onIngestion, agentFilter = '', onAgentFilter, agentOptions = [] }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void; agentFilter?: string; onAgentFilter?: (v: string) => void; agentOptions?: AgentOption[] }) {
+  const [selectedClientId, setSelectedClientId] = useState('')
+  const agentNamesMap = Object.fromEntries(agentOptions.map(o => [o.value, o.label]))
   const load = useCallback((signal: AbortSignal) => admin
-    ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, signal })
-    : api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, admin, page, status])
+    ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, agentId: agentFilter, signal })
+    : api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, admin, page, status, agentFilter])
   const { data, error, loading } = useClientResource<ClientPage>(load)
   const clients = data?.items ?? []
-  const filtered = clients.filter(client => `${client.fullName} ${client.clientId} ${client.email}`.toLowerCase().includes(query.trim().toLowerCase()))
-  useEffect(() => {
-    if (!admin) return
-    let cancelled = false
-    users.listUsers(new URLSearchParams({ role: 'Agent', status: 'Active', pageSize: '100' }).toString())
-      .then((result: { items: { userId: string; firstName: string; lastName: string }[] }) => {
-        if (!cancelled) {
-          const map: Record<string, string> = {}
-          for (const a of result.items) map[a.userId] = `${a.firstName} ${a.lastName}`
-          setAgentNames(map)
-        }
-      })
-      .catch(() => {})
-    return () => { cancelled = true }
-  }, [admin, users])
+  const filtered = selectedClientId ? clients.filter(c => c.clientId === selectedClientId) : clients
 
   return <div className="enter">
     <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>All Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>Ingestion Runs</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
       {!admin && <OnboardingJobsSection onReview={onReview} />}
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
-        <div className="w-full max-w-md"><Field label="Search this page"><Input placeholder="name / id / email…" value={query} disabled={loading || !!error} onChange={event => setQuery(event.target.value)} /></Field></div>
-        {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>
-          <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
-        </Select></Field></div>}
+        <div className="flex flex-wrap gap-3 items-end">
+          {!admin && <FilterCombobox label="Client" width="w-64" placeholder="All clients" value={selectedClientId || 'all'} onChange={v => setSelectedClientId(v === 'all' ? '' : v)} options={clients.map(c => ({ value: c.clientId, label: c.fullName }))} />}
+          {admin && <FilterCombobox label="Agent" width="w-56" placeholder="All agents" value={agentFilter || 'all'} onChange={v => onAgentFilter?.(v === 'all' ? '' : v)} options={agentOptions} />}
+          {admin && <FilterCombobox label="Client" width="w-56" placeholder="All clients" value={selectedClientId || 'all'} onChange={v => setSelectedClientId(v === 'all' ? '' : v)} options={clients.map(c => ({ value: c.clientId, label: c.fullName }))} />}
+          {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>
+            <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
+          </Select></Field></div>}
+        </div>
         {data && <span className="font-mono text-[10px] text-fg-faint">Showing {filtered.length} of {clients.length} on this page</span>}
       </div>
       {loading && <p role="status" className="p-6 text-sm text-fg-dim">Loading clients…</p>}
@@ -193,10 +199,10 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
           <th className="text-left font-normal px-4 py-2.5">Client</th>{admin && <th className="text-left font-normal px-4 py-2.5">Assigned agent</th>}<th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
         </tr></thead>
         <tbody>
-          {filtered.length === 0 && <tr><td colSpan={admin ? 5 : 4}><Empty label={query ? 'No clients match on this page' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
+          {filtered.length === 0 && <tr><td colSpan={admin ? 5 : 4}><Empty label={selectedClientId ? 'No clients match the selected filter' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
           {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
             <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
-            {admin && <td className="px-4 py-3">{agentNames[client.assignedAgentId] && <div className="text-fg">{agentNames[client.assignedAgentId]}</div>}<div className="font-mono text-[11px] text-fg-faint break-all">{client.assignedAgentId}</div></td>}
+            {admin && <td className="px-4 py-3">{agentNamesMap[client.assignedAgentId] && <div className="text-fg">{agentNamesMap[client.assignedAgentId]}</div>}<div className="font-mono text-[11px] text-fg-faint break-all">{client.assignedAgentId}</div></td>}
             <td className="px-4 py-3 text-center text-fg-dim">{client.accountCount}</td>
             <td className="px-4 py-3"><Status status={client.status} /></td><td className="px-4 py-3 text-fg-faint" aria-hidden="true">▸</td>
           </tr>)}
@@ -895,22 +901,22 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
   </div>
 }
 
-type AgentOption = { userId: string; firstName: string; lastName: string }
+type ReactivateAgent = { userId: string; firstName: string; lastName: string }
 
 // Admin only. The client goes back to its previous agent unless the Admin picks another active Agent.
 // The API checks the agent again, so the list is only a convenience.
 function ReactivateDialog({ client, api, users = userApi, onDone, onClose }: { client: ClientProfile; api: typeof clientApi; users?: typeof userApi; onDone: () => void; onClose: () => void }) {
-  const [agents, setAgents] = useState<AgentOption[] | null>(null)
+  const [agents, setAgents] = useState<ReactivateAgent[] | null>(null)
   const [agentsError, setAgentsError] = useState(false)
   const [choice, setChoice] = useState('')
   useEffect(() => {
     let cancelled = false
     users.listUsers(new URLSearchParams({ role: 'Agent', status: 'Active', pageSize: '100' }).toString())
-      .then((result: { items: AgentOption[] }) => { if (!cancelled) setAgents(result.items) })
+      .then((result: { items: ReactivateAgent[] }) => { if (!cancelled) setAgents(result.items) })
       .catch(() => { if (!cancelled) setAgentsError(true) })
     return () => { cancelled = true }
   }, [users])
-  const name = (user: AgentOption) => `${user.firstName} ${user.lastName}`
+  const name = (user: ReactivateAgent) => `${user.firstName} ${user.lastName}`
   const previous = agents?.find(user => user.userId === client.assignedAgentId)
   // Once the list has loaded without the previous agent, they have left or been disabled.
   const previousGone = agents !== null && !previous
