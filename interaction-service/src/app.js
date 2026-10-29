@@ -118,11 +118,6 @@ async function closeLinkedTasks(tx, database, interactionId, agentId) {
   }
 }
 
-function defaultDueDate() {
-  const date = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
-  return date.toISOString().slice(0, 10);
-}
-
 async function verifyClientAssignment(req, clientId, lookupClient) {
   if (req.user?.role !== 'Agent') return;
   const baseUrl = process.env.CLIENT_SERVICE_URL;
@@ -236,7 +231,7 @@ function createApp({
         const taskResult = await tx.query(
           `INSERT INTO task (interaction_id, client_id, assigned_agent_id, due_date, priority, source, notes)
            VALUES ($1, $2, $3, $4, $5, 'Agent', $6) RETURNING *`,
-          [interaction.interaction_id, req.params.clientId, actorId(req), defaultDueDate(), interactionTaskPriority(req.body), interactionTaskNotes(interaction)],
+          [interaction.interaction_id, req.params.clientId, actorId(req), req.body.followUpDueDate, interactionTaskPriority(req.body), interactionTaskNotes(interaction)],
         );
         task = taskResult.rows[0];
       }
@@ -367,7 +362,11 @@ function createApp({
     const { page, pageSize, offset } = pagination(req.query);
     const pool = await database.getPool();
     const [rows, count] = await Promise.all([
-      pool.query('SELECT * FROM task WHERE assigned_agent_id = $1 ORDER BY due_date ASC, created_at DESC LIMIT $2 OFFSET $3', [req.params.agentId, pageSize, offset]),
+      pool.query(`SELECT t.*, i.type AS interaction_type, i.outcome AS interaction_outcome,
+        i.notes AS interaction_notes, i.complaint_status AS interaction_complaint_status
+        FROM task t LEFT JOIN interaction i ON i.interaction_id = t.interaction_id
+        WHERE t.assigned_agent_id = $1
+        ORDER BY t.due_date ASC, t.created_at DESC LIMIT $2 OFFSET $3`, [req.params.agentId, pageSize, offset]),
       pool.query('SELECT count(*)::int AS total FROM task WHERE assigned_agent_id = $1', [req.params.agentId]),
     ]);
     res.json(pageResult(rows.rows.map(mapTask), page, pageSize, count.rows[0].total));

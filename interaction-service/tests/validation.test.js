@@ -15,11 +15,13 @@ test('goal creation preserves supplied current amount and defaults an omitted am
 });
 
 test('interaction validation accepts the purpose and channel contract', () => {
-  assert.deepEqual(validateInteraction({ type: 'Complaint', channel: 'Email', notes: 'Fee dispute', outcome: 'Follow-up Required' }), []);
+  assert.deepEqual(validateInteraction({ type: 'Complaint', channel: 'Email', notes: 'Fee dispute', outcome: 'Follow-up Required', followUpDueDate: '2030-01-03' }), []);
   assert.deepEqual(validateInteraction({ type: 'Financial Planning/Product Review', channel: 'Video Call', notes: 'Portfolio review', outcome: 'Resolved' }), []);
   assert.equal(validateInteraction({ type: 'General Enquiry', channel: 'Chat', notes: 'Unsupported channel', outcome: 'Resolved' }).length, 1);
   assert.equal(validateInteraction({ type: 'Call', channel: 'Phone', notes: 'Legacy type', outcome: 'Resolved' }).length, 1);
   assert.equal(validateInteraction({ type: 'General Enquiry', channel: 'In-Person', notes: 4, outcome: 'Resolved' }).length, 1);
+  assert.equal(validateInteraction({ type: 'Complaint', channel: 'Email', notes: 'Fee dispute', outcome: 'Escalated' }).some(issue => issue.field === 'followUpDueDate'), true);
+  assert.equal(validateInteraction({ type: 'General Enquiry', channel: 'Phone', notes: 'Call back', outcome: 'Follow-up Required', followUpDueDate: '2030-02-30' }).some(issue => issue.field === 'followUpDueDate'), true);
 });
 
 test('resolved complaints do not create follow-up tasks', () => {

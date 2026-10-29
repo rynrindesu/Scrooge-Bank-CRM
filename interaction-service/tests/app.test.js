@@ -6,6 +6,54 @@ const agentId = '59ca456c-2081-70b0-b6fe-9cc5f58313c5';
 const clientId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const anotherClientId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
+test('Agent task list includes linked interaction details for consistent task titles', async (t) => {
+  const taskId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const queries = [];
+  const pool = {
+    async query(sql) {
+      queries.push(sql);
+      if (sql.includes('count(*)')) return { rows: [{ total: 1 }] };
+      return { rows: [{
+        task_id: taskId,
+        interaction_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+        client_id: clientId,
+        assigned_agent_id: agentId,
+        due_date: '2030-01-03',
+        priority: 'High',
+        status: 'Open',
+        source: 'Agent',
+        notes: 'Complaint · old-id: can u check this',
+        interaction_type: 'Complaint',
+        interaction_outcome: 'Follow-up Required',
+        interaction_notes: 'can u check this',
+        interaction_complaint_status: 'Open',
+        created_at: new Date('2030-01-01T00:00:00Z'),
+        updated_at: new Date('2030-01-01T00:00:00Z'),
+      }] };
+    },
+  };
+  const database = { async getPool() { return pool; } };
+  const app = createApp({
+    database,
+    authenticateMiddleware: (req, _res, next) => {
+      req.user = { userId: agentId, role: 'Agent' };
+      next();
+    },
+  });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve) => server.once('listening', resolve));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/agents/${agentId}/tasks`);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.items[0].interactionType, 'Complaint');
+  assert.equal(result.items[0].interactionOutcome, 'Follow-up Required');
+  assert.equal(result.items[0].complaintStatus, 'Open');
+  assert.equal(result.items[0].notes, 'can u check this');
+  assert.match(queries[0], /LEFT JOIN interaction/);
+});
+
 test('Agent profile records persist with authenticated identity and client assignment checks', async (t) => {
   const originalClientServiceUrl = process.env.CLIENT_SERVICE_URL;
   process.env.CLIENT_SERVICE_URL = 'http://client-service.test';
@@ -155,7 +203,7 @@ test('logging a Follow-up Required interaction creates and audits a linked task'
     interaction_id: interaction.interaction_id,
     client_id: clientId,
     assigned_agent_id: agentId,
-    due_date: '2030-01-03',
+    due_date: '2030-01-04',
     priority: 'High',
     status: 'Open',
     source: 'Agent',
@@ -192,7 +240,7 @@ test('logging a Follow-up Required interaction creates and audits a linked task'
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/clients/${clientId}/interactions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ type: 'General Enquiry', channel: 'Phone', notes: interaction.notes, outcome: 'Follow-up Required', followUpPriority: 'High' }),
+    body: JSON.stringify({ type: 'General Enquiry', channel: 'Phone', notes: interaction.notes, outcome: 'Follow-up Required', followUpPriority: 'High', followUpDueDate: '2030-01-04' }),
   });
 
   assert.equal(response.status, 201);
@@ -201,9 +249,11 @@ test('logging a Follow-up Required interaction creates and audits a linked task'
   assert.equal(result.task.clientId, clientId);
   assert.equal(result.task.assignedAgentId, agentId);
   assert.equal(result.task.priority, 'High');
+  assert.equal(result.task.dueDate, '2030-01-04');
   assert.equal(result.task.notes, interaction.notes);
   const taskInserts = queries.filter(query => query.sql.includes('INSERT INTO task'));
   assert.equal(taskInserts.length, 1);
+  assert.equal(taskInserts[0].params[3], '2030-01-04');
   assert.equal(taskInserts[0].params[4], 'High');
   assert.deepEqual(audits.map(entry => entry.entityId), [interaction.interaction_id, task.task_id]);
 });

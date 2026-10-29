@@ -4,7 +4,8 @@ import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Empty, Key
 import * as clientApi from './api/clients.js'
 import * as interactionApi from './api/interactions.js'
 import { formatMoney } from './money.js'
-import { COMPLAINT_STATUSES, needsFollowUpTask, nextComplaintStatus } from './interaction-rules.js'
+import { formatDateOnly } from './date-utils.js'
+import { COMPLAINT_STATUSES, needsFollowUpTask, nextComplaintStatus, taskDisplayTitle } from './interaction-rules.js'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
 import { IngestionPage } from './IngestionPage'
@@ -210,13 +211,6 @@ type PageResult<T> = { items: T[] }
 type WorkspaceDetail = { kind: 'goal' | 'interaction' | 'task'; id: string }
 type ComplaintChange = { interactionId: string; nextStatus: string; resume: boolean }
 
-function taskTitle(task: TaskRecord) {
-  const description = task.notes?.trim() || 'Follow-up task'
-  if (task.interactionType === 'Complaint') return `Complaint: ${description}`
-  if (task.interactionOutcome === 'Follow-up Required') return `Follow-up required: ${description}`
-  return description
-}
-
 function priorityLabel(priority: string) {
   return priority === 'Med' ? 'Medium' : priority
 }
@@ -327,7 +321,9 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
           goalId = goal.goalId
         }
         await interactionApi.createClientInteraction(clientId, {
-          ...interactionDraft, goalId,
+          ...interactionDraft,
+          followUpDueDate: followUpRequired ? interactionDraft.followUpDueDate : undefined,
+          goalId,
         }, { key: keys.current.interaction })
         if (updateLinkedGoal && linkedGoal && updatedAmount.trim()) {
           const nextAmount = Number(updatedAmount)
@@ -403,8 +399,8 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
                 ? <p className="text-xs text-fg-faint">No tasks recorded.</p>
                 : ongoing.slice(0, 5).map(task => (
                   <button key={task.taskId} type="button" onClick={() => { setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
-                    <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{taskTitle(task)}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
-                    <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · Created {dateText(task.createdAt)} · {priorityLabel(task.priority)} priority</div>
+                    <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{taskDisplayTitle(task)}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
+                    <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {formatDateOnly(task.dueDate)} · Created {dateText(task.createdAt)} · {priorityLabel(task.priority)} priority</div>
                     {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
                     <div className="mt-1 text-right font-mono text-[9px] text-fg-faint">ID {task.taskId}</div>
                   </button>
@@ -457,8 +453,8 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
       const done = sortCompletedTasks((tasks.data?.items ?? []).filter(task => task.status === 'Done'))
       const renderTask = (task: TaskRecord) => (
         <button key={task.taskId} type="button" onClick={() => { setShowAllTasks(false); setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
-          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{taskTitle(task)}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
-          <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · Created {dateText(task.createdAt)} · {priorityLabel(task.priority)} priority</div>
+          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{taskDisplayTitle(task)}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
+          <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {formatDateOnly(task.dueDate)} · Created {dateText(task.createdAt)} · {priorityLabel(task.priority)} priority</div>
           {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
           <div className="mt-1 text-right font-mono text-[9px] text-fg-faint">ID {task.taskId}</div>
         </button>
@@ -521,7 +517,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
           <div className="grid grid-cols-2 gap-x-6 border border-line-soft bg-panel-2 px-4 py-1">
             <KeyVal k="Status" v={task.status} mono={false} />
             <KeyVal k="Priority" v={priorityLabel(task.priority)} mono={false} />
-            <KeyVal k="Due Date" v={dateText(task.dueDate)} />
+            <KeyVal k="Due Date" v={formatDateOnly(task.dueDate)} />
           </div>
           <div><h3 className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">Notes</h3><p className="mt-1 whitespace-pre-line break-words text-sm text-fg-dim">{task.notes || 'No notes recorded.'}</p></div>
           {linkedInteraction && <ComplaintLifecycleControls interaction={linkedInteraction} canUpdate={canCreate} busy={complaintUpdating} error={complaintUpdateError} onRequest={change => setComplaintChange(change)} />}
@@ -559,6 +555,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
             <Field label="Outcome"><Select value={interactionDraft.outcome} onChange={event => setInteractionDraft({ ...interactionDraft, outcome: event.target.value })}><option>Resolved</option><option>Follow-up Required</option><option>Escalated</option></Select></Field>
           </div>
           {followUpRequired && interactionDraft.type !== 'Complaint' && <Field label="Follow-up task priority"><Select value={interactionDraft.followUpPriority} onChange={event => setInteractionDraft({ ...interactionDraft, followUpPriority: event.target.value })}><option value="High">High</option><option value="Med">Medium</option><option value="Low">Low</option></Select></Field>}
+          {followUpRequired && <Field label="Follow-up task due date"><Input type="date" value={interactionDraft.followUpDueDate} onChange={event => setInteractionDraft({ ...interactionDraft, followUpDueDate: event.target.value })} required /></Field>}
           {interactionDraft.type === 'Goal Discussion' && <section className="border border-line-soft">
             <div className="flex items-center justify-between gap-3 border-b border-line-soft bg-panel-2 px-4 py-2">
               <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint">Goal</span>
@@ -652,7 +649,7 @@ function defaultTaskDate() {
 }
 
 type GoalDraft = { goalType: string; goalName: string; currentAmount: string; targetAmount: string; targetDate: string; accountId: string }
-type InteractionDraft = { type: string; channel: string; outcome: string; notes: string; followUpPriority: string }
+type InteractionDraft = { type: string; channel: string; outcome: string; notes: string; followUpPriority: string; followUpDueDate: string }
 type TaskDraft = { dueDate: string; priority: string; notes: string }
 
 function initialGoalDraft(): GoalDraft {
@@ -662,7 +659,7 @@ function initialGoalDraft(): GoalDraft {
 }
 
 function initialInteractionDraft(): InteractionDraft {
-  return { type: 'General Enquiry', channel: 'Phone', outcome: 'Resolved', notes: '', followUpPriority: 'Med' }
+  return { type: 'General Enquiry', channel: 'Phone', outcome: 'Resolved', notes: '', followUpPriority: 'Med', followUpDueDate: '' }
 }
 
 function initialTaskDraft(): TaskDraft {
@@ -687,6 +684,7 @@ function isValidGoal(goal: GoalDraft) {
 
 function isValidInteraction(interaction: InteractionDraft, goalMode: 'existing' | 'new', goal: GoalDraft, linkedGoal?: GoalRecord, updatedAmount = '') {
   if (!interaction.notes.trim()) return false
+  if (needsFollowUpTask(interaction) && !interaction.followUpDueDate) return false
   if (interaction.type !== 'Goal Discussion') return true
   return goalMode === 'existing'
     ? Boolean(linkedGoal) && (!updatedAmount.trim() || (Number.isFinite(Number(updatedAmount)) && Number(updatedAmount) >= 0))

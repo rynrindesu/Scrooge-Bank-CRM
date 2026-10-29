@@ -23,12 +23,18 @@ function validateGoal(body, partial = false) {
 }
 
 function validateInteraction(body) {
+  const parsedFollowUpDate = typeof body.followUpDueDate === 'string' ? new Date(`${body.followUpDueDate}T00:00:00.000Z`) : null;
+  const validFollowUpDate = /^\d{4}-\d{2}-\d{2}$/.test(body.followUpDueDate || '')
+    && Number.isFinite(parsedFollowUpDate?.getTime())
+    && parsedFollowUpDate.toISOString().slice(0, 10) === body.followUpDueDate;
+  const followUpRequired = body.outcome === 'Follow-up Required' || (body.type === 'Complaint' && body.outcome !== 'Resolved');
   return issues(
     !INTERACTION_TYPES.has(body.type) && { field: 'type', issue: 'is invalid' },
     !CHANNELS.has(body.channel) && { field: 'channel', issue: 'is invalid' },
     !OUTCOMES.has(body.outcome) && { field: 'outcome', issue: 'is invalid' },
     (typeof body.notes !== 'string') && { field: 'notes', issue: 'must be text' },
     body.followUpPriority !== undefined && !PRIORITIES.has(body.followUpPriority) && { field: 'followUpPriority', issue: 'must be Low, Med or High' },
+    followUpRequired && !validFollowUpDate && { field: 'followUpDueDate', issue: 'must be a valid YYYY-MM-DD date when a follow-up task is required' },
   );
 }
 
