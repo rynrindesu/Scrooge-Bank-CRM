@@ -22,10 +22,15 @@ function createApp({ db = shared, verifier, checkActive, clientAccess, accountCu
   const ingestion = createIngestionTriggerRoutes({ db, queue: ingestionQueue || createIngestionQueue() });
   const { createSignalRoutes } = require('./routes/signals');
   const signals = createSignalRoutes({ db });
-  // A signed-in Agent or an internal service. Admins have no per-client access, so they are refused.
+  // A signed-in Agent or an internal service.
   const agentOrService = (req, res, next) => {
     if (req.caller && req.caller.type === 'service') return next();
     return shared.requireRole('Agent')(req, res, next);
+  };
+  // A signed-in Agent, Admin, or an internal service (e.g. the snapshot).
+  const agentAdminOrService = (req, res, next) => {
+    if (req.caller && req.caller.type === 'service') return next();
+    return shared.requireRole('Agent', 'Admin')(req, res, next);
   };
   const app = express();
   app.disable('x-powered-by');
@@ -49,11 +54,11 @@ function createApp({ db = shared, verifier, checkActive, clientAccess, accountCu
   app.get('/api/admin/ingestion-batches', shared.requireRole('Admin'), shared.asyncHandler(batches.list));
   app.get('/api/admin/ingestion-batches/:batchId', shared.requireRole('Admin'), shared.asyncHandler(batches.detail));
   app.get('/api/admin/transactions', shared.requireRole('Admin'), shared.asyncHandler(transactions.list));
-  app.get('/api/clients/:clientId/transactions', agentOrService, shared.asyncHandler(transactions.clientList));
-  app.get('/api/clients/:clientId/transactions/summary', shared.requireRole('Agent'), shared.asyncHandler(transactions.summary));
-  app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent'), shared.asyncHandler(transactions.accountList));
+  app.get('/api/clients/:clientId/transactions', agentAdminOrService, shared.asyncHandler(transactions.clientList));
+  app.get('/api/clients/:clientId/transactions/summary', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.summary));
+  app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.accountList));
   app.post('/api/transactions/signals', shared.requireService(), shared.asyncHandler(signals.signals));
-  app.get('/api/transactions/:transactionId', shared.requireRole('Agent'), shared.asyncHandler(transactions.detail));
+  app.get('/api/transactions/:transactionId', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.detail));
   app.post('/api/transactions/ingest', shared.requireRole('Admin'), shared.asyncHandler(ingestion.trigger));
   app.post('/api/transactions/account-summaries', shared.requireService(), shared.asyncHandler(accountSummaries.summarise));
 

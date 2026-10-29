@@ -231,6 +231,7 @@ function FilterBar({ children, active, onClear, shown, total }: { children: Reac
   )
 }
 
+
 function FilterSelect({ label, width, value, onChange, children }: { label: string; width: string; value: string; onChange: (value: string) => void; children: React.ReactNode }) {
   return (
     <div className={width}>
@@ -241,7 +242,7 @@ function FilterSelect({ label, width, value, onChange, children }: { label: stri
   )
 }
 
-function FilterCombobox({ label, width, value, onChange, options, placeholder = 'All' }: {
+export function FilterCombobox({ label, width, value, onChange, options, placeholder = 'All' }: {
   label: string; width: string; value: string
   onChange: (value: string) => void
   options: { value: string; label: string }[]

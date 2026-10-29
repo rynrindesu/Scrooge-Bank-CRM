@@ -111,7 +111,8 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     }
     const id = clientId.toLowerCase();
 
-    if (req.user && !(await clientAccess.canViewClient(req.user, id))) {
+    const isAdmin = req.user && (req.user.role === 'Admin' || req.user.isRootAdmin);
+    if (req.user && !isAdmin && !(await clientAccess.canViewClient(req.user, id))) {
       throw new AppError('FORBIDDEN', 'You do not have access to this client');
     }
 
@@ -154,7 +155,8 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     }
 
     const ownerId = String(rows[0].client_id).toLowerCase();
-    if (!(await clientAccess.canViewClient(req.user, ownerId))) {
+    const isAdmin = req.user && (req.user.role === 'Admin' || req.user.isRootAdmin);
+    if (!isAdmin && !(await clientAccess.canViewClient(req.user, ownerId))) {
       throw new AppError('FORBIDDEN', 'You do not have access to this account');
     }
 
@@ -188,7 +190,8 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     if (!rows[0]) throw new AppError('NOT_FOUND', 'Transaction not found');
 
     // Asked before anything is returned or audited. No database transaction is open during the call.
-    if (!(await clientAccess.canViewClient(req.user, rows[0].client_id))) {
+    const isAdmin = req.user && (req.user.role === 'Admin' || req.user.isRootAdmin);
+    if (!isAdmin && !(await clientAccess.canViewClient(req.user, rows[0].client_id))) {
       throw new AppError('FORBIDDEN', 'You do not have access to this transaction');
     }
 
@@ -236,7 +239,8 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     if (problems.length) throw new AppError('VALIDATION_FAILED', 'Check the supplied fields', problems);
 
     const id = clientId.toLowerCase();
-    if (!(await clientAccess.canViewClient(req.user, id))) {
+    const isAdmin = req.user.role === 'Admin' || req.user.isRootAdmin;
+    if (!isAdmin && !(await clientAccess.canViewClient(req.user, id))) {
       throw new AppError('FORBIDDEN', 'You do not have access to this client');
     }
 

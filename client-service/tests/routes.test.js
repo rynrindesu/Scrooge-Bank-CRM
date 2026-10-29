@@ -72,7 +72,11 @@ test('list defaults and page-size bounds return the standard pagination envelope
   const call = await serve(t, createApp({
     ...auth, db: { withTransaction: async fn => fn({ query: async (sql, params) => {
       calls.push(params);
-      return { rows: sql.includes('COUNT(*)') ? [{ total: '0' }] : [] };
+      return {
+        rows: /SELECT COUNT\(\*\) AS total\s+FROM clients\.client/.test(sql)
+        ? [{ total: '0' }]
+        : []
+};
     } }) }
   }));
   for (const [query, page, pageSize] of [
