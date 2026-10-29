@@ -33,6 +33,7 @@ type ClientSummary = {
   clientId: string; fullName: string; assignedAgentId: string; email: string
   phoneNumber: string; status: 'Active' | 'Deactivated'
   verificationStatus: 'Pending' | 'Verified' | 'Rejected'; createdAt: string
+  accountCount: number
 }
 type ClientProfile = ClientSummary & {
   firstName: string | null; lastName: string | null; dateOfBirth: string
@@ -196,7 +197,7 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
           {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
             <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
             {admin && <td className="px-4 py-3">{agentNames[client.assignedAgentId] && <div className="text-fg">{agentNames[client.assignedAgentId]}</div>}<div className="font-mono text-[11px] text-fg-faint break-all">{client.assignedAgentId}</div></td>}
-            <td className="px-4 py-3 text-center text-fg-dim" aria-label="Account count not available yet" title="Not available yet">—</td>
+            <td className="px-4 py-3 text-center text-fg-dim">{client.accountCount}</td>
             <td className="px-4 py-3"><Status status={client.status} /></td><td className="px-4 py-3 text-fg-faint" aria-hidden="true">▸</td>
           </tr>)}
         </tbody>

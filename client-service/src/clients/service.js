@@ -180,8 +180,9 @@ function createClients(
                 ? `WHERE ${filters.join(" AND ")}`
                 : "";
             const { rows } = await tx.query(
-                `SELECT ${SUMMARY_COLUMNS}
-         FROM clients.client
+                `SELECT ${SUMMARY_COLUMNS},
+         (SELECT COUNT(*)::integer FROM clients.account WHERE client_id = c.client_id) AS "accountCount"
+         FROM clients.client c
          ${where}
          ORDER BY created_at DESC, client_id DESC
          LIMIT ${bind(pageSize)} OFFSET ${bind(offset)}
