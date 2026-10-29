@@ -28,6 +28,7 @@ function validateInteraction(body) {
     !CHANNELS.has(body.channel) && { field: 'channel', issue: 'is invalid' },
     !OUTCOMES.has(body.outcome) && { field: 'outcome', issue: 'is invalid' },
     (typeof body.notes !== 'string') && { field: 'notes', issue: 'must be text' },
+    body.followUpPriority !== undefined && !PRIORITIES.has(body.followUpPriority) && { field: 'followUpPriority', issue: 'must be Low, Med or High' },
   );
 }
 

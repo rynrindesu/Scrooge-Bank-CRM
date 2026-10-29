@@ -202,11 +202,39 @@ function Placeholder({ title }: { title: string }) {
 type WorkspaceKind = 'goal' | 'interaction' | 'task'
 type GoalRecord = { goalId: string; accountId: string | null; goalName: string; goalType: string; currentAmount: string; targetAmount: string; targetDate: string; status: string }
 type InteractionRecord = { interactionId: string; goalId: string | null; type: string; channel: string; notes: string; outcome: string; complaintStatus: string | null; createdAt: string }
-type TaskRecord = { taskId: string; interactionId: string | null; interactionType: string | null; interactionOutcome: string | null; complaintStatus: string | null; dueDate: string; priority: string; status: string; notes: string | null }
+type TaskRecord = { taskId: string; interactionId: string | null; interactionType: string | null; interactionOutcome: string | null; complaintStatus: string | null; dueDate: string; priority: string; status: string; notes: string | null; createdAt: string; updatedAt: string }
+type OngoingTaskSort = 'nearest' | 'furthest'
+type OngoingTaskPriority = 'High' | 'Med' | 'Low'
 type AccountRecord = { accountId: string; type: string; status: string }
 type PageResult<T> = { items: T[] }
 type WorkspaceDetail = { kind: 'goal' | 'interaction' | 'task'; id: string }
 type ComplaintChange = { interactionId: string; nextStatus: string; resume: boolean }
+
+function taskTitle(task: TaskRecord) {
+  const description = task.notes?.trim() || 'Follow-up task'
+  if (task.interactionType === 'Complaint') return `Complaint: ${description}`
+  if (task.interactionOutcome === 'Follow-up Required') return `Follow-up required: ${description}`
+  return description
+}
+
+function priorityLabel(priority: string) {
+  return priority === 'Med' ? 'Medium' : priority
+}
+
+function sortOngoingTasks(tasks: TaskRecord[], sort: OngoingTaskSort) {
+  const priority = { High: 0, Med: 1, Low: 2 }
+  return [...tasks].sort((left, right) => {
+    const leftDueTime = Date.parse(left.dueDate)
+    const rightDueTime = Date.parse(right.dueDate)
+    const priorityOrder = (priority[left.priority as keyof typeof priority] ?? 1) - (priority[right.priority as keyof typeof priority] ?? 1)
+    if (sort === 'nearest') return priorityOrder || leftDueTime - rightDueTime
+    return priorityOrder || rightDueTime - leftDueTime
+  })
+}
+
+function sortCompletedTasks(tasks: TaskRecord[]) {
+  return [...tasks].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+}
 
 function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate: boolean }) {
   const [revision, setRevision] = useState(0)
@@ -226,6 +254,8 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
   const [complaintUpdateError, setComplaintUpdateError] = useState('')
   const [showAllInteractions, setShowAllInteractions] = useState(false)
   const [showAllTasks, setShowAllTasks] = useState(false)
+  const [ongoingTaskSort, setOngoingTaskSort] = useState<OngoingTaskSort>('nearest')
+  const [ongoingTaskPriorities, setOngoingTaskPriorities] = useState<OngoingTaskPriority[]>(['High', 'Med', 'Low'])
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const keys = useRef(createIdempotencyKeys())
@@ -346,10 +376,10 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
       {interactions.loading ? <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
         : interactions.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{interactions.error}</p><Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>
         : <div className="flex flex-col h-96">
-          <div className="flex-1 overflow-hidden p-4">
+          <div className="flex-1 overflow-y-auto p-4">
             {(interactions.data?.items ?? []).length === 0
               ? <p className="text-xs text-fg-faint">No interactions recorded.</p>
-              : (interactions.data?.items ?? []).slice(0, 3).map(item => <button key={item.interactionId} type="button" onClick={() => { setComplaintUpdateError(''); setDetail({ kind: 'interaction', id: item.interactionId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan last:border-0">
+              : (interactions.data?.items ?? []).slice(0, 5).map(item => <button key={item.interactionId} type="button" onClick={() => { setComplaintUpdateError(''); setDetail({ kind: 'interaction', id: item.interactionId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan last:border-0">
                 <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg">{item.type}</strong><Badge tone={item.outcome === 'Resolved' ? 'signal' : item.outcome === 'Escalated' ? 'danger' : 'amber'}>{item.outcome}</Badge></div>
                 <div className="mt-1 font-mono text-[10px] text-fg-faint">{item.channel} · {dateText(item.createdAt)}</div>
                 <p className="mt-1 text-xs text-fg-dim whitespace-pre-line break-words">{item.notes}</p>
@@ -365,22 +395,18 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
       {tasks.loading ? <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
         : tasks.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{tasks.error}</p><Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>
         : (() => {
-          const pri = { High: 0, Med: 1, Low: 2 }
-          const byPriDue = (a: TaskRecord, b: TaskRecord) => {
-            const p = (pri[a.priority as keyof typeof pri] ?? 1) - (pri[b.priority as keyof typeof pri] ?? 1)
-            return p !== 0 ? p : a.dueDate.localeCompare(b.dueDate)
-          }
-          const ongoing = (tasks.data?.items ?? []).filter(t => t.status !== 'Done').sort(byPriDue)
+          const ongoing = sortOngoingTasks((tasks.data?.items ?? []).filter(task => task.status !== 'Done'), ongoingTaskSort)
           const hasDone = (tasks.data?.items ?? []).some(t => t.status === 'Done')
           return <div className="flex flex-col h-96">
-            <div className="flex-1 overflow-hidden p-4">
+            <div className="flex-1 overflow-y-auto p-4">
               {ongoing.length === 0 && !hasDone
                 ? <p className="text-xs text-fg-faint">No tasks recorded.</p>
-                : ongoing.slice(0, 3).map(task => (
+                : ongoing.slice(0, 5).map(task => (
                   <button key={task.taskId} type="button" onClick={() => { setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
-                    <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{task.notes || 'Follow-up task'}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
-                    <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · {task.priority} priority</div>
+                    <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{taskTitle(task)}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
+                    <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · Created {dateText(task.createdAt)} · {priorityLabel(task.priority)} priority</div>
                     {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
+                    <div className="mt-1 text-right font-mono text-[9px] text-fg-faint">ID {task.taskId}</div>
                   </button>
                 ))}
             </div>
@@ -425,23 +451,41 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
     )}
 
     {showAllTasks && (() => {
-      const pri = { High: 0, Med: 1, Low: 2 }
-      const byPriDue = (a: TaskRecord, b: TaskRecord) => {
-        const p = (pri[a.priority as keyof typeof pri] ?? 1) - (pri[b.priority as keyof typeof pri] ?? 1)
-        return p !== 0 ? p : a.dueDate.localeCompare(b.dueDate)
-      }
-      const ongoing = (tasks.data?.items ?? []).filter(t => t.status !== 'Done').sort(byPriDue)
-      const done = (tasks.data?.items ?? []).filter(t => t.status === 'Done').sort(byPriDue)
+      const ongoing = sortOngoingTasks((tasks.data?.items ?? []).filter(task =>
+        task.status !== 'Done' && ongoingTaskPriorities.includes(task.priority as OngoingTaskPriority),
+      ), ongoingTaskSort)
+      const done = sortCompletedTasks((tasks.data?.items ?? []).filter(task => task.status === 'Done'))
       const renderTask = (task: TaskRecord) => (
         <button key={task.taskId} type="button" onClick={() => { setShowAllTasks(false); setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
-          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{task.notes || 'Follow-up task'}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
-          <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · {task.priority} priority</div>
+          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{taskTitle(task)}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
+          <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {dateText(task.dueDate)} · Created {dateText(task.createdAt)} · {priorityLabel(task.priority)} priority</div>
           {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
+          <div className="mt-1 text-right font-mono text-[9px] text-fg-faint">ID {task.taskId}</div>
         </button>
       )
       return <Modal title="All Tasks" onClose={() => setShowAllTasks(false)} wide centered viewport>
         <div className="space-y-0">
-          {ongoing.length > 0 && <><div className="pb-1 font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line-soft">Ongoing</div>{ongoing.map(renderTask)}</>}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft py-2">
+            <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">Ongoing</div>
+            <div className="flex flex-wrap items-center gap-3">
+              <fieldset aria-label="Filter ongoing tasks by priority" className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-[0.08em] text-fg-dim">
+                <legend className="sr-only">Priority</legend>
+                <span aria-hidden="true">Priority</span>
+                {(['High', 'Med', 'Low'] as const).map(priority => <label key={priority} className="flex items-center gap-1.5 normal-case tracking-normal cursor-pointer">
+                  <input type="checkbox" checked={ongoingTaskPriorities.includes(priority)} onChange={event => setOngoingTaskPriorities(current => event.target.checked ? [...current, priority] : current.filter(value => value !== priority))} className="accent-signal" />
+                  <span>{priority === 'Med' ? 'Medium' : priority}</span>
+                </label>)}
+              </fieldset>
+              <label className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.08em] text-fg-dim">
+                <span>Due date</span>
+                <Select aria-label="Sort ongoing tasks" value={ongoingTaskSort} onChange={event => setOngoingTaskSort(event.target.value as OngoingTaskSort)} className="text-[11px] normal-case tracking-normal">
+                  <option value="nearest">Nearest</option>
+                  <option value="furthest">Furthest</option>
+                </Select>
+              </label>
+            </div>
+          </div>
+          {ongoing.length ? ongoing.map(renderTask) : <p className="py-3 text-xs text-fg-faint">No ongoing tasks.</p>}
           {done.length > 0 && <><div className="pb-1 pt-6 font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line-soft">Completed</div>{done.map(renderTask)}</>}
         </div>
       </Modal>
@@ -476,7 +520,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-x-6 border border-line-soft bg-panel-2 px-4 py-1">
             <KeyVal k="Status" v={task.status} mono={false} />
-            <KeyVal k="Priority" v={task.priority} mono={false} />
+            <KeyVal k="Priority" v={priorityLabel(task.priority)} mono={false} />
             <KeyVal k="Due Date" v={dateText(task.dueDate)} />
           </div>
           <div><h3 className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">Notes</h3><p className="mt-1 whitespace-pre-line break-words text-sm text-fg-dim">{task.notes || 'No notes recorded.'}</p></div>
@@ -514,6 +558,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
             <Field label="Channel"><Select value={interactionDraft.channel} onChange={event => setInteractionDraft({ ...interactionDraft, channel: event.target.value })}><option>Email</option><option>In-Person</option><option>Phone</option><option>Video Call</option></Select></Field>
             <Field label="Outcome"><Select value={interactionDraft.outcome} onChange={event => setInteractionDraft({ ...interactionDraft, outcome: event.target.value })}><option>Resolved</option><option>Follow-up Required</option><option>Escalated</option></Select></Field>
           </div>
+          {followUpRequired && interactionDraft.type !== 'Complaint' && <Field label="Follow-up task priority"><Select value={interactionDraft.followUpPriority} onChange={event => setInteractionDraft({ ...interactionDraft, followUpPriority: event.target.value })}><option value="High">High</option><option value="Med">Medium</option><option value="Low">Low</option></Select></Field>}
           {interactionDraft.type === 'Goal Discussion' && <section className="border border-line-soft">
             <div className="flex items-center justify-between gap-3 border-b border-line-soft bg-panel-2 px-4 py-2">
               <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint">Goal</span>
@@ -548,11 +593,11 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
             </div>
           </section>}
           <Field label="Notes"><Textarea rows={3} value={interactionDraft.notes} onChange={event => setInteractionDraft({ ...interactionDraft, notes: event.target.value })} required maxLength={2000} autoFocus placeholder="Summary of the interaction…" /></Field>
-          {followUpRequired && <div className="font-mono text-[11px] text-amber border border-amber/40 bg-amber-dim/40 px-3 py-2">A follow-up task will be created and assigned to you.</div>}
+          {followUpRequired && <div className="font-mono text-[11px] text-amber border border-amber/40 bg-amber-dim/40 px-3 py-2">{interactionDraft.type === 'Complaint' ? 'A high-priority follow-up task will be created and assigned to you.' : `A follow-up task with ${priorityLabel(interactionDraft.followUpPriority).toLowerCase()} priority will be created and assigned to you.`}</div>}
         </fieldset>}
         {form === 'task' && <fieldset disabled={saving} className="space-y-4">
           <Field label="Due Date"><Input type="date" value={taskDraft.dueDate} onChange={event => setTaskDraft({ ...taskDraft, dueDate: event.target.value })} required /></Field>
-          <Field label="Priority"><Select value={taskDraft.priority} onChange={event => setTaskDraft({ ...taskDraft, priority: event.target.value })}><option>Low</option><option>Med</option><option>High</option></Select></Field>
+          <Field label="Priority"><Select value={taskDraft.priority} onChange={event => setTaskDraft({ ...taskDraft, priority: event.target.value })}><option>Low</option><option value="Med">Medium</option><option>High</option></Select></Field>
           <Field label="Notes"><Textarea rows={4} value={taskDraft.notes} onChange={event => setTaskDraft({ ...taskDraft, notes: event.target.value })} required maxLength={2000} placeholder="What needs to be followed up?" /></Field>
         </fieldset>}
         {saveError && <p role="alert" className="text-sm text-danger">{saveError}</p>}
@@ -607,7 +652,7 @@ function defaultTaskDate() {
 }
 
 type GoalDraft = { goalType: string; goalName: string; currentAmount: string; targetAmount: string; targetDate: string; accountId: string }
-type InteractionDraft = { type: string; channel: string; outcome: string; notes: string }
+type InteractionDraft = { type: string; channel: string; outcome: string; notes: string; followUpPriority: string }
 type TaskDraft = { dueDate: string; priority: string; notes: string }
 
 function initialGoalDraft(): GoalDraft {
@@ -617,7 +662,7 @@ function initialGoalDraft(): GoalDraft {
 }
 
 function initialInteractionDraft(): InteractionDraft {
-  return { type: 'General Enquiry', channel: 'Phone', outcome: 'Follow-up Required', notes: '' }
+  return { type: 'General Enquiry', channel: 'Phone', outcome: 'Resolved', notes: '', followUpPriority: 'Med' }
 }
 
 function initialTaskDraft(): TaskDraft {

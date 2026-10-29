@@ -79,7 +79,7 @@ function mapTask(row) {
     priority: row.priority,
     status: row.status,
     source: row.source,
-    notes: row.notes,
+    notes: row.interaction_notes ?? row.notes,
     interactionType: row.interaction_type || null,
     interactionOutcome: row.interaction_outcome || null,
     complaintStatus: row.interaction_complaint_status || null,
@@ -92,9 +92,12 @@ function isFollowUpRequired(body) {
   return body.outcome === 'Follow-up Required' || (body.type === 'Complaint' && body.outcome !== 'Resolved');
 }
 
+function interactionTaskPriority(body) {
+  return body.type === 'Complaint' ? 'High' : body.followUpPriority || 'Med';
+}
+
 function interactionTaskNotes(interaction) {
-  const summary = interaction.notes.trim().replace(/\s+/g, ' ').slice(0, 100);
-  return `${interaction.type} · ${interaction.interaction_id}${summary ? `: ${summary}` : ''}`;
+  return interaction.notes.trim().replace(/\s+/g, ' ').slice(0, 100);
 }
 
 function initialGoalAmount(body) {
@@ -225,7 +228,7 @@ function createApp({
       const interactionResult = await tx.query(
         `INSERT INTO interaction (client_id, agent_id, type, channel, goal_id, notes, outcome, complaint_status)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-        [req.params.clientId, actorId(req), req.body.type, req.body.channel, req.body.goalId || null, req.body.notes, req.body.outcome, req.body.type === 'Complaint' ? 'Open' : null],
+        [req.params.clientId, actorId(req), req.body.type, req.body.channel, req.body.goalId || null, req.body.notes, req.body.outcome, req.body.type === 'Complaint' ? (req.body.outcome === 'Resolved' ? 'Closed' : 'Open') : null],
       );
       const interaction = interactionResult.rows[0];
       let task = null;
@@ -233,7 +236,7 @@ function createApp({
         const taskResult = await tx.query(
           `INSERT INTO task (interaction_id, client_id, assigned_agent_id, due_date, priority, source, notes)
            VALUES ($1, $2, $3, $4, $5, 'Agent', $6) RETURNING *`,
-          [interaction.interaction_id, req.params.clientId, actorId(req), defaultDueDate(), req.body.type === 'Complaint' ? 'High' : 'Med', interactionTaskNotes(interaction)],
+          [interaction.interaction_id, req.params.clientId, actorId(req), defaultDueDate(), interactionTaskPriority(req.body), interactionTaskNotes(interaction)],
         );
         task = taskResult.rows[0];
       }
@@ -330,7 +333,8 @@ function createApp({
     const params = agentOnly ? [req.params.clientId, actorId(req), pageSize, offset] : [req.params.clientId, pageSize, offset];
     const limitOffset = agentOnly ? '$3 OFFSET $4' : '$2 OFFSET $3';
     const [rows, count] = await Promise.all([
-      pool.query(`SELECT t.*, i.type AS interaction_type, i.outcome AS interaction_outcome,
+            pool.query(`SELECT t.*, i.type AS interaction_type, i.outcome AS interaction_outcome,
+              i.notes AS interaction_notes,
              i.complaint_status AS interaction_complaint_status
           FROM task t LEFT JOIN interaction i ON i.interaction_id = t.interaction_id
           WHERE ${agentOnly ? 't.client_id = $1 AND t.assigned_agent_id = $2' : 't.client_id = $1'}
@@ -399,6 +403,8 @@ function createApp({
   const VALID_OUTCOMES = new Set(['Resolved', 'Follow-up Required', 'Escalated']);
   const VALID_COMPLAINT_STATUSES = new Set(['Open', 'Investigating', 'Resolved', 'Closed']);
 
+  app.get('/api/admin/interactions/audit-logs', requireRole('Admin'), db.listAuditLogs({ getPool: () => database.getPool() }));
+
   app.get('/api/admin/interactions', requireRole('Admin'), asyncHandler(async (req, res) => {
     const details = [];
     if (req.query.type && !VALID_INTERACTION_TYPES.has(req.query.type)) details.push({ field: 'type', issue: 'invalid value' });
@@ -455,4 +461,4 @@ function createApp({
   return app;
 }
 
-module.exports = { createApp, initialGoalAmount, interactionTaskNotes, isFollowUpRequired, shouldResolveOnTaskCompletion };
+module.exports = { createApp, initialGoalAmount, interactionTaskNotes, interactionTaskPriority, isFollowUpRequired, shouldResolveOnTaskCompletion };
