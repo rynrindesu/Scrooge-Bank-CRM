@@ -846,13 +846,12 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
           <div className="mt-4"><Details client={client} personalOnly /></div>
         </div>
       </Panel>
-      {/* Client workspace cards — agents only; admins see the header panel above only */}
-      {isAgent && <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <ClientWorkspace clientId={client.clientId} canCreate={client.status === 'Active'} />
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <ClientWorkspace clientId={client.clientId} canCreate={isAgent && client.status === 'Active'} />
         <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
         <SnapshotTransactionsCard clientId={client.clientId} />
         <CaseSummaryCard clientId={client.clientId} />
-      </div>}
+      </div>
       {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
         explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}
         onConfirm={reason => api.deactivateClient(client.clientId, reason)}
