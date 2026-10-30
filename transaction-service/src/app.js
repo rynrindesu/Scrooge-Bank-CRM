@@ -22,11 +22,6 @@ function createApp({ db = shared, verifier, checkActive, clientAccess, accountCu
   const ingestion = createIngestionTriggerRoutes({ db, queue: ingestionQueue || createIngestionQueue() });
   const { createSignalRoutes } = require('./routes/signals');
   const signals = createSignalRoutes({ db });
-  // A signed-in Agent or an internal service.
-  const agentOrService = (req, res, next) => {
-    if (req.caller && req.caller.type === 'service') return next();
-    return shared.requireRole('Agent', 'Admin')(req, res, next);
-  };
   // A signed-in Agent, Admin, or an internal service (e.g. the snapshot).
   const agentAdminOrService = (req, res, next) => {
     if (req.caller && req.caller.type === 'service') return next();
