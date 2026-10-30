@@ -1,6 +1,9 @@
 'use strict';
 /**
  * Decides whether a user may see a client's data: an Admin, or the Agent the client is assigned to.
+ * An Admin is allowed for any client without asking client-service, on purpose. So an Admin asking for a
+ * client that does not exist gets an empty page (and a Read audit entry for that ID), where an Agent gets
+ * 403. Do not "fix" this by looking the client up for Admins.
  * The answer comes from client-service (GET /api/clients/{clientId}, which returns assignedAgentId),
  * called with this service's own token through callService.
  *

@@ -2,12 +2,12 @@
 /**
  * Transaction lists, newest first by transaction date, with filters and pages:
  *   GET /api/admin/transactions                    all clients, for Admins
- *   GET /api/clients/:clientId/transactions        one client, for its assigned Agent or an
+ *   GET /api/clients/:clientId/transactions        one client, for its assigned Agent, an Admin or an
  *                                                  internal service (the client snapshot)
  *   GET /api/accounts/:accountId/transactions      one account, for the Agent its client is
- *                                                  assigned to
+ *                                                  assigned to, or an Admin
  *   GET /api/clients/:clientId/transactions/summary  one client's totals and per-day sums, for the
- *                                                  Agent the client is assigned to
+ *                                                  Agent the client is assigned to, or an Admin
  * Checks the query string, runs parameterised SQL (never user text in the SQL), records a Read
  * audit entry in the same transaction because this is client data, and returns JSON shaped by
  * lib/mappers.js. The role check is applied where each route is registered.
@@ -105,6 +105,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
    * - An Agent must be the client's assigned Agent (checked with client-service before any read).
    * - An internal service (the interaction-service snapshot) has already checked that, so the
    *   check is skipped, and the read is audited under the service's client ID.
+   * - An Admin may read any client; the read is audited under their own user ID.
    * The role gate is applied where the route is registered (Agent, Admin or service).
    */
   async function clientList(req, res) {
@@ -129,7 +130,8 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
   }
 
   /**
-   * One account's transactions, for the Agent its client is assigned to.
+   * One account's transactions, for the Agent its client is assigned to, or an Admin (who may read any
+   * account; the read is audited under their own user ID).
    *
    * The owning client is read from the account's own transactions, then checked with
    * client-service before any list is read. An account with no transactions has no owner to
@@ -173,7 +175,8 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
   }
 
   /**
-   * One transaction, for the Agent its client is assigned to. Every transaction belongs to a batch
+   * One transaction, for the Agent its client is assigned to, or an Admin (who may read any transaction;
+   * the read is audited under their own user ID). Every transaction belongs to a batch
    * (batch_id is NOT NULL), so the batch is joined with a plain JOIN.
    */
   async function detail(req, res) {
@@ -215,7 +218,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
 
   /**
    * One client's money in and out over the last `days` Singapore days (default 30, at most 90),
-   * for the Agent the client is assigned to. Only Completed transactions count, the same rule the
+   * for the Agent the client is assigned to, or an Admin. Only Completed transactions count, the same rule the
    * scoring service uses for net flow. `accountId` narrows it to one account.
    *
    * One aggregate query, grouped by Singapore day and type, so no raw transactions are returned.

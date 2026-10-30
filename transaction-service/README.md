@@ -17,7 +17,7 @@ handling come from `@crm/shared`.
 | GET | `/api/admin/transactions/audit-logs?entityId=&agentId=&crudAction=&from=&to=&includeAuditReads=&page=&pageSize=` | Admin | This service's audit trail (`transactions.audit_log`), newest first, for the Admin Audit page. Served by the shared `listAuditLogs()` handler (filters and paging as in `/shared/README.md`). Each view is itself audited |
 | GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), Admin, or an internal service | One client's transactions across all their accounts, newest first by transaction date |
 | GET | `/api/clients/{clientId}/transactions/summary?days=&accountId=` | Agent (client assigned to them), or Admin | One client's money in and out over the last `days` Singapore days (default 30, at most 90): `totalDeposits`, `totalWithdrawals`, `netFlow` and a `daily` list with every day of the window. Completed transactions only. Service tokens are refused |
-| GET | `/api/accounts/{accountId}/transactions?status=&transactionType=&from=&to=&page=&pageSize=` | Agent (client assigned to them) | One account's transactions, newest first by transaction date |
+| GET | `/api/accounts/{accountId}/transactions?status=&transactionType=&from=&to=&page=&pageSize=` | Agent (client assigned to them), or Admin | One account's transactions, newest first by transaction date |
 | GET | `/api/transactions/{transactionId}` | Agent (client assigned to them), or Admin | One transaction, with its ingestion source file and ingestion time |
 | POST | `/api/transactions/account-summaries` | Service token only (client-service) | Body `{ "accountIds": [...] }` (1 to 100 UUIDs). Per account, the totals client-service needs to work out a balance: `netFlow` (Completed deposits minus Completed withdrawals, 2 decimals), `pendingCount` and `lastTransactionDate`, plus `asOf` (the end of the Singapore day of the newest Successful or PartiallySuccessful file). Accounts with no transactions are left out. No audit entry: only totals leave this service |
 | POST | `/api/transactions/signals` | Service token only (scoring Lambda) | Body `{ "windowDays": 30, "clients": [{ "clientId": "...", "accountIds": [...] }] }`: `windowDays` 1 to 365, up to 100 clients, up to 100 accounts each. Per client, pooled over the accounts sent with it (a row counts only when its client and account both match): `lastTransactionDate`, `recentCount`, `previousCount`, `recentNetFlow`, `previousNetFlow` and `recentFailedCount`. "Recent" is the last `windowDays`, "previous" the `windowDays` before that. Net flow is Completed deposits minus Completed withdrawals, as a decimal string. Aggregates only: raw transactions are never returned. Audited as one `Read` entry |
@@ -32,8 +32,9 @@ Three routes accept service tokens:
 - `POST /api/transactions/account-summaries` is for service tokens only (client-service). User tokens get 403.
 - `POST /api/transactions/signals` is for the scoring service token only. User tokens, Agents and Admins get 403.
 
-Admins may read any client's transactions on the client transactions list, the client summary and the single-transaction
-route, with no assigned-Agent check. Their reads are audited under their own user ID. The account route stays Agent-only.
+Admins may read any client's transactions on the client transactions list, the client summary, the account transactions
+list and the single-transaction route, with no assigned-Agent check. Their reads are audited under their own user ID. An
+Admin asking for a client that does not exist gets an empty page (an Agent gets 403).
 
 ## Audit log
 
