@@ -279,11 +279,12 @@ test('listing the client route for service tokens does not open any other route 
   });
 });
 
-test('account transactions: 401 without a token, 403 for an Admin or a service token', async () => {
+test('account transactions: 401 without a token, 200 for an Admin, 403 for a service token', async () => {
   await withServer(async (call) => {
     const path = `/api/accounts/${OWN_ACCOUNT}/transactions`;
     assert.equal((await call(path)).status, 401);
-    assert.equal((await call(path, 'admin')).status, 403);
+    assert.equal((await call(path, 'admin')).status, 200);
+    assert.equal((await call(`/api/accounts/${OTHER_ACCOUNT}/transactions`, 'admin')).status, 200);
     assert.equal((await call(path, 'service')).status, 403);
   });
 });

@@ -22,8 +22,13 @@ function createApp({ db = shared, verifier, checkActive, clientAccess, accountCu
   const ingestion = createIngestionTriggerRoutes({ db, queue: ingestionQueue || createIngestionQueue() });
   const { createSignalRoutes } = require('./routes/signals');
   const signals = createSignalRoutes({ db });
-  // A signed-in Agent or Admin, or an internal service.
-  const userOrService = (req, res, next) => {
+  // A signed-in Agent or an internal service.
+  const agentOrService = (req, res, next) => {
+    if (req.caller && req.caller.type === 'service') return next();
+    return shared.requireRole('Agent', 'Admin')(req, res, next);
+  };
+  // A signed-in Agent, Admin, or an internal service (e.g. the snapshot).
+  const agentAdminOrService = (req, res, next) => {
     if (req.caller && req.caller.type === 'service') return next();
     return shared.requireRole('Agent', 'Admin')(req, res, next);
   };
@@ -51,9 +56,9 @@ function createApp({ db = shared, verifier, checkActive, clientAccess, accountCu
   app.get('/api/admin/transactions/audit-logs', shared.requireRole('Admin'),
     shared.listAuditLogs({ getPool: () => db.getPool() }));
   app.get('/api/admin/transactions', shared.requireRole('Admin'), shared.asyncHandler(transactions.list));
-  app.get('/api/clients/:clientId/transactions', userOrService, shared.asyncHandler(transactions.clientList));
+  app.get('/api/clients/:clientId/transactions', agentAdminOrService, shared.asyncHandler(transactions.clientList));
   app.get('/api/clients/:clientId/transactions/summary', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.summary));
-  app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent'), shared.asyncHandler(transactions.accountList));
+  app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.accountList));
   app.post('/api/transactions/signals', shared.requireService(), shared.asyncHandler(signals.signals));
   app.get('/api/transactions/:transactionId', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.detail));
   app.post('/api/transactions/ingest', shared.requireRole('Admin'), shared.asyncHandler(ingestion.trigger));

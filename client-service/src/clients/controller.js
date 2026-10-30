@@ -25,9 +25,10 @@ function createClientsController(service) {
     }
 
     async function listAll(req, res) {
-        const paging = pagination(req.query, ["status"]);
+        const paging = pagination(req.query, ["status", "agentId"]);
         const status = clientStatusParameter(req.query.status);
-        res.json(await service.listAll(req.user.userId, { ...paging, status }));
+        const agentId = req.query.agentId ? uuidParameter(req.query.agentId, "agentId") : undefined;
+        res.json(await service.listAll(req.user.userId, { ...paging, status, agentId }));
     }
 
     async function get(req, res) {
