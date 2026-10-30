@@ -116,7 +116,7 @@ function AuditDirectory() {
                             <td className="px-4 py-3 whitespace-nowrap text-fg-dim"><time dateTime={entry.dateTime}>{time(entry.dateTime)}</time></td>
                             <td className="px-4 py-3"><Badge>{serviceLabel(entry.service)}</Badge></td>
                             <td className="px-4 py-3"><AuditActor entry={entry} /></td>
-                            <td className="px-4 py-3"><Badge tone="cyan">{entry.crudAction}</Badge><div className={`mt-1${service === 'transactions' && ingestionTarget(entry) ? ' max-w-[16rem] break-words' : ''}`}>{auditSummary(entry)}</div>{auditOutcome(entry) && <div className={auditOutcome(entry) === 'Failure' ? 'text-danger' : 'text-fg-dim'}>{auditOutcome(entry)}</div>}</td>
+                            <td className="px-4 py-3"><Badge tone="cyan">{entry.crudAction}</Badge><div className={`mt-1${ingestionTarget(entry) ? ' max-w-[16rem] break-words' : ''}`}>{auditSummary(entry)}</div>{auditOutcome(entry) && <div className={auditOutcome(entry) === 'Failure' ? 'text-danger' : 'text-fg-dim'}>{auditOutcome(entry)}</div>}</td>
                             <td className="px-4 py-3"><div>{targetLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.entityId}</div></td>
                             <td className="px-4 py-3"><Button size="sm" onClick={() => setSelected(entry)} aria-label={`View audit record ${entry.logId}`}>View record</Button></td>
                         </tr>)}</tbody>
