@@ -152,7 +152,7 @@ test('an account filter is added as a parameter, in lower case', async () => {
 test('the read is logged on the client, attributed to the Agent', async () => {
   const db = fakeDb();
   await run(db, allow(true), { clientId: CLIENT.toUpperCase() });
-  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: AGENT.userId }]);
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: AGENT.userId, afterValue: { resource: 'client-transactions-summary' } }]);
 });
 
 test('the access check is asked about the client for this Agent', async () => {

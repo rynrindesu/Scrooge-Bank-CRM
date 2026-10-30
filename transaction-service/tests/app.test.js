@@ -7,7 +7,7 @@
  *   - unknown routes give the standard "not found" error
  *   - the ingestion batch history is Admin only (Agents and service tokens get 403)
  *   - an Admin can list batches and open one, and a bad filter gives 400
- *   - a client's transactions: an assigned Agent or an internal service, never an Admin
+ *   - a client's transactions: an assigned Agent, an Admin or an internal service
  *   - an account's transactions: an assigned Agent only
  * Does not check the details of the data; the other two test files do that.
  */
@@ -15,6 +15,7 @@ process.env.COGNITO_SERVICE_CLIENT_IDS = 'internal';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createApp } = require('../src/app');
+const { createClientAccess } = require('../src/lib/client-access');
 
 const userId = '22222222-2222-4222-8222-222222222222';
 const payloads = {
@@ -41,11 +42,13 @@ const txRow = {
   date: new Date('2026-10-04T08:30:00Z'), status: 'Completed', batch_id: batchRow.batch_id,
 };
 const audits = [];
-const fakeAccess = {
-  // The Agent in the token is assigned to client aaaaaaaa-... and to no other.
-  canViewClient: async (user, clientId) =>
-    user.userId === userId && clientId === 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-};
+// The real check, with a fake client-service: the Agent in the token is assigned to client aaaaaaaa-... and to no other.
+const fakeAccess = createClientAccess({
+  baseUrl: 'http://client-service.test',
+  call: async (url) => ({
+    data: { assignedAgentId: url.endsWith('/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') ? userId : 'another-agent' },
+  }),
+});
 const OWN_ACCOUNT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const OTHER_ACCOUNT = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const EMPTY_ACCOUNT = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
@@ -179,12 +182,14 @@ test('an Admin can list transactions, and the read is audited', async () => {
   });
 });
 
-test('transaction detail: 401 without a token, 200 for an Admin, 403 for a service token', async () => {
+test('transaction detail: 401 without a token, 403 for a service token, an Admin can open it', async () => {
   await withServer(async (call) => {
     const path = '/api/transactions/cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     assert.equal((await call(path)).status, 401);
-    assert.equal((await call(path, 'admin')).status, 200);
     assert.equal((await call(path, 'service')).status, 403);
+    const before = audits.length;
+    assert.equal((await call(path, 'admin')).status, 200);
+    assert.deepEqual(audits.slice(before).map((a) => [a.crudAction, a.agentId]), [['Read', userId]]);
   });
 });
 
@@ -208,7 +213,7 @@ test('an Agent can open the transaction of their client, and the view is audited
 const OWN_CLIENT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const OTHER_CLIENT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
-test('client transactions: 401 without a token, 200 for an Admin', async () => {
+test('client transactions: 401 without a token, an Admin can read any client', async () => {
   await withServer(async (call) => {
     const path = `/api/clients/${OWN_CLIENT}/transactions`;
     assert.equal((await call(path)).status, 401);
@@ -322,13 +327,13 @@ test('account transactions: a malformed id or an unsupported filter gives 400', 
   });
 });
 
-test('client transaction summary: 401 without a token, 200 for Admin, 403 for service; Agent only for their own client', async () => {
+test('client transaction summary: Agent (own client) or Admin, never a service token', async () => {
   await withServer(async (call) => {
     const path = `/api/clients/${OWN_CLIENT}/transactions/summary`;
     assert.equal((await call(path)).status, 401);
+    assert.equal((await call(path, 'service')).status, 403);
     assert.equal((await call(path, 'admin')).status, 200);
     assert.equal((await call(`/api/clients/${OTHER_CLIENT}/transactions/summary`, 'admin')).status, 200);
-    assert.equal((await call(path, 'service')).status, 403);
     assert.equal((await call(`/api/clients/${OTHER_CLIENT}/transactions/summary`, 'agent')).status, 403);
     assert.equal((await call(`${path}?days=500`, 'agent')).status, 400);
     const before = audits.length;

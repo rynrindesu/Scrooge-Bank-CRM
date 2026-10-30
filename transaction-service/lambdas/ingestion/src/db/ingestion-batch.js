@@ -29,6 +29,9 @@ const { SftpError, InvalidFileError, AccountLookupError, StorageError } = requir
 
 const SYSTEM_AGENT = "system:ingestion";
 
+// How many rejected records the audit entry lists. The full list stays in ingestion_batch.rejection_details.
+const MAX_AUDITED_REJECTIONS = 50;
+
 // A Date (or anything new Date() accepts) as an ISO 8601 UTC string, for the audit entry.
 const toIsoString = (value) => (value instanceof Date ? value : new Date(value)).toISOString();
 
@@ -221,9 +224,10 @@ async function saveIngestionBatch(
         await writeAudit(tx, {
             crudAction: "Create",
             entityId: batchId,
-            // What the audit log needs to stand on its own: when the run started and ended, how it ended,
-            // the three counts, and for a Failed batch the safe reason. The per-record rejection reasons
-            // stay in ingestion_batch.rejection_details, which this entry points to through entityId.
+            // Everything an auditor needs without opening the batch: start and end time, status, the three counts,
+            // the error message of a Failed batch (our own wording, never a raw exception), and why records were
+            // rejected. Only the first MAX_AUDITED_REJECTIONS rejections are listed, each with its row number, IDs
+            // (only real UUIDs) and fixed reason texts. The full list stays in ingestion_batch.rejection_details.
             afterValue: {
                 sourceFile,
                 status: summary.status,
@@ -233,6 +237,8 @@ async function saveIngestionBatch(
                 startTime: toIsoString(startTime),
                 endTime: toIsoString(endTime),
                 errorMessage: summary.errorMessage ?? null,
+                rejections: summary.rejectionDetails.slice(0, MAX_AUDITED_REJECTIONS),
+                rejectionsTruncated: summary.rejectionDetails.length > MAX_AUDITED_REJECTIONS,
             },
             agentId: requestedBy || SYSTEM_AGENT,
         });
