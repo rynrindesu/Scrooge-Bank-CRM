@@ -120,3 +120,25 @@ test('the transaction read wording never reaches other services, other actions o
     assert.equal(transactionReadTarget(read('audit_log','audit_log')),null);
     for(const odd of ['constructor','__proto__','toString','unknown']) assert.equal(auditSummary(read('x',odd)),'Records viewed',odd);
 });
+
+test('documents-service rows get readable events and targets',async()=>{
+    const {onboardingTarget}=await import('../src/api/audit-view.js');
+    const row=(fields)=>({service:'documents',entityId:'b60c8380-f51e-462b-9d7f-cf87f88cfaca',...fields});
+    const cases=[
+        [row({crudAction:'Read',entityId:'onboarding_jobs:list'}),'Viewed the onboarding queue','Onboarding queue'],
+        [row({crudAction:'Read'}),'Viewed an onboarding job','Onboarding job'],
+        [row({crudAction:'Read',afterValue:'{"document":"viewed","side":"back"}'}),'Viewed the uploaded document (back)','Onboarding job'],
+        [row({crudAction:'Create',afterValue:'{"docType":"NRIC"}'}),'Onboarding started (NRIC)','Onboarding job'],
+        [row({crudAction:'Update',attributeName:'status',afterValue:'ExtractionReady'}),'Extraction ready for review','Onboarding job'],
+        [row({crudAction:'Update',attributeName:'status',afterValue:'{"status":"Discarded","discardedReason":"dup"}'}),'Onboarding job discarded','Onboarding job'],
+        [row({crudAction:'Update',attributeName:'extraction',afterValue:'{"confidenceScore":99.87}'}),'Document extracted (99.87% confidence)','Onboarding job'],
+        [row({crudAction:'Update',attributeName:'confirmation',afterValue:'{"outcome":"ClientCreated"}'}),'Client created from onboarding','Onboarding job'],
+        [row({crudAction:'Update',attributeName:'confirmation',afterValue:'{"outcome":"Rejected","reason":"Check the highlighted fields."}'}),'Confirmation rejected: Check the highlighted fields.','Onboarding job'],
+        [row({crudAction:'Update',attributeName:'dateOfBirth',afterValue:'****-**-**'}),'Agent corrected date of birth','Onboarding job'],
+    ];
+    for(const [entry,summary,target] of cases){
+        assert.equal(auditSummary(entry),summary,summary);assert.equal(onboardingTarget(entry),target,summary);
+    }
+    // Other services' rows are untouched.
+    assert.equal(onboardingTarget({service:'interactions',crudAction:'Read',entityId:'x'}),null);
+});
