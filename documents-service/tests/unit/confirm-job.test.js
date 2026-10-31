@@ -125,6 +125,16 @@ function setup(row = jobRow(), respond) {
 const confirmPath = `/api/onboarding/jobs/${JOB_ID}/confirm`;
 const discardPath = `/api/onboarding/jobs/${JOB_ID}/discard`;
 
+test('the draft shows extracted countries by their list name, and keeps unlisted ones as read', () => {
+  const row = (extracted) => ({ doc_type: 'Passport', manual_fields: {}, extracted_fields: extracted });
+  const draft = draftFields(row({ nationality: { value: 'D', confidence: 97 }, countryOfBirth: { value: 'SINGAPORE', confidence: 99 } }));
+  assert.equal(draft.nationality, 'Germany');
+  assert.equal(draft.countryOfBirth, 'Singapore');
+  assert.equal(draftFields(row({ nationality: { value: 'JPN', confidence: 97 } })).nationality, 'Japan');
+  assert.equal(draftFields(row({ nationality: { value: 'MYS', confidence: 97 } })).nationality, 'Malaysia');
+  assert.equal(draftFields(row({ nationality: { value: 'XXA', confidence: 97 } })).nationality, 'XXA');
+});
+
 test('the draft merges manual and extracted fields in client field names', () => {
   const draft = draftFields(jobRow());
   assert.equal(draft.fullName, 'TAN WEI MING');
