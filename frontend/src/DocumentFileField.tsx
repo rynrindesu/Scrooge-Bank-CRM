@@ -1,4 +1,6 @@
+import { useEffect, useState, type ReactNode } from 'react'
 import { Field } from './ui'
+import { isPreviewableImage } from './document-preview.js'
 
 export const DOCUMENT_TYPES = ['image/jpeg', 'image/png', 'application/pdf']
 
@@ -24,4 +26,38 @@ export function DocumentFileField({ file, onFile, label = 'Document file *', iss
     </Field>
     {issue && <p className="text-xs text-danger mt-1">{issue}</p>}
   </div>
+}
+
+/** The "Uploaded document" box: manual entry shows the chosen file, onboarding review the uploaded one. */
+export function DocumentPreview({ url, toolbar, children }: { url?: string; toolbar?: ReactNode; children: ReactNode }) {
+  return <section className="border border-line">
+    <h2 className="font-mono text-xs uppercase tracking-wider bg-panel-2 border-b border-line px-4 py-3 flex items-center justify-between gap-3">
+      <span className="flex items-center gap-3">Uploaded document{toolbar}</span>
+      {url && <a href={url} target="_blank" rel="noreferrer" className="normal-case tracking-normal text-[11px] text-signal hover:underline">Open full size</a>}
+    </h2>
+    <div className="p-4 flex justify-center bg-ink">{children}</div>
+  </section>
+}
+
+export function DocumentImage({ url, alt, onError }: { url: string; alt: string; onError: () => void }) {
+  return <img src={url} alt={alt} className="max-h-[28rem] max-w-full object-contain"
+    style={{ imageOrientation: 'from-image' }} onError={onError} />
+}
+
+/** Preview of a file chosen in this browser, before it is sent. Nothing is uploaded to show it. */
+export function ChosenDocumentPreview({ file }: { file: File }) {
+  const [url, setUrl] = useState('')
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file)
+    setUrl(objectUrl)
+    setFailed(false)
+    return () => URL.revokeObjectURL(objectUrl)
+  }, [file])
+  if (!url) return null
+  return <DocumentPreview url={url}>
+    {isPreviewableImage(file.type) && !failed
+      ? <DocumentImage url={url} alt="Chosen identity document" onError={() => setFailed(true)} />
+      : <p className="text-sm text-fg-dim">This document can’t be previewed here. <a href={url} target="_blank" rel="noreferrer" className="text-signal hover:underline">Open it in a new tab</a>.</p>}
+  </DocumentPreview>
 }

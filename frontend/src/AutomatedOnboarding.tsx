@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Checkbox, Field, Panel, Select } from './ui'
 import { ClientFields, clientSections } from './ClientFields'
 import { ReasonDialog } from './ReasonDialog'
-import { DocumentFileField } from './DocumentFileField'
+import { DocumentFileField, DocumentImage, DocumentPreview } from './DocumentFileField'
 import * as onboardingApi from './api/onboarding.js'
 
 // Feature 6: automated (AI-assisted) onboarding. Same page layout, sections and
@@ -301,31 +301,23 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
             </div>
           </div>}
         </div>}
-      <section className="border border-line">
-        <h2 className="font-mono text-xs uppercase tracking-wider bg-panel-2 border-b border-line px-4 py-3 flex items-center justify-between gap-3">
-          <span className="flex items-center gap-3">Uploaded document
-            {job.hasBack && <span role="group" aria-label="Side" className="flex gap-1 normal-case tracking-normal text-[11px]">
-              {(['front', 'back'] as const).map(side => <button key={side} type="button" aria-pressed={documentSide === side}
-                className={`px-2 py-0.5 border cursor-pointer ${documentSide === side ? 'border-signal text-signal' : 'border-line text-fg-dim hover:text-fg'}`}
-                onClick={() => setDocumentSide(side)}>{side === 'front' ? 'Front' : 'Back'}</button>)}
-            </span>}
-          </span>
-          {documentView && documentView !== 'failed' && <a href={documentView.url} target="_blank" rel="noreferrer" className="normal-case tracking-normal text-[11px] text-signal hover:underline">Open full size</a>}
-        </h2>
-        <div className="p-4 flex justify-center bg-ink">
-          {documentView === null && <p role="status" className="text-sm text-fg-dim">Loading document…</p>}
-          {documentView === 'failed' && <div className="text-sm text-fg-dim space-y-2 text-center">
-            <p>The document couldn’t be shown.</p>
-            <Button type="button" size="sm" onClick={() => setDocumentRevision(n => n + 1)}>Try again</Button>
-          </div>}
-          {documentView && documentView !== 'failed' && (documentView.image
-            ? <img src={documentView.url} alt={documentSide === 'back' ? 'Back of the uploaded NRIC' : 'Uploaded identity document'}
-                className="max-h-[28rem] max-w-full object-contain" style={{ imageOrientation: 'from-image' }}
-                onError={() => setDocumentView({ ...documentView, image: false })} />
-            // Not an image (a PDF), or the 5-minute link expired: open it in a new tab instead.
-            : <p className="text-sm text-fg-dim">This document can’t be previewed here. <a href={documentView.url} target="_blank" rel="noreferrer" className="text-signal hover:underline">Open it in a new tab</a> or <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => setDocumentRevision(n => n + 1)}>reload</button>.</p>)}
-        </div>
-      </section>
+      <DocumentPreview url={documentView && documentView !== 'failed' ? documentView.url : undefined}
+        toolbar={job.hasBack && <span role="group" aria-label="Side" className="flex gap-1 normal-case tracking-normal text-[11px]">
+          {(['front', 'back'] as const).map(side => <button key={side} type="button" aria-pressed={documentSide === side}
+            className={`px-2 py-0.5 border cursor-pointer ${documentSide === side ? 'border-signal text-signal' : 'border-line text-fg-dim hover:text-fg'}`}
+            onClick={() => setDocumentSide(side)}>{side === 'front' ? 'Front' : 'Back'}</button>)}
+        </span>}>
+        {documentView === null && <p role="status" className="text-sm text-fg-dim">Loading document…</p>}
+        {documentView === 'failed' && <div className="text-sm text-fg-dim space-y-2 text-center">
+          <p>The document couldn’t be shown.</p>
+          <Button type="button" size="sm" onClick={() => setDocumentRevision(n => n + 1)}>Try again</Button>
+        </div>}
+        {documentView && documentView !== 'failed' && (documentView.image
+          ? <DocumentImage url={documentView.url} alt={documentSide === 'back' ? 'Back of the uploaded NRIC' : 'Uploaded identity document'}
+              onError={() => setDocumentView({ ...documentView, image: false })} />
+          // Not an image (a PDF), or the 5-minute link expired: open it in a new tab instead.
+          : <p className="text-sm text-fg-dim">This document can’t be previewed here. <a href={documentView.url} target="_blank" rel="noreferrer" className="text-signal hover:underline">Open it in a new tab</a> or <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => setDocumentRevision(n => n + 1)}>reload</button>.</p>)}
+      </DocumentPreview>
       <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Review the details against the identity document and correct anything that’s wrong. Fields marked * are required.</p>
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={details} readOnly={['identityType']} hints={manual ? {} : hints} onChange={onChange} />
