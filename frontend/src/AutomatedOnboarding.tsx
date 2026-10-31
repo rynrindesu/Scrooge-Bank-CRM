@@ -42,7 +42,7 @@ const sourceField = (key: string, docType: string) => key === 'identityNumber' ?
 
 function emptyValues(): Record<string, string> {
   // Same starting values as manual entry
-  return { ...Object.fromEntries(ALL_FIELDS.map(key => [key, ''])), identityType: 'NRIC', country: 'Singapore', city: 'Singapore', state: 'Singapore' }
+  return { ...Object.fromEntries(ALL_FIELDS.map(key => [key, ''])), identityType: 'NRIC', phoneNumber: '+65', country: 'Singapore', city: 'Singapore', state: 'Singapore' }
 }
 
 /**

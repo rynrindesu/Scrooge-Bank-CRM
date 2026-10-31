@@ -67,7 +67,7 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
         {section.fields.filter(([key]) => !omit.includes(key)).map(([key, label, max, optional, type]) => {
           const locked = readOnly.includes(key)
           return <div key={key}>
-            <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={hints[key] ?? (locked ? 'Cannot be changed' : key === 'phoneNumber' ? 'Include +country code' : key === 'dateOfBirth' ? 'Age 18–100' : undefined)}>
+            <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={hints[key] ?? (locked ? 'Cannot be changed' : key === 'phoneNumber' ? 'Include +country code (8-digit SG numbers get +65)' : key === 'dateOfBirth' ? 'Age 18–100' : undefined)}>
               {COUNTRY_FIELDS.includes(key) && !locked ? <CountryInput name={key} value={values[key] ?? ''} required={required(key, optional)}
                 invalid={details.some(detail => detail.field === key)} onChange={value => onChange(key, value)} />
               : clientOptions[key] && !locked ? <Select name={key} value={values[key]} required={required(key, optional)} aria-invalid={details.some(detail => detail.field === key)} onChange={event => onChange(key, event.target.value)}>

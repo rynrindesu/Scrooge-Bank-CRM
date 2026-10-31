@@ -19,6 +19,15 @@ test('creation normalizes optional names, email and phone without inferring nati
   assert.equal(result.phoneNumber, '+6591112222');
 });
 
+test('an 8-digit Singapore number without a country code is stored with +65', () => {
+  assert.equal(validateClientInput(input({ phoneNumber: '9111 2222' }), now).phoneNumber, '+6591112222');
+  assert.equal(validateClientInput(input({ phoneNumber: '6123-4567' }), now).phoneNumber, '+6561234567');
+  // Not a Singapore number pattern, so a country code is still required.
+  for (const phoneNumber of ['12345678', '911122223', '+65']) {
+    assert.throws(() => validateClientInput(input({ phoneNumber }), now), error => error.details?.[0]?.field === 'phoneNumber');
+  }
+});
+
 test('names are stored in capitals, as printed on the identity document', () => {
   const result = validateClientInput(input({ fullName: ' Nur Aisyah binte Rahman ', firstName: 'Nur Aisyah', lastName: 'rahman' }), now);
   assert.equal(result.fullName, 'NUR AISYAH BINTE RAHMAN');

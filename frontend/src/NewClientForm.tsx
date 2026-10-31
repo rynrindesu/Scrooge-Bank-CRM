@@ -17,7 +17,7 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
 }) {
   const [values, setValues] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(clientSections.flatMap(section => section.fields.map(([key]) => [key, '']))),
-    identityType: 'NRIC', country: 'Singapore', city: 'Singapore', state: 'Singapore'
+    identityType: 'NRIC', phoneNumber: '+65', country: 'Singapore', city: 'Singapore', state: 'Singapore'
   }))
   const [file, setFile] = useState<File | null>(null)
   const [reviewed, setReviewed] = useState(false)

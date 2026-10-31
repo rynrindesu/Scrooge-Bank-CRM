@@ -110,6 +110,8 @@ function checkContact(input) {
   }
   if ('phoneNumber' in input) {
     input.phoneNumber = input.phoneNumber.replace(/[\s-]/g, '');
+    // An 8-digit Singapore number (starting 3, 6, 8 or 9) typed without a country code.
+    if (/^[3689]\d{7}$/.test(input.phoneNumber)) input.phoneNumber = `+65${input.phoneNumber}`;
     if (!/^\+[1-9]\d{9,14}$/.test(input.phoneNumber)) invalid('phoneNumber', 'Use +country code and 10–15 digits.');
   }
 }

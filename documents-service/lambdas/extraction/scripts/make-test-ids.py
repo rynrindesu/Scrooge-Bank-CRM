@@ -4,6 +4,7 @@ Each card is a different made-up person with its own identity number, so the sam
 local database can onboard all of them without deleting clients in between.
 
   fixtures/test-ids/ic/           10 NRICs that should extract cleanly (ExtractionReady)
+  fixtures/test-ids/ic-back/      the back (address side) of each of those NRICs
   fixtures/test-ids/passport/     10 passports that should extract cleanly
   fixtures/test-ids/fail/ic/      NRICs that should go to Manual Review or be rejected on confirm
   fixtures/test-ids/fail/passport/ the same for passports
@@ -18,6 +19,7 @@ Run (needs Python 3 + Pillow) from this Lambda's folder, then save their Textrac
 responses so local fixture mode can read them (about US$0.0015 per image):
   python3 scripts/make-test-ids.py
   node scripts/capture-textract-fixture.js fixtures/test-ids/*/*.png fixtures/test-ids/fail/*/*.png
+Images are drawn the same way every run, so their saved fixtures stay valid.
 """
 from pathlib import Path
 
@@ -41,6 +43,21 @@ NRICS = [
     ("TAN JUN HAO", "M", "2000-04-27", "SINGAPORE"),
     ("KAVITHA D/O RAMASAMY", "F", "1983-08-16", "SINGAPORE"),
     ("NGUYEN VAN MINH", "M", "1998-02-11", "VIETNAM"),
+]
+
+# Back of each NRIC above, in the same order: made-up address lines, postal code, date of issue.
+# Street names avoid the word SPECIMEN: the parser skips lines with it (the card watermark).
+NRIC_BACKS = [
+    (["BLK 101 SAMPLE AVENUE 1", "#03-12"], "560101", "2006-05-20"),
+    (["BLK 22 MODEL ROAD", "#11-205"], "310022", "2011-08-14"),
+    (["15 EXAMPLE GARDENS"], "289015", "1997-03-02"),
+    (["BLK 456 MOCK STREET 41", "#07-88"], "520456", "2009-11-30"),
+    (["BLK 7 TESTING CRESCENT", "#02-07"], "760007", "2003-02-17"),
+    (["38 PLACEHOLDER LANE"], "456038", "1990-09-09"),
+    (["BLK 210 DEMO DRIVE 3", "#15-321"], "640210", "2015-06-01"),
+    (["BLK 88 FICTION WALK", "#09-14"], "820088", "2016-04-28"),
+    (["BLK 333 SAMPLE RISE", "#05-56"], "680333", "2001-12-12"),
+    (["9 PROTOTYPE PARK VIEW", "UNIT 12"], "598009", "2014-07-23"),
 ]
 
 # ICAO code, state name, nationality word, surname, given names, sex, date of birth, expiry.
@@ -121,6 +138,24 @@ def draw_nric(number, name, sex, dob, birthplace):
     labelled(d, 310, 300, "Date of birth", f"{dob[8:10]}-{dob[5:7]}-{dob[0:4]}")
     labelled(d, 680, 300, "Sex", sex)
     labelled(d, 310, 380, "Country/Place of birth", birthplace)
+    d.text((40, 580), "SPECIMEN - NOT A REAL DOCUMENT", font=font(SANS, 20), fill=GREY)
+    return img
+
+
+def draw_nric_back(number, address, postal, issued):
+    """The address side: barcode, unlabelled address block ending SINGAPORE <postal>, date of issue."""
+    img = Image.new("RGB", (1012, 638), (238, 244, 250))
+    d = ImageDraw.Draw(img)
+    for i in range(60):  # a barcode-like strip, not a real encoding
+        x = 40 + i * 6
+        d.rectangle([x, 40, x + (2 if i % 3 else 4), 110], fill=BLACK)
+    d.text((40, 120), number, font=font(MONO, 26), fill=BLACK)
+    lines = [*address, f"SINGAPORE {postal}"]
+    for row, text in enumerate(lines):
+        d.text((40, 230 + row * 48), text, font=font(BOLD, 32), fill=BLACK)
+    labelled(d, 40, 430, "Date of issue", f"{issued[8:10]}-{issued[5:7]}-{issued[0:4]}", 28)
+    d.rectangle([700, 200, 940, 470], fill=(225, 225, 225), outline=GREY, width=2)
+    d.text((820, 335), "THUMBPRINT", font=font(SANS, 20), fill=GREY, anchor="mm")
     d.text((40, 580), "SPECIMEN - NOT A REAL DOCUMENT", font=font(SANS, 20), fill=GREY)
     return img
 
@@ -208,7 +243,7 @@ def passport_fails():
 
 
 if __name__ == "__main__":
-    folders = {name: OUT / name for name in ["ic", "passport", "fail/ic", "fail/passport"]}
+    folders = {name: OUT / name for name in ["ic", "ic-back", "passport", "fail/ic", "fail/passport"]}
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
     readme = ["# Mock IDs for onboarding tests", "",
@@ -217,11 +252,17 @@ if __name__ == "__main__":
               "correctly but currently land in Manual Review: the parser scores passport fields by the",
               "MRZ lines' Textract confidence, which the `<` filler keeps below the 90% threshold",
               "(ICAO's own specimen scores 82.55%).", "",
+              "Each NRIC in `ic/` has its back (address side) in `ic-back/`, e.g. `ic-01.png` with",
+              "`ic-01-back.png`. Upload it as the optional back to fill in the address and postal code.", "",
               "| File | Number | Details / expected outcome |", "|---|---|---|"]
     for i, (name, sex, dob, birthplace) in enumerate(NRICS, start=1):
         number = nric_for(i, dob)
         draw_nric(number, name, sex, dob, birthplace).save(folders["ic"] / f"ic-{i:02d}.png")
         readme.append(f"| ic/ic-{i:02d}.png | {number} | {name}, born {dob} in {birthplace.title()} |")
+    for i, (address, postal, issued) in enumerate(NRIC_BACKS, start=1):
+        number = nric_for(i, NRICS[i - 1][2])
+        draw_nric_back(number, address, postal, issued).save(folders["ic-back"] / f"ic-{i:02d}-back.png")
+        readme.append(f"| ic-back/ic-{i:02d}-back.png | {number} | {', '.join(address)}, SINGAPORE {postal} |")
     for i, (code, state, nat, surname, given, sex, dob, expiry) in enumerate(PASSPORTS, start=1):
         number = passport_number(i)
         draw_passport(code, state, nat, surname, given, number, sex, dob, expiry).save(folders["passport"] / f"passport-{i:02d}.png")

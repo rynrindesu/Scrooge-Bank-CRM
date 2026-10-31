@@ -211,7 +211,8 @@ and `reviewed: true`. Nationality and expiry are required for passports. Expiry 
 Employment checks remain unchanged:
 occupation and employer are required for employed/self-employed clients.
 Age is 18–100, using UTC calendar dates; impossible dates and expired documents
-are rejected. Phone numbers need an explicit +country code. `fullName`,
+are rejected. Phone numbers need an explicit +country code, except 8-digit Singapore
+numbers (starting 3, 6, 8 or 9), which are stored with `+65`. `fullName`,
 `firstName` and `lastName` are stored in capitals, as printed on NRICs and
 passports, on creation (both paths) and on update. Blank optional
 fields become NULL. The server rejects extra fields, including caller-supplied

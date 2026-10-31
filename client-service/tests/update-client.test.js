@@ -62,6 +62,14 @@ test('update changes only the submitted fields and audits each changed field wit
   assert.equal(state.committed, 1);
 });
 
+test('an updated 8-digit Singapore number is stored with +65', async t => {
+  const state = clientDb();
+  const call = await serve(t, createApp({ ...auth, db: state.db }));
+  const result = await put(call, { phoneNumber: '9888 7777' });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.phoneNumber, '+6598887777');
+});
+
 test('a renamed client is stored in capitals and the audit shows the stored name', async t => {
   const state = clientDb();
   const call = await serve(t, createApp({ ...auth, db: state.db }));
