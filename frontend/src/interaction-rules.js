@@ -17,6 +17,13 @@ export function followUpTaskTitle({ type, id, notes = '' }) {
     return `${type}${id ? ` · ${id}` : ''}${summary ? `: ${summary}` : ''}`;
 }
 
+export function taskDisplayTitle({ notes = '', interactionType, interactionOutcome }) {
+    const description = notes?.trim() || 'Follow-up task';
+    if (interactionType === 'Complaint') return `Complaint: ${description}`;
+    if (interactionOutcome === 'Follow-up Required') return `Follow-up required: ${description}`;
+    return description;
+}
+
 export function nextComplaintStatus(status) {
     if (status !== 'Open' && status !== 'Investigating' && status !== 'Resolved' && status !== 'Closed') return null;
     const index = COMPLAINT_STATUSES.indexOf(status);
