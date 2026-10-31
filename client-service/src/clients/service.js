@@ -160,7 +160,7 @@ function createClients(
     // One list query for both views: an Agent's own Active clients, or (no agentId)
     // every client for Admins, optionally filtered by status. The list and COUNT(*)
     // share the same filter.
-    async function listClients({ actorId, agentId, status, page, pageSize }) {
+    async function listClients({ actorId, agentId, assignedAgentFilter, status, page, pageSize }) {
         return db.withTransaction(async (tx) => {
             const offset = (page - 1) * pageSize;
             const params = [];
@@ -170,18 +170,21 @@ function createClients(
             };
             const filters = [];
             if (agentId) {
+                // Agent's own list: always restricted to their Active clients only.
                 filters.push(`assigned_agent_id = ${bind(agentId)}`);
-                // Agents only ever see Active clients.
                 filters.push("status = 'Active'");
-            } else if (status) {
-                filters.push(`status = ${bind(status)}`);
+            } else {
+                // Admin list: agent and status filters are independent and optional.
+                if (assignedAgentFilter) filters.push(`assigned_agent_id = ${bind(assignedAgentFilter)}`);
+                if (status) filters.push(`status = ${bind(status)}`);
             }
             const where = filters.length
                 ? `WHERE ${filters.join(" AND ")}`
                 : "";
             const { rows } = await tx.query(
-                `SELECT ${SUMMARY_COLUMNS}
-         FROM clients.client
+                `SELECT ${SUMMARY_COLUMNS},
+         (SELECT COUNT(*)::integer FROM clients.account WHERE client_id = c.client_id) AS "accountCount"
+         FROM clients.client c
          ${where}
          ORDER BY created_at DESC, client_id DESC
          LIMIT ${bind(pageSize)} OFFSET ${bind(offset)}
@@ -219,8 +222,8 @@ function createClients(
     }
 
     // Admins see clients across all agents, including Deactivated ones.
-    function listAll(adminId, { status, ...paging }) {
-        return listClients({ actorId: adminId, status, ...paging });
+    function listAll(adminId, { status, agentId, ...paging }) {
+        return listClients({ actorId: adminId, status, assignedAgentFilter: agentId, ...paging });
     }
 
     // Agents read only their assigned clients; Admins (no agentId) read any client.

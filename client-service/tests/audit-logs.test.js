@@ -77,7 +77,9 @@ test('invalid filters are rejected before any query', async t => {
 });
 
 test('the admin client list is still served at /api/admin/clients', async t => {
-  const state = fakeDb(sql => sql.includes('COUNT(*)') ? { rows: [{ total: '0' }] } : { rows: [] });
+  const state = fakeDb(sql => /SELECT COUNT\(\*\) AS total\s+FROM clients\.client/.test(sql)
+    ? { rows: [{ total: '0' }] }
+    : { rows: [] });
   const call = await serve(t, createApp({ ...auth, db: state.db }));
   const result = await call('/api/admin/clients', 'admin');
   assert.equal(result.status, 200);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createScoringApi } from '../src/api/scoring.js';
 import {
     riskTone, riskLabel, scoreText, basedOnText, formatSgt, noReasoningText, clientName, agentName, isChurnTask,
-    suggestionsFromNotes, matchedFrom, matchedLabel, actionSummary, taskState, coverage,
+    suggestionsFromNotes, matchedFrom, matchedLabel, actionSummary, taskState, coverage, clientsAtRisk,
 } from '../src/churn-view.js';
 
 const clientId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -113,4 +113,18 @@ test('recordAction posts the completion with its Idempotency-Key; history and fl
     await api.listFlagged();
     assert.equal(calls[2].args[1], '/api/scoring/flagged?page=1&pageSize=100&agentId=a1');
     assert.equal(calls[3].args[1], '/api/scoring/flagged?page=1&pageSize=100');
+});
+
+test('clientsAtRisk keeps one level from every page, highest score first', () => {
+    const clients = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ clientId: id }));
+    const risks = new Map([
+        ['a', { riskLevel: 'High', riskScore: 0.71 }],
+        ['b', { riskLevel: 'Low', riskScore: 0.1 }],
+        ['c', { riskLevel: 'High', riskScore: 0.93 }],
+        ['d', { riskLevel: 'Unscored', riskScore: null }],
+    ]);
+    assert.deepEqual(clientsAtRisk(clients, risks, 'High').map((c) => c.clientId), ['c', 'a']);
+    assert.deepEqual(clientsAtRisk(clients, risks, 'Unscored').map((c) => c.clientId), ['d']);
+    assert.deepEqual(clientsAtRisk(clients, risks, 'none').map((c) => c.clientId), ['e']);
+    assert.deepEqual(clientsAtRisk(clients, null, 'High'), []);
 });

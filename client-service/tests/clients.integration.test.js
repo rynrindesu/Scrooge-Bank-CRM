@@ -165,7 +165,7 @@ test('client GET endpoints against PostgreSQL as clients_svc', {
     assert.equal(result.status, 200);
     assert.equal(result.body.dateOfBirth, '1990-01-02');
     assert.equal(result.body.firstName, null);
-    assert.equal(result.body.nationality, null);
+    assert.equal(result.body.nationality, 'Singapore');
     const { rows } = await pool.query('SELECT * FROM clients.audit_log WHERE entity_id=$1', [ids[0]]);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].crud_action, 'Read');

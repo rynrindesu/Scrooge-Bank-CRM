@@ -2,12 +2,12 @@
 /**
  * Transaction lists, newest first by transaction date, with filters and pages:
  *   GET /api/admin/transactions                    all clients, for Admins
- *   GET /api/clients/:clientId/transactions        one client, for its assigned Agent or an
+ *   GET /api/clients/:clientId/transactions        one client, for its assigned Agent, an Admin or an
  *                                                  internal service (the client snapshot)
  *   GET /api/accounts/:accountId/transactions      one account, for the Agent its client is
- *                                                  assigned to
+ *                                                  assigned to, or an Admin
  *   GET /api/clients/:clientId/transactions/summary  one client's totals and per-day sums, for the
- *                                                  Agent the client is assigned to
+ *                                                  Agent the client is assigned to, or an Admin
  * Checks the query string, runs parameterised SQL (never user text in the SQL), records a Read
  * audit entry in the same transaction because this is client data, and returns JSON shaped by
  * lib/mappers.js. The role check is applied where each route is registered.
@@ -72,7 +72,12 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, pageSize, offset],
       );
-      await db.writeAudit(tx, { crudAction: 'Read', entityId: audit.entityId, agentId: audit.agentId });
+      await db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: audit.entityId,
+        agentId: audit.agentId,
+        ...(audit.resource && { afterValue: { resource: audit.resource } }),
+      });
       return { total: count.rows[0].count, rows: pageRows.rows };
     });
 
@@ -100,7 +105,8 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
    * - An Agent must be the client's assigned Agent (checked with client-service before any read).
    * - An internal service (the interaction-service snapshot) has already checked that, so the
    *   check is skipped, and the read is audited under the service's client ID.
-   * The role gate is applied where the route is registered (Agent or service, never Admin).
+   * - An Admin may read any client; the read is audited under their own user ID.
+   * The role gate is applied where the route is registered (Agent, Admin or service).
    */
   async function clientList(req, res) {
     const { clientId } = req.params;
@@ -111,19 +117,21 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     }
     const id = clientId.toLowerCase();
 
-    if (req.user && !(await clientAccess.canViewClient(req.user, id))) {
+    const isAdmin = req.user && (req.user.role === 'Admin' || req.user.isRootAdmin);
+    if (req.user && !isAdmin && !(await clientAccess.canViewClient(req.user, id))) {
       throw new AppError('FORBIDDEN', 'You do not have access to this client');
     }
 
     await runList(req, res, {
       uuids: ['accountId'],
       fixed: { clientId: id },
-      audit: { entityId: id, agentId: req.user ? req.user.userId : req.caller.clientId },
+      audit: { entityId: id, agentId: req.user ? req.user.userId : req.caller.clientId, resource: 'client-transactions' },
     });
   }
 
   /**
-   * One account's transactions, for the Agent its client is assigned to.
+   * One account's transactions, for the Agent its client is assigned to, or an Admin (who may read any
+   * account; the read is audited under their own user ID).
    *
    * The owning client is read from the account's own transactions, then checked with
    * client-service before any list is read. An account with no transactions has no owner to
@@ -154,19 +162,21 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     }
 
     const ownerId = String(rows[0].client_id).toLowerCase();
-    if (!(await clientAccess.canViewClient(req.user, ownerId))) {
+    const isAdmin = req.user && (req.user.role === 'Admin' || req.user.isRootAdmin);
+    if (!isAdmin && !(await clientAccess.canViewClient(req.user, ownerId))) {
       throw new AppError('FORBIDDEN', 'You do not have access to this account');
     }
 
     await runList(req, res, {
       uuids: [],
       fixed: { accountId: id, clientId: ownerId },
-      audit: { entityId: id, agentId: req.user.userId },
+      audit: { entityId: id, agentId: req.user.userId, resource: 'account-transactions' },
     });
   }
 
   /**
-   * One transaction, for the Agent its client is assigned to. Every transaction belongs to a batch
+   * One transaction, for the Agent its client is assigned to, or an Admin (who may read any transaction;
+   * the read is audited under their own user ID). Every transaction belongs to a batch
    * (batch_id is NOT NULL), so the batch is joined with a plain JOIN.
    */
   async function detail(req, res) {
@@ -188,13 +198,19 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     if (!rows[0]) throw new AppError('NOT_FOUND', 'Transaction not found');
 
     // Asked before anything is returned or audited. No database transaction is open during the call.
-    if (!(await clientAccess.canViewClient(req.user, rows[0].client_id))) {
+    const isAdmin = req.user && (req.user.role === 'Admin' || req.user.isRootAdmin);
+    if (!isAdmin && !(await clientAccess.canViewClient(req.user, rows[0].client_id))) {
       throw new AppError('FORBIDDEN', 'You do not have access to this transaction');
     }
 
     // Viewing is logged. If the entry cannot be written, nothing is returned.
     await db.withTransaction((tx) =>
-      db.writeAudit(tx, { crudAction: 'Read', entityId: transactionId.toLowerCase(), agentId: req.user.userId }),
+      db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: transactionId.toLowerCase(),
+        agentId: req.user.userId,
+        afterValue: { resource: 'transaction' },
+      }),
     );
     res.json(transactionDetail(rows[0]));
   }
@@ -202,7 +218,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
 
   /**
    * One client's money in and out over the last `days` Singapore days (default 30, at most 90),
-   * for the Agent the client is assigned to. Only Completed transactions count, the same rule the
+   * for the Agent the client is assigned to, or an Admin. Only Completed transactions count, the same rule the
    * scoring service uses for net flow. `accountId` narrows it to one account.
    *
    * One aggregate query, grouped by Singapore day and type, so no raw transactions are returned.
@@ -236,7 +252,8 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     if (problems.length) throw new AppError('VALIDATION_FAILED', 'Check the supplied fields', problems);
 
     const id = clientId.toLowerCase();
-    if (!(await clientAccess.canViewClient(req.user, id))) {
+    const isAdmin = req.user.role === 'Admin' || req.user.isRootAdmin;
+    if (!isAdmin && !(await clientAccess.canViewClient(req.user, id))) {
       throw new AppError('FORBIDDEN', 'You do not have access to this client');
     }
 
@@ -251,7 +268,12 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
          GROUP BY 1, 2`,
         params,
       );
-      await db.writeAudit(tx, { crudAction: 'Read', entityId: id, agentId: req.user.userId });
+      await db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: id,
+        agentId: req.user.userId,
+        afterValue: { resource: 'client-transactions-summary' },
+      });
       return result.rows;
     });
 

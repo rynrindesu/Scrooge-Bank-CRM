@@ -117,7 +117,7 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
         </div>}
       </div>
 
-      {admin && <OversightSummary flags={flags} statuses={taskStatuses} agentId={agentFilter} />}
+      {admin && <OversightSummary flags={flags} statuses={taskStatuses} agentId={agentFilter} clientIds={new Set(clients.map(client => client.clientId))} />}
 
       {!rows.length && <Panel title="Risk Scores"><Empty label="No active clients match these filters." /></Panel>}
       <div className="grid gap-4">{rows.map(client => {

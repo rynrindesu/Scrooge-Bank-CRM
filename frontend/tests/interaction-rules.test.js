@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction } from '../src/interaction-rules.js';
+import { completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction, taskDisplayTitle } from '../src/interaction-rules.js';
 import { normalizeLegacyInteraction } from '../src/interaction-rules.js';
 
 test('follow-up tasks are created for required follow-ups and unresolved complaints', () => {
@@ -60,4 +60,10 @@ test('task completion resolves the linked interaction outcome for complaints and
 test('follow-up task label identifies the source interaction', () => {
     assert.equal(followUpTaskTitle({ type: 'Complaint', id: 'INT-1', notes: 'Fee dispute' }), 'Complaint · INT-1: Fee dispute');
     assert.equal(followUpTaskTitle({ type: 'General Enquiry', id: 'INT-2', notes: '  Asked about  renewal  ' }), 'General Enquiry · INT-2: Asked about renewal');
+});
+
+test('task display titles identify complaint and required follow-up tasks consistently', () => {
+    assert.equal(taskDisplayTitle({ interactionType: 'Complaint', notes: 'can u check this' }), 'Complaint: can u check this');
+    assert.equal(taskDisplayTitle({ interactionType: 'General Enquiry', interactionOutcome: 'Follow-up Required', notes: 'get back to client' }), 'Follow-up required: get back to client');
+    assert.equal(taskDisplayTitle({ interactionType: 'General Enquiry', interactionOutcome: 'Resolved', notes: 'review account' }), 'review account');
 });

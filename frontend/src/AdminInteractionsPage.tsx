@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Panel, Button, Field, Select, Badge, Empty, Modal, KeyVal } from './ui'
+import { Panel, Button, Badge, Empty, Modal, KeyVal } from './ui'
 import { fmtTime } from './store'
 import { listAdminInteractions } from './api/interactions.js'
 import { listUsers } from './api/users.js'
 import { getClient } from './api/clients.js'
+import { FilterCombobox } from './pages.js'
 
 /* Admin Interaction Oversight — GET /api/admin/interactions
    Unresolved complaints (complaintStatus Open/Investigating) and Follow-up Required
@@ -21,15 +22,6 @@ function rowAttention(row: any): 'danger' | 'amber' | null {
   return null
 }
 
-function FilterSelect({ label, width, value, onChange, children }: { label: string; width: string; value: string; onChange: (v: string) => void; children: React.ReactNode }) {
-  return (
-    <div className={width}>
-      <Field label={label}>
-        <Select value={value} onChange={(e) => onChange(e.target.value)} className="text-[12px]">{children}</Select>
-      </Field>
-    </div>
-  )
-}
 
 const PAGE_SIZE = 20
 
@@ -121,31 +113,36 @@ export function AdminInteractionsPage() {
 
       <Panel>
         <div className="flex flex-wrap gap-3 px-4 py-4">
-          <FilterSelect label="Type" width="w-52" value={type} onChange={filter(setType)}>
-            <option value="all">All Types</option>
-            <option>Complaint</option>
-            <option>Goal Discussion</option>
-            <option>Account Servicing</option>
-            <option>Financial Planning/Product Review</option>
-            <option>General Enquiry</option>
-          </FilterSelect>
-          <FilterSelect label="Outcome" width="w-44" value={status} onChange={filter(setStatus)}>
-            <option value="all">All Outcomes</option>
-            <option value="Resolved">Resolved</option>
-            <option value="Follow-up Required">Follow-up Required</option>
-            <option value="Escalated">Escalated</option>
-          </FilterSelect>
-          <FilterSelect label="Complaint Status" width="w-44" value={complaintStatus} onChange={filter(setComplaintStatus)}>
-            <option value="all">All</option>
-            <option>Open</option>
-            <option>Investigating</option>
-            <option>Resolved</option>
-            <option>Closed</option>
-          </FilterSelect>
-          <FilterSelect label="Agent" width="w-52" value={agentId} onChange={filter(setAgentId)}>
-            <option value="all">All Agents</option>
-            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </FilterSelect>
+          <FilterCombobox label="Type" width="w-52" value={type} onChange={filter(setType)}
+            options={[
+              { value: 'Complaint', label: 'Complaint' },
+              { value: 'Goal Discussion', label: 'Goal Discussion' },
+              { value: 'Account Servicing', label: 'Account Servicing' },
+              { value: 'Financial Planning/Product Review', label: 'Financial Planning/Product Review' },
+              { value: 'General Enquiry', label: 'General Enquiry' },
+            ]}
+            placeholder="All Types"
+          />
+          <FilterCombobox label="Outcome" width="w-44" value={status} onChange={filter(setStatus)}
+            options={[
+              { value: 'Resolved', label: 'Resolved' },
+              { value: 'Follow-up Required', label: 'Follow-up Required' },
+              { value: 'Escalated', label: 'Escalated' },
+            ]}
+            placeholder="All Outcomes"
+          />
+          <FilterCombobox label="Complaint Status" width="w-44" value={complaintStatus} onChange={filter(setComplaintStatus)}
+            options={[
+              { value: 'Open', label: 'Open' },
+              { value: 'Investigating', label: 'Investigating' },
+              { value: 'Resolved', label: 'Resolved' },
+              { value: 'Closed', label: 'Closed' },
+            ]}
+          />
+          <FilterCombobox label="Agent" width="w-52" value={agentId} onChange={filter(setAgentId)}
+            options={agents.map((a) => ({ value: a.id, label: a.name }))}
+            placeholder="All Agents"
+          />
         </div>
 
         {error ? (

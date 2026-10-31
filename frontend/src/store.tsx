@@ -119,6 +119,9 @@ export type ComplaintStatus = (typeof COMPLAINT_STATUSES)[number]
 export interface Task {
   id: string
   interactionId: string | null
+  interactionType?: Interaction['type'] | null
+  interactionOutcome?: Interaction['outcome'] | null
+  complaintStatus?: ComplaintStatus | null
   clientId: string
   assignedAgentId: string
   dueDate: string

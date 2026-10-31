@@ -87,8 +87,12 @@ function isoDate(year, month, day) {
 /**
  * Proposes firstName / lastName. NRIC names are printed surname-first for many
  * Singapore names ("TAN AH KOW"), so NRIC uses surnameFirst; passports give the
- * surname explicitly in the MRZ and don't use this.
+ * surname explicitly in the MRZ and don't use this. Malay and Indian names
+ * ("NUR AISYAH BINTE RAHMAN", "RAJ KUMAR S/O SUBRAMANIAM") have no surname: the
+ * given name comes first, and the "son/daughter of" part is used as the last name.
  */
+const PATRONYMIC = new Set(["S/O", "D/O", "BIN", "BINTE", "BINTI", "A/L", "A/P"]);
+
 function splitFullName(fullName, { surnameFirst = false } = {}) {
     if (!fullName) return { firstName: null, lastName: null };
     if (fullName.includes(",")) {
@@ -97,6 +101,8 @@ function splitFullName(fullName, { surnameFirst = false } = {}) {
     }
     const words = collapse(fullName).split(" ");
     if (words.length === 1) return { firstName: words[0], lastName: null };
+    const marker = words.findIndex((w, i) => i > 0 && i < words.length - 1 && PATRONYMIC.has(w.toUpperCase()));
+    if (marker > 0) return { firstName: words.slice(0, marker).join(" "), lastName: words.slice(marker).join(" ") };
     return surnameFirst
         ? { firstName: words.slice(1).join(" "), lastName: words[0] }
         : { firstName: words.slice(0, -1).join(" "), lastName: words[words.length - 1] };

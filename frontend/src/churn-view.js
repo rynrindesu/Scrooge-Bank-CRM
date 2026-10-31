@@ -124,3 +124,14 @@ export function coverage(flagged, statuses) {
         awaitingAction: summary.awaitingAction,
     };
 }
+
+/**
+ * The clients at one risk level (IDT-79), highest score first. `level` is a riskLevel, or 'none'
+ * for clients with no score yet; `risks` maps clientId -> current score.
+ */
+export function clientsAtRisk(clients, risks, level) {
+    const score = (c) => risks?.get(c.clientId)?.riskScore ?? -1;
+    return clients
+        .filter((c) => (level === 'none' ? !risks?.has(c.clientId) : risks?.get(c.clientId)?.riskLevel === level))
+        .sort((a, b) => score(b) - score(a));
+}

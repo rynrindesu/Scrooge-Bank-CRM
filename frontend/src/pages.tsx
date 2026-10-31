@@ -10,6 +10,8 @@ import * as onboardingApi from './api/onboarding.js'
 import { getSnapshot, listAgentTasks, updateClientTaskStatus, createClientInteraction } from './api/interactions.js'
 import { listClients, listAdminClients } from './api/clients.js'
 import { listUsers } from './api/users.js'
+import { taskDisplayTitle } from './interaction-rules.js'
+import { formatDateOnly } from './date-utils.js'
 
 /* Scope helper: Agent visibility follows original creation, not reassignment. */
 function useVisibleClients() {
@@ -232,6 +234,7 @@ function FilterBar({ children, active, onClear, shown, total }: { children: Reac
   )
 }
 
+
 function FilterSelect({ label, width, value, onChange, children }: { label: string; width: string; value: string; onChange: (value: string) => void; children: React.ReactNode }) {
   return (
     <div className={width}>
@@ -242,7 +245,7 @@ function FilterSelect({ label, width, value, onChange, children }: { label: stri
   )
 }
 
-function FilterCombobox({ label, width, value, onChange, options, placeholder = 'All' }: {
+export function FilterCombobox({ label, width, value, onChange, options, placeholder = 'All' }: {
   label: string; width: string; value: string
   onChange: (value: string) => void
   options: { value: string; label: string }[]
@@ -1075,7 +1078,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap"><span className="font-mono text-[11px] text-fg-dim">{t.id}</span><Badge tone={pTone(t.priority)}>{t.priority}</Badge><Badge tone={isChurnTask(t) ? 'violet' : 'cyan'}>{t.source}</Badge></div>
                     <div className="text-[13px] text-fg-dim mt-1">{t.notes}</div>
-                    <div className="font-mono text-[10px] text-fg-faint mt-0.5">due {fmtDate(t.dueDate)}</div>
+                    <div className="font-mono text-[10px] text-fg-faint mt-0.5">due {formatDateOnly(t.dueDate)}</div>
                     {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} readOnly={readOnly} /></div>}
                   </div>
                   {t.status === 'Done'
@@ -1778,6 +1781,12 @@ function TaskRow({ task: t, readOnly = false, onViewClient }: { task: Task; read
   const { state, setTaskStatus } = useStore()
   const overdue = t.status !== 'Done' && new Date(t.dueDate) < new Date()
   const c = state.clients.find((x) => x.id === t.clientId)
+  const interaction = t.interactionId ? state.interactions.find((item) => item.id === t.interactionId) : null
+  const title = taskDisplayTitle({
+    notes: t.notes,
+    interactionType: t.interactionType ?? interaction?.type,
+    interactionOutcome: t.interactionOutcome ?? interaction?.outcome,
+  })
   return (
     <li className={`px-4 py-3 border-b border-line-soft last:border-0 ${t.status === 'Done' ? 'opacity-50' : ''}`}>
       <div className="flex items-start justify-between gap-3">
@@ -1789,8 +1798,8 @@ function TaskRow({ task: t, readOnly = false, onViewClient }: { task: Task; read
             {overdue && <Badge tone="danger" dot>overdue</Badge>}
           </div>
           <div className="text-[13px] text-fg mt-1">{c ? `${c.firstName} ${c.lastName}` : t.clientId} <span className="font-mono text-[11px] text-fg-faint">· {t.clientId}</span></div>
-          <div className="font-mono text-[11px] text-fg-faint mt-0.5">{t.notes}</div>
-          <div className="font-mono text-[10px] text-fg-faint mt-1">due {fmtDate(t.dueDate)} · assigned {userName(state.users, t.assignedAgentId)}</div>
+          <div className="font-mono text-[11px] text-fg-faint mt-0.5">{title}</div>
+          <div className="font-mono text-[10px] text-fg-faint mt-1">due {formatDateOnly(t.dueDate)} · assigned {userName(state.users, t.assignedAgentId)}</div>
         </div>
         {readOnly ? (
           <div className="flex flex-col items-end gap-2 shrink-0">
@@ -2114,7 +2123,11 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                         </div>
                       ) : (
                         <>
-                          <div className="mt-1 text-fg leading-snug">{t.notes}</div>
+                          <div className="mt-1 text-fg leading-snug">{taskDisplayTitle({
+                            notes: t.notes,
+                            interactionType: t.interactionType ?? sourceInteraction(t)?.type,
+                            interactionOutcome: t.interactionOutcome ?? sourceInteraction(t)?.outcome,
+                          })}</div>
                           {sourceInteraction(t) && (
                             <div className="mt-1 font-mono text-[10px] text-fg-faint">
                               Generated from interaction {sourceInteraction(t)!.id}
@@ -2132,7 +2145,7 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                     </td>
                     <td className="px-4 py-3"><Badge tone={pTone(t.priority)}>{t.priority}</Badge></td>
                     <td className="px-4 py-3">
-                      <div className={`font-mono text-[12px] ${overdue ? 'text-danger' : 'text-fg-dim'}`}>{fmtDate(t.dueDate)}</div>
+                      <div className={`font-mono text-[12px] ${overdue ? 'text-danger' : 'text-fg-dim'}`}>{formatDateOnly(t.dueDate)}</div>
                       {overdue && <div className="mt-1"><Badge tone="danger" dot>overdue</Badge></div>}
                     </td>
                     <td className="px-4 py-3">
@@ -2211,13 +2224,17 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
             <div className="text-[13px] text-fg-dim leading-relaxed">Review high-risk client and take appropriate follow-up action</div>
           </div>
         ) : (
-          <p className="text-[14px] leading-relaxed text-fg">{t.notes}</p>
+          <p className="text-[14px] leading-relaxed text-fg">{taskDisplayTitle({
+            notes: t.notes,
+            interactionType: t.interactionType ?? interaction?.type,
+            interactionOutcome: t.interactionOutcome ?? interaction?.outcome,
+          })}</p>
         )}
         <div className="grid sm:grid-cols-3 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
           <KeyVal k="Task ID" v={t.id} />
           <KeyVal k="Client" v={<>{c ? `${c.firstName} ${c.lastName}` : t.clientId} <span className="font-mono text-[11px] text-fg-faint">· {t.clientId}</span></>} mono={false} />
           <KeyVal k="Priority" v={<Badge tone={pTone(t.priority)}>{t.priority}</Badge>} />
-          <KeyVal k="Due Date" v={<span className={overdue ? 'text-danger' : ''}>{fmtDate(t.dueDate)}{overdue && ' · overdue'}</span>} />
+          <KeyVal k="Due Date" v={<span className={overdue ? 'text-danger' : ''}>{formatDateOnly(t.dueDate)}{overdue && ' · overdue'}</span>} />
           <KeyVal k="Source" v={<Badge tone={isChurnTask(t) ? 'violet' : 'cyan'}>{t.source}</Badge>} />
           <KeyVal k="Status" v={<Badge tone={done ? 'signal' : t.status === 'In-Progress' ? 'cyan' : 'amber'}>{done ? 'Completed' : t.status}</Badge>} />
         </div>

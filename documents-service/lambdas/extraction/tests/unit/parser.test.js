@@ -317,6 +317,12 @@ test("splitFullName proposes a first/last name split", () => {
     assert.deepEqual(splitFullName("JOHN PETER SMITH"), { firstName: "JOHN PETER", lastName: "SMITH" });
     assert.deepEqual(splitFullName("SMITH, JOHN PETER"), { firstName: "JOHN PETER", lastName: "SMITH" });
     assert.deepEqual(splitFullName("MADONNA"), { firstName: "MADONNA", lastName: null });
+    // Malay and Indian names: given name first, then the "son/daughter of" part.
+    assert.deepEqual(splitFullName("KAVITHA D/O RAMASAMY", { surnameFirst: true }), { firstName: "KAVITHA", lastName: "D/O RAMASAMY" });
+    assert.deepEqual(splitFullName("RAJ KUMAR S/O SUBRAMANIAM", { surnameFirst: true }), { firstName: "RAJ KUMAR", lastName: "S/O SUBRAMANIAM" });
+    assert.deepEqual(splitFullName("NUR AISYAH BINTE RAHMAN", { surnameFirst: true }), { firstName: "NUR AISYAH", lastName: "BINTE RAHMAN" });
+    assert.deepEqual(splitFullName("Ahmad bin Ismail", { surnameFirst: true }), { firstName: "Ahmad", lastName: "bin Ismail" });
+    assert.deepEqual(splitFullName("MUTHU A/L RAJU"), { firstName: "MUTHU", lastName: "A/L RAJU" });
 });
 
 // ---------- NRIC back (address) ----------

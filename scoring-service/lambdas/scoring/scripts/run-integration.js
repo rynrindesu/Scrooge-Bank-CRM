@@ -15,7 +15,7 @@ const TEST_ENV = {
     AWS_REGION: "ap-southeast-1",
     LOG_LEVEL: "warn",
     DB_HOST: "localhost",
-    DB_PORT: "5433",
+    DB_PORT: "5434",
     DB_NAME: "postgres",
     DB_SCHEMA: "scoring",
     DB_POOL_MAX: "1",
@@ -30,7 +30,7 @@ function run(cmd, args, env = process.env) {
 function main() {
     const keep = process.argv.includes("--keep");
     if (run("docker", [...COMPOSE, "up", "-d", "--wait"]) !== 0) {
-        process.stderr.write("Could not start test-env (is Docker Desktop running, and is port 5433 free?)\n");
+        process.stderr.write("Could not start test-env (is Docker Desktop running, and is port 5434 free?)\n");
         process.exitCode = 1;
         return;
     }

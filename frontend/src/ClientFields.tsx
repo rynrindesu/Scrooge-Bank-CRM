@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Field, Input, Select } from './ui'
+import { CountryInput } from './CountryInput'
 
 // Shared by the create and edit forms so both apply the same client-side rules.
 export const clientOptions: Record<string, string[]> = {
@@ -32,6 +33,12 @@ export const clientSections: { title: string; fields: FieldSpec[] }[] = [
   ] }
 ]
 
+// Typed or chosen from the shared country list; client-service stores the list name.
+export const COUNTRY_FIELDS = ['countryOfBirth', 'nationality', 'country']
+
+// Shown in capitals while typing; client-service stores names in capitals, as on the ID.
+const NAME_FIELDS = ['fullName', 'firstName', 'lastName']
+
 export type FieldIssue = { field: string; issue: string }
 
 export function ClientFields({ values, onChange, details, readOnly = [], omit = [], hints = {}, sectionExtra }: {
@@ -46,8 +53,7 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
 }) {
   const employed = ['Employed', 'Self-Employed'].includes(values.employmentStatus)
   function required(key: string, optional = false) {
-    if (key === 'nationality') return values.identityType === 'Passport'
-    if (key === 'expiryDate') return values.identityType === 'Passport'
+    if (key === 'nationality') return true
     if (key === 'occupation' || key === 'employerName') return employed
     return !optional
   }
@@ -57,13 +63,16 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
       .map(section => <section key={section.title} className="border border-line">
       <h2 className="font-mono text-xs uppercase tracking-wider bg-panel-2 border-b border-line px-4 py-3">{section.title}</h2>
       <div className="grid sm:grid-cols-2 gap-4 p-4">
-        {section.fields.filter(([key]) => !omit.includes(key)).map(([key, label, max, optional, type]) => {
+        {section.fields.filter(([key]) => !omit.includes(key) && !(key === 'expiryDate' && values.identityType === 'NRIC')).map(([key, label, max, optional, type]) => {
           const locked = readOnly.includes(key)
           return <div key={key}>
-            <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={hints[key] ?? (locked ? 'Cannot be changed' : key === 'phoneNumber' ? 'Include +country code' : key === 'dateOfBirth' ? 'Age 18–100' : undefined)}>
-              {clientOptions[key] && !locked ? <Select name={key} value={values[key]} required={required(key, optional)} aria-invalid={details.some(detail => detail.field === key)} onChange={event => onChange(key, event.target.value)}>
+            <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={hints[key] ?? (locked ? 'Cannot be changed' : key === 'phoneNumber' ? 'Include +country code (8-digit SG numbers get +65)' : key === 'dateOfBirth' ? 'Age 18–100' : undefined)}>
+              {COUNTRY_FIELDS.includes(key) && !locked ? <CountryInput name={key} value={values[key] ?? ''} required={required(key, optional)}
+                invalid={details.some(detail => detail.field === key)} onChange={value => onChange(key, value)} />
+              : clientOptions[key] && !locked ? <Select name={key} value={values[key]} required={required(key, optional)} aria-invalid={details.some(detail => detail.field === key)} onChange={event => onChange(key, event.target.value)}>
                 <option value="">Select…</option>{clientOptions[key].map(value => <option key={value}>{value}</option>)}
-              </Select> : <Input name={key} type={type || 'text'} value={values[key]} maxLength={max} readOnly={locked} required={!locked && required(key, optional)} aria-invalid={details.some(detail => detail.field === key)}
+              </Select> : <Input name={key} type={type || 'text'} value={values[key]} maxLength={max} readOnly={locked}
+                className={NAME_FIELDS.includes(key) ? 'uppercase' : undefined} required={!locked && required(key, optional)} aria-invalid={details.some(detail => detail.field === key)}
                 onChange={event => onChange(key, event.target.value)} />}
             </Field>
             {details.filter(detail => detail.field === key).map(detail => <p key={detail.issue} className="text-xs text-danger mt-1">{detail.issue}</p>)}

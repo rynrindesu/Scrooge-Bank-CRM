@@ -1,5 +1,6 @@
 'use strict';
 
+const { toCountryName } = require('@crm/shared');
 const { invalid } = require('../validation/params');
 
 const choices = {
@@ -46,11 +47,16 @@ function dateValue(value, field) {
   return value;
 }
 
+// Names are stored in capitals, as printed on NRICs and passports, so manual entry,
+// onboarding and edits all store the same name the same way.
+const nameFields = ['fullName', 'firstName', 'lastName'];
+
 function textValue(field, value) {
   const [min, max, optional] = fieldRules[field];
   if (optional && (value === undefined || value === null || value === '')) return null;
   if (typeof value !== 'string') invalid(field, 'Enter a text value.');
-  const trimmed = value.trim();
+  // Upper-cased before the length check: a few letters (e.g. ß -> SS) get longer.
+  const trimmed = nameFields.includes(field) ? value.trim().toUpperCase() : value.trim();
   if (trimmed.length < min || trimmed.length > max || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     invalid(field, `Enter ${min}–${max} characters without control characters.`);
   }
@@ -65,6 +71,19 @@ function checkChoices(input) {
   }
 }
 
+// Country fields take any spelling on the shared list ("SG", "sgp", "Singaporean")
+// and store its one standard name, so the same country is never stored two ways.
+const countryFields = ['countryOfBirth', 'nationality', 'country'];
+
+function checkCountries(input) {
+  for (const field of countryFields) {
+    if (!(field in input) || input[field] === null) continue;
+    const name = toCountryName(input[field]);
+    if (!name) invalid(field, 'Choose a country from the list.');
+    input[field] = name;
+  }
+}
+
 function checkIdentity(input) {
   input.identityNumber = input.identityNumber.toUpperCase();
   const identityPattern = input.identityType === 'NRIC' ? /^[STFGM]\d{7}[A-Z]$/ : /^[A-Z0-9]{5,32}$/;
@@ -72,8 +91,9 @@ function checkIdentity(input) {
 }
 
 function checkNationality(record) {
+  // Required for every client (an NRIC does not print it, so the agent enters it).
   // Format validation is not government identity verification.
-  if (record.identityType === 'Passport' && !record.nationality) invalid('nationality', 'Nationality is required for passports.');
+  if (!record.nationality) invalid('nationality', 'Nationality is required.');
 }
 
 function checkDateOfBirth(input, today) {
@@ -91,12 +111,16 @@ function checkContact(input) {
   }
   if ('phoneNumber' in input) {
     input.phoneNumber = input.phoneNumber.replace(/[\s-]/g, '');
+    // An 8-digit Singapore number (starting 3, 6, 8 or 9) typed without a country code.
+    if (/^[3689]\d{7}$/.test(input.phoneNumber)) input.phoneNumber = `+65${input.phoneNumber}`;
     if (!/^\+[1-9]\d{9,14}$/.test(input.phoneNumber)) invalid('phoneNumber', 'Use +country code and 10–15 digits.');
   }
 }
 
 function checkPostalCode(record) {
-  const postalPattern = postalPatterns[record.country.toLowerCase()] || /^[A-Za-z0-9 -]+$/;
+  // Clients saved before the country list may hold another spelling of their country.
+  const country = toCountryName(record.country) || record.country;
+  const postalPattern = postalPatterns[country.toLowerCase()] || /^[A-Za-z0-9 -]+$/;
   if (!postalPattern.test(record.postalCode)) invalid('postalCode', 'Enter a valid postal code for this country.');
 }
 
@@ -115,10 +139,13 @@ function validateClientInput(raw, now = new Date()) {
   const input = {};
   for (const field of Object.keys(fieldRules)) input[field] = textValue(field, raw[field]);
   checkChoices(input);
+  checkCountries(input);
   checkIdentity(input);
   checkNationality(input);
   const today = now.toISOString().slice(0, 10);
   checkDateOfBirth(input, today);
+  // NRICs have no expiry date, so none is stored for them.
+  if (input.identityType === 'NRIC') input.expiryDate = null;
   if (input.identityType === 'Passport' && !input.expiryDate) invalid('expiryDate', 'Passport expiry is required.');
   if (input.expiryDate) {
     dateValue(input.expiryDate, 'expiryDate');
@@ -146,6 +173,7 @@ function validateClientUpdate(raw, now = new Date()) {
   }
   if (!Object.keys(changes).length) invalid('payload', 'Provide at least one field to update.');
   checkChoices(changes);
+  checkCountries(changes);
   checkDateOfBirth(changes, now.toISOString().slice(0, 10));
   checkContact(changes);
   return changes;

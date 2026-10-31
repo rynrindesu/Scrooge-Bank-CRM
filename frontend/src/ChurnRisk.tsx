@@ -10,7 +10,7 @@
  * ================================================================== */
 import React, { useEffect, useRef, useState } from 'react'
 import { useStore } from './store'
-import { Button, Badge, DashCard, Modal, Field, Select, Textarea, Checkbox } from './ui'
+import { Button, Badge, DashCard, Modal, Field, Input, Select, Textarea, Checkbox } from './ui'
 import * as interactionApi from './api/interactions.js'
 import * as scoringApi from './api/scoring.js'
 import * as clientApi from './api/clients.js'
@@ -147,42 +147,45 @@ export function RiskReasoning({ score, compact = false }: { score: Score; compac
 /* ---------------- Dashboard and Clients list (IDT-79) ---------------- */
 
 /** clientId -> name for the clients the caller can see (Agents: their own; Admins: everyone). */
-export function useClientNames() {
-  const actor = useActor()
-  const [names, setNames] = useState<Map<string, string>>(new Map())
-  useEffect(() => {
-    if (!actor.id) return
-    const controller = new AbortController()
-    ;(async () => {
-      const found = new Map<string, string>()
-      for (let page = 1; page <= 20; page += 1) {
-        const options = { page, pageSize: PAGE, signal: controller.signal }
-        const result: any = actor.admin ? await (clientApi.listAdminClients as any)(options) : await (clientApi.listClients as any)(options)
-        for (const c of result.items ?? []) found.set(c.clientId, c.fullName)
-        if (page * PAGE >= result.totalItems || !(result.items ?? []).length) break
-      }
-      if (!controller.signal.aborted) setNames(found)
-    })().catch(() => {})
-    return () => controller.abort()
-  }, [actor.id, actor.admin])
-  return names
+/**
+ * clientId -> name for the caller's Active clients (Agents: their own; Admins: everyone). Like the
+ * Churn Risk page, only Active clients count: a deactivated client keeps its last score until the
+ * next nightly run.
+ */
+async function loadActiveClientNames(admin: boolean, signal: AbortSignal) {
+  const found = new Map<string, string>()
+  for (let page = 1; page <= 20; page += 1) {
+    const options = { page, pageSize: PAGE, signal }
+    const result: any = admin ? await (clientApi.listAdminClients as any)({ ...options, status: 'Active' }) : await (clientApi.listClients as any)(options)
+    for (const c of result.items ?? []) if (c.status === 'Active') found.set(c.clientId, c.fullName)
+    if (page * PAGE >= result.totalItems || !(result.items ?? []).length) break
+  }
+  return found
 }
 
 /** The Dashboard's High-Risk Watchlist: the `limit` highest-risk High clients, and how many are High. */
 export function useHighRiskWatchlist(limit = 5) {
   const actor = useActor()
-  const names = useClientNames()
-  const [data, setData] = useState<{ items: Score[]; total: number } | null>(null)
+  const [data, setData] = useState<{ items: (Score & { clientName: string })[]; total: number } | null>(null)
   useEffect(() => {
     if (!actor.id) return
     const controller = new AbortController()
-    scoringApi.listAtLevel(actor.admin ? null : actor.id, 'High', { pageSize: limit, signal: controller.signal })
-      .then((result: any) => { if (!controller.signal.aborted) setData({ items: result.items, total: result.totalItems }) })
-      .catch(() => { if (!controller.signal.aborted) setData({ items: [], total: 0 }) })
+    const signal = controller.signal
+    ;(async () => {
+      const names = await loadActiveClientNames(actor.admin, signal)
+      const high: Score[] = []
+      for (let page = 1; page <= 20; page += 1) {
+        const result: any = await scoringApi.listAtLevel(actor.admin ? null : actor.id, 'High', { page, pageSize: PAGE, signal })
+        high.push(...result.items)
+        if (page * PAGE >= result.totalItems || !result.items.length) break
+      }
+      // scoring-service returns them highest first
+      const active = high.filter((s) => names.has(s.clientId))
+      if (!signal.aborted) setData({ items: active.slice(0, limit).map((s) => ({ ...s, clientName: names.get(s.clientId)! })), total: active.length })
+    })().catch(() => { if (!signal.aborted) setData({ items: [], total: 0 }) })
     return () => controller.abort()
   }, [actor.id, actor.admin, limit])
-  const items = (data?.items ?? []).map((s) => ({ ...s, clientName: names.get(s.clientId) ?? s.clientId }))
-  return { items, total: data?.total ?? 0, loading: data === null }
+  return { items: data?.items ?? [], total: data?.total ?? 0, loading: data === null }
 }
 
 /** clientId -> current score for every client the caller can see (the Clients list's Churn Risk column). */
@@ -236,7 +239,8 @@ export function ChurnTaskRiskDetail({ clientId, onViewChurnRisk }: { clientId: s
   )
 }
 
-const INTERACTION_TYPES = ['General Enquiry', 'Account Servicing', 'Financial Planning/Product Review', 'Goal Discussion', 'Complaint'] as const
+// No Goal Discussion: interaction-service needs a goalId for it, and this form has no goal picker.
+const INTERACTION_TYPES = ['General Enquiry', 'Account Servicing', 'Financial Planning/Product Review', 'Complaint'] as const
 const CHANNELS = ['Phone', 'Email', 'In-Person', 'Video Call'] as const
 const OUTCOMES = ['Resolved', 'Follow-up Required', 'Escalated'] as const
 
@@ -254,7 +258,7 @@ export function ChurnTaskCompleteModal({ task, clientName: name, onClose, onDone
   // The task's own suggestions (in its notes); else the current score's, if this is its task.
   const fromNotes = suggestionsFromNotes(task.notes)
   const suggestions = fromNotes.length ? fromNotes : score && score.taskId === task.taskId ? score.suggestedActions : []
-  const [form, setForm] = useState({ type: 'General Enquiry' as (typeof INTERACTION_TYPES)[number], channel: 'Phone' as (typeof CHANNELS)[number], outcome: 'Resolved' as (typeof OUTCOMES)[number], notes: '' })
+  const [form, setForm] = useState({ type: 'General Enquiry' as (typeof INTERACTION_TYPES)[number], channel: 'Phone' as (typeof CHANNELS)[number], outcome: 'Resolved' as (typeof OUTCOMES)[number], notes: '', followUpPriority: 'Med', followUpDueDate: '' })
   const [ticked, setTicked] = useState<string[]>([])
   const [other, setOther] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -262,6 +266,7 @@ export function ChurnTaskCompleteModal({ task, clientName: name, onClose, onDone
   const progress = useRef<{ interactionId: string | null; taskDone: boolean }>({ interactionId: null, taskDone: false })
   const keys = useRef({ interaction: crypto.randomUUID(), action: crypto.randomUUID() })
   const willTask = needsFollowUpTask({ type: form.type, outcome: form.outcome })
+  const missingDueDate = willTask && !form.followUpDueDate
   const matched = matchedFrom(suggestions, ticked, other)
   const logged = !!progress.current.interactionId
   const toggle = (action: string) => setTicked((current) => (current.includes(action) ? current.filter((a) => a !== action) : [...current, action]))
@@ -269,12 +274,13 @@ export function ChurnTaskCompleteModal({ task, clientName: name, onClose, onDone
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     const notes = form.notes.trim()
-    if (!notes || busy) return
+    if (!notes || busy || missingDueDate) return
     setBusy(true)
     setError('')
     try {
       if (!progress.current.interactionId) {
-        const created: any = await interactionApi.createClientInteraction(task.clientId, { type: form.type, channel: form.channel, outcome: form.outcome, notes }, { key: keys.current.interaction })
+        const followUp = willTask ? { followUpDueDate: form.followUpDueDate, followUpPriority: form.followUpPriority } : {}
+        const created: any = await interactionApi.createClientInteraction(task.clientId, { type: form.type, channel: form.channel, outcome: form.outcome, notes, ...followUp }, { key: keys.current.interaction })
         progress.current.interactionId = created?.interaction?.interactionId ?? created?.interactionId ?? null
         if (!progress.current.interactionId) throw new Error('The interaction was logged but no ID came back. Check the client before retrying.')
       }
@@ -339,13 +345,17 @@ export function ChurnTaskCompleteModal({ task, clientName: name, onClose, onDone
             <Field label="Outcome"><Select value={form.outcome} disabled={busy || logged} onChange={(e) => setForm((f) => ({ ...f, outcome: e.target.value as any }))}>{OUTCOMES.map((o) => <option key={o}>{o}</option>)}</Select></Field>
           </div>
           <div className="mt-3"><Field label="What did you do?"><Textarea rows={3} value={form.notes} disabled={busy || logged} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} required placeholder="e.g. Called the client about the drop in deposits; they are moving their salary account…" /></Field></div>
+          {willTask && <div className="mt-3 grid grid-cols-2 gap-4">
+            {form.type !== 'Complaint' && <Field label="Follow-up task priority"><Select value={form.followUpPriority} disabled={busy || logged} onChange={(e) => setForm((f) => ({ ...f, followUpPriority: e.target.value }))}><option value="High">High</option><option value="Med">Medium</option><option value="Low">Low</option></Select></Field>}
+            <Field label="Follow-up task due date"><Input type="date" value={form.followUpDueDate} disabled={busy || logged} onChange={(e) => setForm((f) => ({ ...f, followUpDueDate: e.target.value }))} required /></Field>
+          </div>}
           {willTask && <div className="mt-3 font-mono text-[11px] text-amber border border-amber/40 bg-amber-dim/40 px-3 py-2">⚡ A follow-up Task will be auto-created and assigned to you.</div>}
         </div>
 
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button variant="primary" type="submit" disabled={busy || !form.notes.trim()}>{busy ? 'Saving…' : error ? 'Retry' : 'Log & Complete'}</Button>
+          <Button variant="primary" type="submit" disabled={busy || !form.notes.trim() || missingDueDate}>{busy ? 'Saving…' : error ? 'Retry' : 'Log & Complete'}</Button>
         </div>
       </form>
     </Modal>
@@ -448,10 +458,12 @@ export function ActionsTakenColumn({ flag }: { flag?: Flag }) {
  * Admin coverage strip: High-risk clients across Agents (or the chosen one), how many have a
  * follow-up task and in what state, and how many have no action logged yet.
  */
-export function OversightSummary({ flags, statuses, agentId }: { flags: Flagged | null; statuses: Map<string, string>; agentId: string }) {
+export function OversightSummary({ flags, statuses, agentId, clientIds }: { flags: Flagged | null; statuses: Map<string, string>; agentId: string; clientIds: Set<string> }) {
   if (!flags) return null
-  const items = agentId === 'all' ? flags.items : flags.items.filter((f) => f.assignedAgentId === agentId)
-  const summary = agentId === 'all' ? flags.summary : {
+  // Only the page's Active clients, so the counts match its level chips (a deactivated client keeps its
+  // last score until the next nightly run).
+  const items = flags.items.filter((f) => clientIds.has(f.clientId) && (agentId === 'all' || f.assignedAgentId === agentId))
+  const summary = {
     flagged: items.length,
     withTask: items.filter((f) => f.taskId).length,
     actioned: items.filter((f) => f.actionCount > 0).length,
