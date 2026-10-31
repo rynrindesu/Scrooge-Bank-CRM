@@ -18,6 +18,11 @@ test('creation normalizes optional names, email and phone', () => {
   assert.equal(result.phoneNumber, '+6591112222');
 });
 
+test('an NRIC client never stores an expiry date', () => {
+  assert.equal(validateClientInput(input({ expiryDate: '2030-01-01' }), now).expiryDate, null);
+  assert.equal(validateClientInput(input({ expiryDate: '2020-01-01' }), now).expiryDate, null);
+});
+
 test('nationality is required for NRIC and passport clients alike', () => {
   for (const identity of [{}, { identityType: 'Passport', identityNumber: 'A1234567', expiryDate: '2030-01-01' }]) {
     for (const nationality of ['', undefined, null]) {
@@ -136,7 +141,7 @@ test('S3 retry verifies existing metadata and rejects mismatched or uncertain up
 });
 
 
-test('passport expiry is always required; NRIC expiry remains optional', () => {
+test('passport expiry is always required; NRICs have none', () => {
   const passport = input({ identityType: 'Passport', identityNumber: 'A1234567', nationality: 'MYS' });
   assert.throws(() => validateClientInput(passport, now), error => {
     assert.equal(error.code, 'VALIDATION_FAILED');
@@ -145,7 +150,7 @@ test('passport expiry is always required; NRIC expiry remains optional', () => {
   });
   assert.equal(validateClientInput({ ...passport, expiryDate: '2030-01-01' }, now).expiryDate, '2030-01-01');
   assert.equal(validateClientInput(input(), now).expiryDate, null);
-  assert.equal(validateClientInput(input({ expiryDate: '2030-01-01' }), now).expiryDate, '2030-01-01');
+  assert.equal(validateClientInput(input({ expiryDate: '2030-01-01' }), now).expiryDate, null);
 });
 
 test('local storage sends signed path-style uploads to the configured S3 endpoint', async t => {

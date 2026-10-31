@@ -144,6 +144,8 @@ function validateClientInput(raw, now = new Date()) {
   checkNationality(input);
   const today = now.toISOString().slice(0, 10);
   checkDateOfBirth(input, today);
+  // NRICs have no expiry date, so none is stored for them.
+  if (input.identityType === 'NRIC') input.expiryDate = null;
   if (input.identityType === 'Passport' && !input.expiryDate) invalid('expiryDate', 'Passport expiry is required.');
   if (input.expiryDate) {
     dateValue(input.expiryDate, 'expiryDate');

@@ -54,7 +54,6 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
   const employed = ['Employed', 'Self-Employed'].includes(values.employmentStatus)
   function required(key: string, optional = false) {
     if (key === 'nationality') return true
-    if (key === 'expiryDate') return values.identityType === 'Passport'
     if (key === 'occupation' || key === 'employerName') return employed
     return !optional
   }
@@ -64,7 +63,7 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
       .map(section => <section key={section.title} className="border border-line">
       <h2 className="font-mono text-xs uppercase tracking-wider bg-panel-2 border-b border-line px-4 py-3">{section.title}</h2>
       <div className="grid sm:grid-cols-2 gap-4 p-4">
-        {section.fields.filter(([key]) => !omit.includes(key)).map(([key, label, max, optional, type]) => {
+        {section.fields.filter(([key]) => !omit.includes(key) && !(key === 'expiryDate' && values.identityType === 'NRIC')).map(([key, label, max, optional, type]) => {
           const locked = readOnly.includes(key)
           return <div key={key}>
             <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={hints[key] ?? (locked ? 'Cannot be changed' : key === 'phoneNumber' ? 'Include +country code (8-digit SG numbers get +65)' : key === 'dateOfBirth' ? 'Age 18–100' : undefined)}>
