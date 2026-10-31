@@ -1,6 +1,7 @@
 'use strict';
 /**
- * Tests the check "may this Agent see this client's data?" (src/lib/client-access.js):
+ * Tests the check "may this user see this client's data?" (src/lib/client-access.js):
+ *   - an Admin is always allowed, without asking client-service
  *   - allowed only when client-service says the client is assigned to that Agent
  *   - denied when CLIENT_SERVICE_URL is not set, or client-service refuses or does not know the client
  *   - a client-service outage is passed on, not reported as "forbidden"
@@ -74,4 +75,11 @@ test('the client id is encoded in the URL and a trailing slash on the base is ig
   const access = createClientAccess({ call, baseUrl: `${BASE}/` });
   await access.canViewClient(AGENT, 'a/b?c');
   assert.equal(calls[0].url, `${BASE}/api/clients/a%2Fb%3Fc`);
+});
+
+test('an Admin is allowed for any client without calling client-service', async () => {
+  const { call, calls } = answering({ assignedAgentId: 'someone-else' });
+  const access = createClientAccess({ call, baseUrl: BASE });
+  assert.equal(await access.canViewClient({ userId: AGENT.userId, role: 'Admin' }, CLIENT), true);
+  assert.equal(calls.length, 0);
 });

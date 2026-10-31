@@ -210,7 +210,10 @@ test("first-time ingestion: every file is staged in S3 first, then saved with it
         startTime: rows[1].start_time.toISOString(),
         endTime: rows[1].end_time.toISOString(),
         errorMessage: null,
+        rejections: rows[1].rejection_details, // 12 rejections, under the cap of 50, so the audit lists them all
+        rejectionsTruncated: false,
     });
+    assert.equal(rows[1].rejection_details.length, 12);
 
     // The copy was skipped, not rejected.
     const skipped = lines.filter((l) => l.message === "File already ingested; skipped");

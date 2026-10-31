@@ -17,8 +17,77 @@ export function displayValue(value) {
 }
 // Rows without a service tag are user-service rows (the page's original source).
 const fromUsers = entry => !entry.service || entry.service === 'users';
+// Transaction-service rows written by the ingestion Lambda (one per file) and by "Run ingestion now". Only these.
+const BATCH_STATUSES = { Successful: 'Successful', PartiallySuccessful: 'Partially successful', Failed: 'Failed' };
+function ingestionRow(entry) {
+    if (entry.service !== 'transactions' || entry.crudAction !== 'Create') return null;
+    const value = parsedValue(entry.afterValue);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    if (value.action === 'IngestionRequested') return { request: true };
+    if (!(value.status in BATCH_STATUSES) || !Number.isInteger(value.recordsProcessed)) return null;
+    return { batch: value };
+}
+// The stored details of an ingestion row, shaped for the detail window (null for every other row).
+export function ingestionDetails(entry) {
+    const row = ingestionRow(entry);
+    if (row?.request) return { kind: 'request', triggeredBy: parsedValue(entry.afterValue).triggeredBy ?? null };
+    if (!row?.batch) return null;
+    const b = row.batch;
+    const started = Date.parse(b.startTime);
+    const ended = Date.parse(b.endTime);
+    return {
+        kind: 'batch',
+        file: b.sourceFile ?? null,
+        status: BATCH_STATUSES[b.status],
+        startTime: b.startTime ?? null,
+        endTime: b.endTime ?? null,
+        seconds: Number.isFinite(started) && Number.isFinite(ended) && ended >= started ? Math.round((ended - started) / 1000) : null,
+        processed: b.recordsProcessed,
+        accepted: b.recordsAccepted,
+        rejected: b.recordsRejected,
+        error: b.errorMessage ?? null,
+        rejections: Array.isArray(b.rejections) ? b.rejections : [],
+        truncated: b.rejectionsTruncated === true,
+    };
+}
+// What a transaction-service Read row was about. New rows carry a resource tag; the list reads are known by their target.
+// Maps, not objects, so an unexpected tag can never match something inherited.
+const TRANSACTION_READS = new Map([
+    ['client-transactions', { summary: "Viewed a client's transactions", target: 'Client' }],
+    ['client-transactions-summary', { summary: "Viewed a client's transaction summary", target: 'Client' }],
+    ['account-transactions', { summary: "Viewed an account's transactions", target: 'Account' }],
+    ['transaction', { summary: 'Viewed a transaction', target: 'Transaction' }],
+    ['ingestion-batch', { summary: 'Viewed an ingestion batch', target: 'Ingestion batch' }],
+]);
+const TRANSACTION_LIST_READS = new Map([
+    ['transactions:list', { summary: 'Viewed all transactions', target: 'Transaction list' }],
+    ['ingestion-batches:list', { summary: 'Viewed ingestion history', target: 'Ingestion history' }],
+    ['transactions:signals', { summary: 'Scoring read transaction signals', target: 'Transaction signals' }],
+]);
+function transactionRead(entry) {
+    if (entry.service !== 'transactions' || entry.crudAction !== 'Read') return null;
+    const resource = parsedValue(entry.afterValue)?.resource;
+    if (typeof resource === 'string' && TRANSACTION_READS.has(resource)) return TRANSACTION_READS.get(resource);
+    return TRANSACTION_LIST_READS.get(entry.entityId) ?? null;
+}
+export const transactionReadTarget = entry => transactionRead(entry)?.target ?? null;
+export const ingestionTarget = entry => {
+    const row = ingestionRow(entry);
+    return row?.batch ? 'Ingestion batch' : row?.request ? 'Ingestion request' : null;
+};
+function ingestionSummary({ request, batch }) {
+    if (request) return 'Ingestion run requested';
+    const status = BATCH_STATUSES[batch.status];
+    if (batch.status === 'Failed' && batch.errorMessage) return `Ingestion ${status.toLowerCase()}: ${batch.errorMessage}`;
+    const accepted = `${batch.recordsAccepted} of ${batch.recordsProcessed} accepted`;
+    return batch.recordsRejected ? `Ingestion ${status.toLowerCase()}: ${accepted}, ${batch.recordsRejected} rejected` : `Ingestion ${status.toLowerCase()}: ${accepted}`;
+}
 export function auditSummary(entry) {
     const value = parsedValue(entry.afterValue);
+    const ingestion = ingestionRow(entry);
+    if (ingestion) return ingestionSummary(ingestion);
+    const read = transactionRead(entry);
+    if (read) return read.summary;
     if (entry.attributeName) return `Updated ${entry.attributeName.replace(/([A-Z])/g, ' $1').toLowerCase()}`;
     if (value && typeof value === 'object' && !Array.isArray(value)) {
         // Every service's shared handler records its audit reads this way.
