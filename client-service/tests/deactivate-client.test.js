@@ -28,7 +28,11 @@ function clientTable(rows = [storedClient()]) {
     if (sql.includes('FROM clients.client')) {
       const visible = rows.filter(client => client.assignedAgentId === params[0]
         && (!/status = 'Active'/.test(sql) || client.status === 'Active'));
-      return { rows: sql.includes('COUNT(*)') ? [{ total: String(visible.length) }] : visible };
+      if (/SELECT COUNT\(\*\) AS total\s+FROM clients\.client/.test(sql)) {
+        return { rows: [{ total: String(visible.length) }] };
+}
+
+return { rows: visible.map(client => ({ ...client, accountCount: 0 })) };
     }
     throw new Error(`Unexpected query: ${sql}`);
   });

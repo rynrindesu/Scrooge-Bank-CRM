@@ -182,6 +182,8 @@ test("a Successful file commits its transactions, its batch and its audit entry 
         startTime: START.toISOString(),
         endTime: END.toISOString(),
         errorMessage: null,
+        rejections: [],
+        rejectionsTruncated: false,
     });
 });
 

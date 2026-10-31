@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from './store';
 import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui';
 import { AUDIT_SERVICES, auditService, listServiceAudit, listAllAudit, anyHasMore } from './api/audit-logs.js';
-import { actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, mergeAuditRows } from './api/audit-view.js';
+import { actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, mergeAuditRows, ingestionTarget, ingestionDetails, transactionReadTarget } from './api/audit-view.js';
 
 const blankFilters = { crudAction: '', agentId: '', entityId: '', attributeName: '', from: '', to: '', includeAuditReads: false };
 const ALL = '';
@@ -10,6 +10,8 @@ const time = value => new Date(value).toLocaleString(undefined, { dateStyle: 'me
 const recordNames = { users: 'User record', clients: 'Client record', transactions: 'Transaction record', scoring: 'Scoring record', interactions: 'Interaction record', documents: 'Onboarding record' };
 const targetLabel = entry => {
     if (entry.entityId === 'audit_log' || entry.entityId === 'audit:list') return 'Audit trail';
+    if (ingestionTarget(entry)) return ingestionTarget(entry);
+    if (transactionReadTarget(entry)) return transactionReadTarget(entry);
     if (entry.service !== 'users') return entry.entityId.endsWith(':list') ? 'Record list' : recordNames[entry.service] || 'Record';
     return entry.entityId === 'users:list' ? 'User directory' : entry.entityId.startsWith('auth:') ? 'Authentication event' : 'User record';
 };
@@ -114,7 +116,7 @@ function AuditDirectory() {
                             <td className="px-4 py-3 whitespace-nowrap text-fg-dim"><time dateTime={entry.dateTime}>{time(entry.dateTime)}</time></td>
                             <td className="px-4 py-3"><Badge>{serviceLabel(entry.service)}</Badge></td>
                             <td className="px-4 py-3"><AuditActor entry={entry} /></td>
-                            <td className="px-4 py-3"><Badge tone="cyan">{entry.crudAction}</Badge><div className="mt-1">{auditSummary(entry)}</div>{auditOutcome(entry) && <div className={auditOutcome(entry) === 'Failure' ? 'text-danger' : 'text-fg-dim'}>{auditOutcome(entry)}</div>}</td>
+                            <td className="px-4 py-3"><Badge tone="cyan">{entry.crudAction}</Badge><div className={`mt-1${ingestionTarget(entry) ? ' max-w-[16rem] break-words' : ''}`}>{auditSummary(entry)}</div>{auditOutcome(entry) && <div className={auditOutcome(entry) === 'Failure' ? 'text-danger' : 'text-fg-dim'}>{auditOutcome(entry)}</div>}</td>
                             <td className="px-4 py-3"><div>{targetLabel(entry)}</div><div className="font-mono text-[10px] text-fg-faint break-all">{entry.entityId}</div></td>
                             <td className="px-4 py-3"><Button size="sm" onClick={() => setSelected(entry)} aria-label={`View audit record ${entry.logId}`}>View record</Button></td>
                         </tr>)}</tbody>
@@ -131,14 +133,14 @@ function AuditDirectory() {
             </>}
         </Panel>
         <p className="text-xs text-fg-faint">Times use your local timezone. Actor names and roles reflect current user profiles; unavailable names appear as Unknown actor. IDs are shown as recorded. New records can shift results between pages. User-service Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>
-        {selected && <Modal title="Audit Record" onClose={() => setSelected(null)} wide centered>
+        {selected && <Modal title="Audit Record" onClose={() => setSelected(null)} wide centered viewport={Boolean(ingestionDetails(selected))}>
             <div className="grid sm:grid-cols-2 gap-x-6">
                 <KeyVal k="Record ID" v={selected.logId} /><KeyVal k="Recorded time (UTC)" v={selected.dateTime} />
                 <KeyVal k="Service" v={serviceLabel(selected.service)} /><KeyVal k="Action" v={selected.crudAction} />
                 <KeyVal k="Actor" mono={false} v={<AuditActor entry={selected} />} /><KeyVal k="Target" v={`${targetLabel(selected)} · ${selected.entityId}`} />
-                <KeyVal k="Event" v={auditSummary(selected)} />
+                {ingestionDetails(selected) ? <div className="sm:col-span-2"><KeyVal k="Event" v={auditSummary(selected)} /></div> : <KeyVal k="Event" v={auditSummary(selected)} />}
             </div>
-            {selected.attributeName ? <div className="mt-4">
+            {ingestionDetails(selected) ? <IngestionDetails details={ingestionDetails(selected)} entry={selected} /> : selected.attributeName ? <div className="mt-4">
                 <h3 className="text-sm mb-2">Changed field: {selected.attributeName}</h3>
                 <div className="grid sm:grid-cols-2 gap-4"><RecordedValue label="Before" value={selected.beforeValue} /><RecordedValue label="After" value={selected.afterValue} /></div>
             </div> : <div className="mt-4 grid sm:grid-cols-2 gap-4"><RecordedValue label="Before" value={selected.beforeValue} /><RecordedValue label="Recorded details" value={selected.afterValue} /></div>}
@@ -185,6 +187,48 @@ function UnavailableServices({ services }) {
             <ul className="space-y-1 text-[13px] text-amber">{services.map(item => <li key={item.id}>{item.label}</li>)}</ul>
             <p className="text-xs text-fg-dim">Records from the other services are shown. Refresh to try again.</p>
         </div>}
+    </div>;
+}
+
+// Ingestion batches and requests, written out instead of as JSON. The raw record stays one click away.
+function IngestionDetails({ details, entry }) {
+    if (details.kind === 'request') return <div className="mt-3 space-y-3">
+        <div className="grid sm:grid-cols-2 gap-x-6"><KeyVal k="Requested by" v={details.triggeredBy ?? '—'} /></div>
+        <details><summary className="text-xs uppercase text-fg-dim cursor-pointer">Raw record</summary><div className="mt-2"><RecordedValue label="Recorded details" value={entry.afterValue} /></div></details>
+    </div>;
+    const clock = value => value ? time(value) : '—';
+    const fileName = details.file ? details.file.split('/').pop() : null;
+    const Cell = ({ k, children, span = '' }) => <div className={`py-1.5 border-b border-line-soft ${span}`}>
+        <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">{k}</div>
+        <div className="text-[13px] text-fg break-words">{children}</div>
+    </div>;
+    return <div className="mt-3 space-y-3">
+        <div className="grid sm:grid-cols-3 gap-x-6">
+            <Cell k="File" span="sm:col-span-2"><span className="font-mono break-all" title={details.file ?? undefined}>{fileName ?? '—'}</span></Cell>
+            <Cell k="Status">{details.status}</Cell>
+        </div>
+        <div className="grid sm:grid-cols-[auto_auto_1fr] gap-x-8 [&>div]:whitespace-nowrap">
+            <Cell k="Started">{clock(details.startTime)}</Cell>
+            <Cell k="Ended">{clock(details.endTime)}{details.seconds === null ? '' : ` (${details.seconds}s)`}</Cell>
+            <Cell k="Records">{details.processed} processed · {details.accepted} accepted · {details.rejected} rejected</Cell>
+        </div>
+        {details.error && <div className="-mt-3"><Cell k="Error">{details.error}</Cell></div>}
+        {details.rejected > 0 && <section>
+            <h3 className="text-xs uppercase text-fg-dim mb-1.5">Rejected records{details.truncated ? ` (first ${details.rejections.length} of ${details.rejected})` : ''}</h3>
+            {details.rejections.length === 0 ? <p className="text-xs text-fg-dim">No reasons were recorded in this entry.</p> :
+                <div className="border border-line max-h-44 overflow-auto"><table className="w-full text-xs">
+                    <thead><tr className="text-left text-fg-faint border-b border-line"><th className="px-3 py-1.5 font-normal w-12">Row</th><th className="px-3 py-1.5 font-normal whitespace-nowrap">IDs</th><th className="px-3 py-1.5 font-normal">Reasons</th></tr></thead>
+                    <tbody>{details.rejections.map((item, index) => <tr key={index} className="border-b border-line-soft align-top">
+                        <td className="px-3 py-1.5 tnum">{item.row}</td>
+                        <td className="px-3 py-1.5 font-mono text-[10px] whitespace-nowrap leading-4">
+                            <div><span className="text-fg-faint">Txn </span>{item.transactionId ?? '—'}</div>
+                            <div><span className="text-fg-faint">Acct </span>{item.accountId ?? '—'}</div>
+                        </td>
+                        <td className="px-3 py-1.5">{(item.reasons ?? []).map((reason, i) => <div key={i}>{reason}</div>)}</td>
+                    </tr>)}</tbody>
+                </table></div>}
+        </section>}
+        <details><summary className="text-xs uppercase text-fg-dim cursor-pointer">Raw record</summary><div className="mt-2"><RecordedValue label="Recorded details" value={entry.afterValue} /></div></details>
     </div>;
 }
 
