@@ -4,6 +4,7 @@
  * field names), the confirm call's idempotency key, and audit masking.
  */
 const { createHash } = require('node:crypto');
+const { toCountryName } = require('@crm/shared');
 const { CONFIRM_FIELDS } = require('./validation');
 
 // Extracted fields that map one-to-one onto client fields. The ID number is
@@ -25,6 +26,12 @@ function draftFields(row) {
   const extracted = row.extracted_fields || {};
   const valueOf = (field) => extracted[field]?.value ?? null;
   for (const field of EXTRACTED_AS_IS) if (valueOf(field) !== null) draft[field] = valueOf(field);
+  // Documents print countries as codes or words ("D", "JPN", "SINGAPORE"); show the
+  // country list's name, as client-service stores it. Unlisted values (e.g. XXA,
+  // stateless) stay as read, so the agent has to choose a country.
+  for (const field of ['countryOfBirth', 'nationality']) {
+    if (draft[field]) draft[field] = toCountryName(draft[field]) || draft[field];
+  }
   const number = valueOf(row.doc_type === 'Passport' ? 'passportNumber' : 'idNumber');
   if (number !== null) draft.identityNumber = number;
   return draft;

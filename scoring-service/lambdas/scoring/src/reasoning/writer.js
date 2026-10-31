@@ -16,7 +16,8 @@
 
 const { BedrockRuntimeClient, ConverseCommand } = require("@aws-sdk/client-bedrock-runtime");
 
-// On demand in ap-southeast-1 (no cross-region profile) and already enabled in the account.
+// On demand in ap-southeast-1 (no cross-region profile). Model access must be enabled in the
+// account first (Bedrock console, one-time Marketplace agreement); see README.
 // Newer models (e.g. anthropic.claude-sonnet-5) need model access enabled first.
 const DEFAULT_MODEL_ID = "anthropic.claude-3-haiku-20240307-v1:0";
 const TIMEOUT_MS = 30000;

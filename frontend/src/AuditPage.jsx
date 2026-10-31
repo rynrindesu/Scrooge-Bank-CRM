@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from './store';
 import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui';
 import { AUDIT_SERVICES, auditService, listServiceAudit, listAllAudit, anyHasMore } from './api/audit-logs.js';
-import { actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, mergeAuditRows, ingestionTarget, ingestionDetails, transactionReadTarget } from './api/audit-view.js';
+import { actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, mergeAuditRows, ingestionTarget, ingestionDetails, transactionReadTarget, onboardingTarget } from './api/audit-view.js';
 
 const blankFilters = { crudAction: '', agentId: '', entityId: '', attributeName: '', from: '', to: '', includeAuditReads: false };
 const ALL = '';
@@ -12,6 +12,7 @@ const targetLabel = entry => {
     if (entry.entityId === 'audit_log' || entry.entityId === 'audit:list') return 'Audit trail';
     if (ingestionTarget(entry)) return ingestionTarget(entry);
     if (transactionReadTarget(entry)) return transactionReadTarget(entry);
+    if (onboardingTarget(entry)) return onboardingTarget(entry);
     if (entry.service !== 'users') return entry.entityId.endsWith(':list') ? 'Record list' : recordNames[entry.service] || 'Record';
     return entry.entityId === 'users:list' ? 'User directory' : entry.entityId.startsWith('auth:') ? 'Authentication event' : 'User record';
 };

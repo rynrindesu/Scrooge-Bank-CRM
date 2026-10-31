@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Checkbox, Panel } from './ui'
 import { ClientFields, clientSections } from './ClientFields'
-import { DocumentFileField } from './DocumentFileField'
+import { ChosenDocumentPreview, DocumentFileField } from './DocumentFileField'
 import { clearCreation, pendingCreation, prepareCreation } from './api/client-creation.js'
 import * as clientApi from './api/clients.js'
 
@@ -17,7 +17,7 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
 }) {
   const [values, setValues] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(clientSections.flatMap(section => section.fields.map(([key]) => [key, '']))),
-    identityType: 'NRIC', country: 'Singapore', city: 'Singapore', state: 'Singapore'
+    identityType: 'NRIC', phoneNumber: '+65', country: 'Singapore', city: 'Singapore', state: 'Singapore'
   }))
   const [file, setFile] = useState<File | null>(null)
   const [reviewed, setReviewed] = useState(false)
@@ -81,9 +81,10 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={details}
           onChange={(key, value) => { setValues(previous => ({ ...previous, [key]: value })); setReviewed(false) }}
-          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2">
+          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 space-y-4">
             <DocumentFileField file={file} issue={details.find(detail => detail.field === 'document')?.issue}
               onFile={selected => { setFile(selected); setReviewed(false) }} />
+            {file && <ChosenDocumentPreview file={file} />}
           </div>} />
         <label className="flex gap-3 items-start text-sm"><Checkbox required checked={reviewed} onChange={event => setReviewed(event.target.checked)} />I have reviewed the client details against the identity document and confirm they are correct. This will mark the client as Verified.</label>
       </fieldset>

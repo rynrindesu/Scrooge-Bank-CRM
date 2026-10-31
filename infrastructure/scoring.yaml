@@ -88,7 +88,8 @@ Parameters:
     Description: >
       Bedrock model for the reasoning. Must be available ON_DEMAND in this region (a cross-region
       inference profile would send data outside ap-southeast-1), and model access must be enabled.
-      Claude 3 Haiku is enabled in the account; newer models need a one-time Marketplace subscription.
+      Anthropic models, Claude 3 Haiku included, need model access enabled once in the account
+      (Marketplace agreement). Until it is, deploy with ReasoningSource=stub.
   ReasoningTtlDays:
     Type: Number
     Default: 7
