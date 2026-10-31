@@ -91,8 +91,9 @@ function checkIdentity(input) {
 }
 
 function checkNationality(record) {
+  // Required for every client (an NRIC does not print it, so the agent enters it).
   // Format validation is not government identity verification.
-  if (record.identityType === 'Passport' && !record.nationality) invalid('nationality', 'Nationality is required for passports.');
+  if (!record.nationality) invalid('nationality', 'Nationality is required.');
 }
 
 function checkDateOfBirth(input, today) {

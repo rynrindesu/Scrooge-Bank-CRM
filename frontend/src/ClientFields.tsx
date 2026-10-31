@@ -53,7 +53,7 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
 }) {
   const employed = ['Employed', 'Self-Employed'].includes(values.employmentStatus)
   function required(key: string, optional = false) {
-    if (key === 'nationality') return values.identityType === 'Passport'
+    if (key === 'nationality') return true
     if (key === 'expiryDate') return values.identityType === 'Passport'
     if (key === 'occupation' || key === 'employerName') return employed
     return !optional

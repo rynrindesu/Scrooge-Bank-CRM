@@ -10,13 +10,21 @@ const { createDocumentStorage } = require('../src/documents/storage');
 const { image, input } = require('./creation-fixtures');
 const now = new Date('2026-10-13T12:00:00Z');
 
-test('creation normalizes optional names, email and phone without inferring nationality', () => {
+test('creation normalizes optional names, email and phone', () => {
   const result = validateClientInput(input({ fullName: ' 李 明 ', email: 'Example@EXAMPLE.TEST', phoneNumber: '+65 9111-2222' }), now);
   assert.equal(result.fullName, '李 明');
   assert.equal(result.firstName, null);
-  assert.equal(result.nationality, null);
   assert.equal(result.email, 'example@example.test');
   assert.equal(result.phoneNumber, '+6591112222');
+});
+
+test('nationality is required for NRIC and passport clients alike', () => {
+  for (const identity of [{}, { identityType: 'Passport', identityNumber: 'A1234567', expiryDate: '2030-01-01' }]) {
+    for (const nationality of ['', undefined, null]) {
+      assert.throws(() => validateClientInput(input({ ...identity, nationality }), now),
+        error => error.details?.[0]?.field === 'nationality' && error.details[0].issue === 'Nationality is required.');
+    }
+  }
 });
 
 test('an 8-digit Singapore number without a country code is stored with +65', () => {
