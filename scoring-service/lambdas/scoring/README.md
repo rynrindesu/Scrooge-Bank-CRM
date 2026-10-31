@@ -65,7 +65,7 @@ Audit entries in `scoring.audit_log` (agent `system:scoring`, or the Admin's use
 
 ```
 npm test --workspace crm-scoring                    # unit tests, no database
-npm run test:integration --workspace crm-scoring    # real Postgres in Docker (test-env/, port 5433)
+npm run test:integration --workspace crm-scoring    # real Postgres in Docker (test-env/, port 5434)
 npm run build --workspace crm-scoring               # dist/ bundle + stub fixtures
 ```
 
