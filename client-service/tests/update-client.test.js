@@ -41,6 +41,7 @@ test('update changes only the submitted fields and audits each changed field wit
   });
   assert.equal(result.status, 200);
   assert.equal(result.body.email, 'new@example.test');
+  assert.equal(result.body.fullName, 'EXAMPLE CLIENT', 'names are compared and stored in capitals');
   assert.equal(result.body.employmentStatus, 'Employed');
   assert.equal(result.body.phoneNumber, '+6591112222');
 
@@ -59,6 +60,16 @@ test('update changes only the submitted fields and audits each changed field wit
       beforeValue: 'Below SGD 30,000', afterValue: 'SGD 50,000–74,999', agentId: AGENT_A }
   ]);
   assert.equal(state.committed, 1);
+});
+
+test('a renamed client is stored in capitals and the audit shows the stored name', async t => {
+  const state = clientDb();
+  const call = await serve(t, createApp({ ...auth, db: state.db }));
+  const result = await put(call, { fullName: 'Example Renamed' });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.fullName, 'EXAMPLE RENAMED');
+  assert.equal(state.audits.length, 1);
+  assert.equal(state.audits[0].attributeName, 'fullName');
 });
 
 test('a masked value that looks unchanged still gets its own audit row', async t => {

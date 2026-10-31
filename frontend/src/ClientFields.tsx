@@ -36,6 +36,9 @@ export const clientSections: { title: string; fields: FieldSpec[] }[] = [
 // Typed or chosen from the shared country list; client-service stores the list name.
 export const COUNTRY_FIELDS = ['countryOfBirth', 'nationality', 'country']
 
+// Shown in capitals while typing; client-service stores names in capitals, as on the ID.
+const NAME_FIELDS = ['fullName', 'firstName', 'lastName']
+
 export type FieldIssue = { field: string; issue: string }
 
 export function ClientFields({ values, onChange, details, readOnly = [], omit = [], hints = {}, sectionExtra }: {
@@ -69,7 +72,8 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
                 invalid={details.some(detail => detail.field === key)} onChange={value => onChange(key, value)} />
               : clientOptions[key] && !locked ? <Select name={key} value={values[key]} required={required(key, optional)} aria-invalid={details.some(detail => detail.field === key)} onChange={event => onChange(key, event.target.value)}>
                 <option value="">Select…</option>{clientOptions[key].map(value => <option key={value}>{value}</option>)}
-              </Select> : <Input name={key} type={type || 'text'} value={values[key]} maxLength={max} readOnly={locked} required={!locked && required(key, optional)} aria-invalid={details.some(detail => detail.field === key)}
+              </Select> : <Input name={key} type={type || 'text'} value={values[key]} maxLength={max} readOnly={locked}
+                className={NAME_FIELDS.includes(key) ? 'uppercase' : undefined} required={!locked && required(key, optional)} aria-invalid={details.some(detail => detail.field === key)}
                 onChange={event => onChange(key, event.target.value)} />}
             </Field>
             {details.filter(detail => detail.field === key).map(detail => <p key={detail.issue} className="text-xs text-danger mt-1">{detail.issue}</p>)}

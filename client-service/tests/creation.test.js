@@ -19,6 +19,16 @@ test('creation normalizes optional names, email and phone without inferring nati
   assert.equal(result.phoneNumber, '+6591112222');
 });
 
+test('names are stored in capitals, as printed on the identity document', () => {
+  const result = validateClientInput(input({ fullName: ' Nur Aisyah binte Rahman ', firstName: 'Nur Aisyah', lastName: 'rahman' }), now);
+  assert.equal(result.fullName, 'NUR AISYAH BINTE RAHMAN');
+  assert.equal(result.firstName, 'NUR AISYAH');
+  assert.equal(result.lastName, 'RAHMAN');
+  assert.equal(validateClientInput(input({ fullName: 'Raj Kumar s/o Subramaniam' }), now).fullName, 'RAJ KUMAR S/O SUBRAMANIAM');
+  // Other text fields keep the case they were entered in.
+  assert.equal(validateClientInput(input({ occupation: 'Software Engineer' }), now).occupation, 'Software Engineer');
+});
+
 test('country fields store one standard name for any spelling on the list', () => {
   for (const spelling of ['SG', 'sgp', 'singapore', 'SINGAPORE', 'Singaporean']) {
     const result = validateClientInput(input({ country: spelling, countryOfBirth: spelling, nationality: spelling }), now);

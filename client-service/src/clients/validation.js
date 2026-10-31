@@ -47,11 +47,16 @@ function dateValue(value, field) {
   return value;
 }
 
+// Names are stored in capitals, as printed on NRICs and passports, so manual entry,
+// onboarding and edits all store the same name the same way.
+const nameFields = ['fullName', 'firstName', 'lastName'];
+
 function textValue(field, value) {
   const [min, max, optional] = fieldRules[field];
   if (optional && (value === undefined || value === null || value === '')) return null;
   if (typeof value !== 'string') invalid(field, 'Enter a text value.');
-  const trimmed = value.trim();
+  // Upper-cased before the length check: a few letters (e.g. ß -> SS) get longer.
+  const trimmed = nameFields.includes(field) ? value.trim().toUpperCase() : value.trim();
   if (trimmed.length < min || trimmed.length > max || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     invalid(field, `Enter ${min}–${max} characters without control characters.`);
   }
