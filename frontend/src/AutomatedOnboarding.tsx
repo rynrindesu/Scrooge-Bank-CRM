@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Checkbox, Field, Panel, Select } from './ui'
 import { ClientFields, clientSections } from './ClientFields'
 import { ReasonDialog } from './ReasonDialog'
-import { DocumentFileField, DocumentImage, DocumentPreview } from './DocumentFileField'
+import { ChosenDocumentPreview, DocumentFileField, DocumentImage, DocumentPreview } from './DocumentFileField'
 import * as onboardingApi from './api/onboarding.js'
 
 // Feature 6: automated (AI-assisted) onboarding. Same page layout, sections and
@@ -234,12 +234,18 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={[]} omit={backFile && values.identityType === 'NRIC' ? [...IDENTITY_FIELDS, ...BACK_FIELDS] : IDENTITY_FIELDS} onChange={onChange}
           sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 grid sm:grid-cols-2 gap-4">
-            <DocumentFileField file={file} label={values.identityType === 'NRIC' ? 'Front of NRIC *' : 'Document file *'} onFile={chosen => { setFile(chosen); setError('') }} />
-            {values.identityType === 'NRIC' && <div>
-              <DocumentFileField file={backFile} label="Back of NRIC (optional)" onFile={chosen => { setBackFile(chosen); setError('') }} />
-              <p className="text-xs text-fg-dim mt-1">{backFile
-                ? <>The address and postal code are read from the back. <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => setBackFile(null)}>Remove</button></>
-                : 'Add it to have the address read too, instead of typing it.'}</p>
+            <div className="space-y-4">
+              <DocumentFileField file={file} label={values.identityType === 'NRIC' ? 'Front of NRIC *' : 'Document file *'} onFile={chosen => { setFile(chosen); setError('') }} />
+              {file && <ChosenDocumentPreview file={file} title={values.identityType === 'NRIC' ? 'Front of NRIC' : 'Passport'} />}
+            </div>
+            {values.identityType === 'NRIC' && <div className="space-y-4">
+              <div>
+                <DocumentFileField file={backFile} label="Back of NRIC (optional)" onFile={chosen => { setBackFile(chosen); setError('') }} />
+                <p className="text-xs text-fg-dim mt-1">{backFile
+                  ? <>The address and postal code are read from the back. <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => setBackFile(null)}>Remove</button></>
+                  : 'Add it to have the address read too, instead of typing it.'}</p>
+              </div>
+              {backFile && <ChosenDocumentPreview file={backFile} title="Back of NRIC" />}
             </div>}
           </div>} />
       </fieldset>
@@ -295,6 +301,7 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
               </Field>
               <DocumentFileField file={retry.file} onFile={chosen => { setRetry(previous => previous && { ...previous, file: chosen }); setError('') }} />
             </div>
+            {retry.file && <ChosenDocumentPreview file={retry.file} title="New document" />}
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" variant="primary" disabled={busy || !retry.file} onClick={retryWithNewPhoto}>{busy ? 'Uploading…' : 'Upload & extract again'}</Button>
               <Button type="button" size="sm" disabled={busy} onClick={() => setRetry(null)}>Cancel</Button>
