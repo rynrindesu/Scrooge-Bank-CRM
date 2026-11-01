@@ -207,11 +207,14 @@ and `lastName`, `identityType`, `identityNumber`, `dateOfBirth`, `gender`, optio
 `countryOfBirth` and `nationality`, `email`, `phoneNumber`, `address`, `city`,
 `state`, `country`, `postalCode`, `employmentStatus`, optional `occupation` and
 `employerName`, `sourceOfIncome`, `annualIncomeBracket`, optional `expiryDate`,
-and `reviewed: true`. Nationality and expiry are required for passports. Expiry remains optional for NRIC documents.
+and `reviewed: true`. Nationality is required for every client; expiry is required for passports. NRICs have no expiry date, so none is stored for them.
 Employment checks remain unchanged:
 occupation and employer are required for employed/self-employed clients.
 Age is 18–100, using UTC calendar dates; impossible dates and expired documents
-are rejected. Phone numbers need an explicit +country code. Blank optional
+are rejected. Phone numbers need an explicit +country code, except 8-digit Singapore
+numbers (starting 3, 6, 8 or 9), which are stored with `+65`. `fullName`,
+`firstName` and `lastName` are stored in capitals, as printed on NRICs and
+passports, on creation (both paths) and on update. Blank optional
 fields become NULL. The server rejects extra fields, including caller-supplied
 ownership, verification status, S3 addresses and onboarding job IDs.
 

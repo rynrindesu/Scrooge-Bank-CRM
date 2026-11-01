@@ -10,13 +10,71 @@ const { createDocumentStorage } = require('../src/documents/storage');
 const { image, input } = require('./creation-fixtures');
 const now = new Date('2026-10-13T12:00:00Z');
 
-test('creation normalizes optional names, email and phone without inferring nationality', () => {
+test('creation normalizes optional names, email and phone', () => {
   const result = validateClientInput(input({ fullName: ' 李 明 ', email: 'Example@EXAMPLE.TEST', phoneNumber: '+65 9111-2222' }), now);
   assert.equal(result.fullName, '李 明');
   assert.equal(result.firstName, null);
-  assert.equal(result.nationality, null);
   assert.equal(result.email, 'example@example.test');
   assert.equal(result.phoneNumber, '+6591112222');
+});
+
+test('an NRIC client never stores an expiry date', () => {
+  assert.equal(validateClientInput(input({ expiryDate: '2030-01-01' }), now).expiryDate, null);
+  assert.equal(validateClientInput(input({ expiryDate: '2020-01-01' }), now).expiryDate, null);
+});
+
+test('nationality is required for NRIC and passport clients alike', () => {
+  for (const identity of [{}, { identityType: 'Passport', identityNumber: 'A1234567', expiryDate: '2030-01-01' }]) {
+    for (const nationality of ['', undefined, null]) {
+      assert.throws(() => validateClientInput(input({ ...identity, nationality }), now),
+        error => error.details?.[0]?.field === 'nationality' && error.details[0].issue === 'Nationality is required.');
+    }
+  }
+});
+
+test('an 8-digit Singapore number without a country code is stored with +65', () => {
+  assert.equal(validateClientInput(input({ phoneNumber: '9111 2222' }), now).phoneNumber, '+6591112222');
+  assert.equal(validateClientInput(input({ phoneNumber: '6123-4567' }), now).phoneNumber, '+6561234567');
+  // Not a Singapore number pattern, so a country code is still required.
+  for (const phoneNumber of ['12345678', '911122223', '+65']) {
+    assert.throws(() => validateClientInput(input({ phoneNumber }), now), error => error.details?.[0]?.field === 'phoneNumber');
+  }
+});
+
+test('names are stored in capitals, as printed on the identity document', () => {
+  const result = validateClientInput(input({ fullName: ' Nur Aisyah binte Rahman ', firstName: 'Nur Aisyah', lastName: 'rahman' }), now);
+  assert.equal(result.fullName, 'NUR AISYAH BINTE RAHMAN');
+  assert.equal(result.firstName, 'NUR AISYAH');
+  assert.equal(result.lastName, 'RAHMAN');
+  assert.equal(validateClientInput(input({ fullName: 'Raj Kumar s/o Subramaniam' }), now).fullName, 'RAJ KUMAR S/O SUBRAMANIAM');
+  // Other text fields keep the case they were entered in.
+  assert.equal(validateClientInput(input({ occupation: 'Software Engineer' }), now).occupation, 'Software Engineer');
+});
+
+test('country fields store one standard name for any spelling on the list', () => {
+  for (const spelling of ['SG', 'sgp', 'singapore', 'SINGAPORE', 'Singaporean']) {
+    const result = validateClientInput(input({ country: spelling, countryOfBirth: spelling, nationality: spelling }), now);
+    assert.deepEqual([result.country, result.countryOfBirth, result.nationality], ['Singapore', 'Singapore', 'Singapore'], spelling);
+  }
+  // Passport MRZ codes from AI-assisted onboarding resolve the same way.
+  assert.equal(validateClientInput(input({ identityType: 'Passport', identityNumber: 'A1234567',
+    nationality: 'D', expiryDate: '2030-01-01' }), now).nationality, 'Germany');
+});
+
+test('country fields reject values that are not on the list', () => {
+  for (const field of ['country', 'countryOfBirth', 'nationality']) {
+    assert.throws(() => validateClientInput(input({ [field]: 'Utopia' }), now), error => {
+      assert.equal(error.code, 'VALIDATION_FAILED');
+      assert.deepEqual(error.details, [{ field, issue: 'Choose a country from the list.' }]);
+      return true;
+    }, field);
+  }
+});
+
+test('the postal-code rule follows the country whatever its spelling', () => {
+  assert.equal(validateClientInput(input({ country: 'sg', postalCode: '123456' }), now).country, 'Singapore');
+  assert.throws(() => validateClientInput(input({ country: 'MY', postalCode: '123456' }), now),
+    error => error.details[0].field === 'postalCode');
 });
 
 test('validation rejects untrusted ownership/status/storage fields and incomplete identity/employment', () => {
@@ -27,7 +85,7 @@ test('validation rejects untrusted ownership/status/storage fields and incomplet
     { fullName: '' }, { firstName: [] }, { dateOfBirth: '2000-02-30' },
     { dateOfBirth: '2020-01-01' }, { dateOfBirth: '1900-01-01' },
     { identityType: 'Passport', identityNumber: 'A1234567' },
-    { identityType: 'Passport', identityNumber: 'A1234567', nationality: 'UTO', expiryDate: '2020-01-01' },
+    { identityType: 'Passport', identityNumber: 'A1234567', nationality: 'MYS', expiryDate: '2020-01-01' },
     { identityNumber: 'bad' }, { employmentStatus: 'Employed' },
     { email: 'invalid' }, { phoneNumber: '6591112222' }, { postalCode: 'ABCDEF' }
   ]) {
@@ -35,7 +93,7 @@ test('validation rejects untrusted ownership/status/storage fields and incomplet
   }
   assert.throws(() => submissionKey(undefined), { code: 'VALIDATION_FAILED' });
   assert.equal(validateClientInput(input({ identityType: 'Passport', identityNumber: 'A1234567',
-    nationality: 'UTO', expiryDate: '2030-01-01' }), now).expiryDate, '2030-01-01');
+    nationality: 'MYS', expiryDate: '2030-01-01' }), now).expiryDate, '2030-01-01');
   assert.equal(validateClientInput(input({ dateOfBirth: '2008-10-13' }), now).dateOfBirth, '2008-10-13');
 });
 
@@ -83,8 +141,8 @@ test('S3 retry verifies existing metadata and rejects mismatched or uncertain up
 });
 
 
-test('passport expiry is always required; NRIC expiry remains optional', () => {
-  const passport = input({ identityType: 'Passport', identityNumber: 'A1234567', nationality: 'UTO' });
+test('passport expiry is always required; NRICs have none', () => {
+  const passport = input({ identityType: 'Passport', identityNumber: 'A1234567', nationality: 'MYS' });
   assert.throws(() => validateClientInput(passport, now), error => {
     assert.equal(error.code, 'VALIDATION_FAILED');
     assert.equal(error.details[0].field, 'expiryDate');
@@ -92,7 +150,7 @@ test('passport expiry is always required; NRIC expiry remains optional', () => {
   });
   assert.equal(validateClientInput({ ...passport, expiryDate: '2030-01-01' }, now).expiryDate, '2030-01-01');
   assert.equal(validateClientInput(input(), now).expiryDate, null);
-  assert.equal(validateClientInput(input({ expiryDate: '2030-01-01' }), now).expiryDate, '2030-01-01');
+  assert.equal(validateClientInput(input({ expiryDate: '2030-01-01' }), now).expiryDate, null);
 });
 
 test('local storage sends signed path-style uploads to the configured S3 endpoint', async t => {

@@ -171,7 +171,7 @@ test('opening a batch writes a Read audit entry with the batch id', async () => 
   const db = fakeDb();
   const res = fakeRes();
   await createIngestionBatchRoutes({ db }).detail({ params: { batchId }, user: { userId: ADMIN } }, res);
-  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: batchId, agentId: ADMIN }]);
+  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: batchId, agentId: ADMIN, afterValue: { resource: 'ingestion-batch' } }]);
   assert.equal(res.body.batchId, batchId);
 });
 

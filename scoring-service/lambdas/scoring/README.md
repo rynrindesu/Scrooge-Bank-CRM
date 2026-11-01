@@ -24,7 +24,17 @@ Every run adds a new row per client; the latest row is the client's current scor
 
 High-risk clients only. `src/reasoning/policy.js` reuses the previous reasoning for up to `REASONING_TTL_DAYS` (default 7), and generates new reasoning when the client has none, it is too old, the client was not High last run, the selected reasons (the model's top factors) changed, the score moved more than `REASONING_SCORE_DELTA` points (default 10), or the run is an Admin recalculation. A reused row copies the reasoning and keeps its original `reasoningGeneratedAt`, with `reasoningReused = true`. If Bedrock fails, recent reasoning is kept, otherwise it is left empty; the score is saved either way.
 
-Bedrock only gets the score, the reason labels and the rounded signals, never a client id or personal details. `REASONING_SOURCE=stub` writes fixed sentences with no Bedrock call (local runs and demos). `BEDROCK_MODEL_ID` defaults to `anthropic.claude-3-haiku-20240307-v1:0`: on demand in ap-southeast-1 and already enabled in the account (checked with a real call). Newer models such as `anthropic.claude-sonnet-5` need model access enabled first.
+Bedrock only gets the score, the reason labels and the rounded signals, never a client id or personal details. `REASONING_SOURCE=stub` writes fixed sentences with no Bedrock call (local runs and demos). `BEDROCK_MODEL_ID` defaults to `anthropic.claude-3-haiku-20240307-v1:0`: on demand in ap-southeast-1, so data stays in Singapore. Model access is **not enabled yet**: a real call on 2026-10-26 returned AccessDeniedException, and on 2026-11-01 Bedrock reported its Marketplace agreement as not accepted. An account admin must enable it once (Bedrock console → Model access) before `REASONING_SOURCE=bedrock` works; until then, deploy with `ReasoningSource=stub`. The same applies to other Anthropic models such as `anthropic.claude-sonnet-5`. Reasoning written by another model (e.g. stub text) is replaced on the next run after the switch.
+
+## Local run
+
+`npm run run-local --workspace crm-scoring` runs one scoring run with the real Lambda code, scoring each page directly instead of queueing it on SQS, so the Churn Risk page has scores without AWS. With the local services running (root README):
+
+1. Give the mock bank's 20 clients and 33 accounts (`mock-core-banking/fixtures/accounts.json`) to your agent: in `client-service/tests/seed.sql`, replace the placeholder agent id with your userId (shown under your name in the app), then run it against the `clients` schema on port 5432 as `clients_svc`.
+2. In this Lambda's `.env`: `DB_PORT=5432`, `SIGNALS_SOURCE=stub`, `COMPLAINT_SOURCE=stub`, `STUB_ASSIGNED_AGENT_ID=<your userId>` and `REASONING_SOURCE=stub` (no Bedrock). For follow-up tasks, also `TASK_MODE=api`, `INTERACTION_SERVICE_URL=http://localhost:3005` and the service-token settings from `client-service/.env`; otherwise `TASK_MODE=off`.
+3. Run it, then open Churn Risk (and Tasks) in the app. Each call is a new run; the latest score per client is shown.
+
+The Churn Risk page's Refresh scores button still needs `SCORING_QUEUE_URL`, so it only works in AWS.
 
 ## Follow-up tasks (IDT-77)
 
@@ -65,7 +75,7 @@ Audit entries in `scoring.audit_log` (agent `system:scoring`, or the Admin's use
 
 ```
 npm test --workspace crm-scoring                    # unit tests, no database
-npm run test:integration --workspace crm-scoring    # real Postgres in Docker (test-env/, port 5433)
+npm run test:integration --workspace crm-scoring    # real Postgres in Docker (test-env/, port 5434)
 npm run build --workspace crm-scoring               # dist/ bundle + stub fixtures
 ```
 

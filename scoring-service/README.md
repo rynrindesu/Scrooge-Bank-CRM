@@ -46,7 +46,7 @@ Locally, without `SCORING_QUEUE_URL`, the recalculate endpoints return 503. To p
 
 ```sh
 npm test --workspace scoring-service                    # API, with fakes
-npm run test:integration --workspace scoring-service    # SQL against PostgreSQL in Docker (port 5433 must be free)
+npm run test:integration --workspace scoring-service    # SQL against PostgreSQL in Docker (port 5434 must be free)
 ```
 
 ## Deploy

@@ -96,7 +96,12 @@ function createIngestionBatchRoutes({ db }) {
     const row = await db.withTransaction(async (tx) => {
       const { rows } = await tx.query(`SELECT ${DETAIL_COLUMNS} FROM ingestion_batch WHERE batch_id = $1`, [batchId]);
       if (!rows[0]) throw new AppError('NOT_FOUND', 'Ingestion batch not found');
-      await db.writeAudit(tx, { crudAction: 'Read', entityId: batchId, agentId: req.user.userId });
+      await db.writeAudit(tx, {
+        crudAction: 'Read',
+        entityId: batchId,
+        agentId: req.user.userId,
+        afterValue: { resource: 'ingestion-batch' },
+      });
       return rows[0];
     });
     res.json(batchDetail(row));

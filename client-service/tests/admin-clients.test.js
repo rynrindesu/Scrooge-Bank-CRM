@@ -11,8 +11,8 @@ const { storedClient } = require('./client-fixtures');
 
 // The test admin token's sub is AGENT_A's UUID (see helpers.js); here it acts as the Admin.
 const ADMIN_ID = AGENT_A;
-const SUMMARY_KEYS = ['assignedAgentId', 'clientId', 'createdAt', 'email', 'fullName', 'phoneNumber',
-  'status', 'verificationStatus'];
+const SUMMARY_KEYS = ['accountCount', 'assignedAgentId', 'clientId', 'createdAt', 'email', 'fullName',
+  'phoneNumber', 'status', 'verificationStatus'];
 
 // 25 clients across two agents, 5 of them Deactivated, newest first.
 const table = Array.from({ length: 25 }, (_, i) => {
@@ -25,6 +25,9 @@ const table = Array.from({ length: 25 }, (_, i) => {
   });
   return { clientId, fullName, assignedAgentId, email, phoneNumber, status, verificationStatus, createdAt };
 });
+
+// Account counts for each of the client
+const accountCounts = new Map(table.map((row, i) => [row.clientId, i % 4]));
 
 // Applies the list query's own WHERE, LIMIT and OFFSET, so the test checks the SQL's filters.
 function listDb() {
@@ -43,10 +46,20 @@ function listDb() {
       const like = new RegExp(`^${source}$`, 'i');
       rows = rows.filter(row => [row.fullName, row.clientId, row.email].some(value => like.test(value)));
     }
-    if (sql.includes('COUNT(*)')) return { rows: [{ total: String(rows.length) }] };
+
+    if (/SELECT COUNT\(\*\) AS total\s+FROM clients\.client/.test(sql)) {
+      return { rows: [{ total: String(rows.length) }] };
+    }
+
     const limit = param('LIMIT');
     const offset = param('OFFSET');
-    return { rows: rows.slice(offset, offset + limit) };
+
+    return {
+      rows: rows.slice(offset, offset + limit).map(row => ({
+        ...row,
+        accountCount: accountCounts.get(row.clientId) ?? 0
+      }))
+};
   });
 }
 
@@ -63,7 +76,7 @@ test('the admin list rejects missing tokens, Agents and service tokens', async t
   assert.equal(accesses, 0);
 });
 
-test('Admins see every agent\'s clients, Deactivated included, with default paging and no account fields', async t => {
+test('Admins see every agent\'s clients, Deactivated included, with default paging and account fields', async t => {
   const state = listDb();
   const call = await serve(t, createApp({ ...auth, db: state.db }));
   const result = await call('/api/admin/clients', 'admin');
@@ -77,6 +90,7 @@ test('Admins see every agent\'s clients, Deactivated included, with default pagi
   for (const item of result.body.items) assert.deepEqual(Object.keys(item).sort(), SUMMARY_KEYS);
   assert.deepEqual(state.audits, [{ crudAction: 'Read', entityId: 'clients:list', attributeName: null,
     beforeValue: null, afterValue: JSON.stringify({ page: 1, pageSize: 20 }), agentId: ADMIN_ID }]);
+  assert.equal(result.body.items[0].accountCount, accountCounts.get(table[0].clientId));
 });
 
 test('paging uses the shared rules: page 2, a 100 cap, and invalid values rejected', async t => {
