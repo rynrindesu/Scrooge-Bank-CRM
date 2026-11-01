@@ -71,6 +71,41 @@ function transactionRead(entry) {
     return TRANSACTION_LIST_READS.get(entry.entityId) ?? null;
 }
 export const transactionReadTarget = entry => transactionRead(entry)?.target ?? null;
+
+// Documents-service rows (onboarding jobs), labelled the same way as the transaction reads above.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const fieldName = field => field.replace(/_/g, ' ').replace(/([A-Z])/g, ' $1').toLowerCase().trim();
+const JOB_STATUSES = new Map([
+    ['ExtractionPending', 'Extraction started'], ['ManualReview', 'Sent to manual review'],
+    ['ExtractionReady', 'Extraction ready for review'], ['Confirmed', 'Onboarding confirmed'], ['Discarded', 'Onboarding job discarded'],
+]);
+function documentRecord(entry) {
+    if (entry.service !== 'documents') return null;
+    const job = summary => ({ summary, target: 'Onboarding job' });
+    const value = parsedValue(entry.afterValue);
+    const object = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    if (entry.crudAction === 'Read') {
+        if (entry.entityId === 'onboarding_jobs:list') return { summary: 'Viewed the onboarding queue', target: 'Onboarding queue' };
+        if (object.document === 'viewed') return job(`Viewed the uploaded document${object.side === 'back' ? ' (back)' : ''}`);
+        return UUID.test(entry.entityId) ? job('Viewed an onboarding job') : null;
+    }
+    if (entry.crudAction === 'Create') return object.docType ? job(`Onboarding started (${object.docType})`) : null;
+    if (entry.crudAction !== 'Update' || !entry.attributeName) return null;
+    switch (entry.attributeName) {
+    case 'status': {
+        const status = typeof value === 'string' ? value : object.status;
+        return job(JOB_STATUSES.get(status) ?? `Status changed to ${status}`);
+    }
+    case 'extraction':
+        return job(Number.isFinite(object.confidenceScore) ? `Document extracted (${object.confidenceScore}% confidence)` : 'Document extracted');
+    case 'extraction_error': return job('Extraction problem recorded');
+    case 'overall_confidence': return job('Confidence score recorded');
+    case 'confirmation':
+        return object.outcome === 'Rejected' ? job(`Confirmation rejected${object.reason ? `: ${object.reason}` : ''}`) : job('Client created from onboarding');
+    default: return job(`Agent corrected ${fieldName(entry.attributeName)}`);
+    }
+}
+export const onboardingTarget = entry => documentRecord(entry)?.target ?? null;
 export const ingestionTarget = entry => {
     const row = ingestionRow(entry);
     return row?.batch ? 'Ingestion batch' : row?.request ? 'Ingestion request' : null;
@@ -88,6 +123,8 @@ export function auditSummary(entry) {
     if (ingestion) return ingestionSummary(ingestion);
     const read = transactionRead(entry);
     if (read) return read.summary;
+    const onboarding = documentRecord(entry);
+    if (onboarding) return onboarding.summary;
     if (entry.attributeName) return `Updated ${entry.attributeName.replace(/([A-Z])/g, ' $1').toLowerCase()}`;
     if (value && typeof value === 'object' && !Array.isArray(value)) {
         // Every service's shared handler records its audit reads this way.

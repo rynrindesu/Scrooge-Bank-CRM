@@ -68,6 +68,7 @@ function createReasoner({ writer = createWriter(), settings = reasoningSettings(
             previous: client.previous,
             triggeredBy: run.triggeredBy,
             nowMs,
+            model: writer.modelId,
             ...settings,
         });
         if (!decision.generate) return { ...copyOf(client.previous), cause: null, failed: false };

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Checkbox, Field, Panel, Select } from './ui'
 import { ClientFields, clientSections } from './ClientFields'
 import { ReasonDialog } from './ReasonDialog'
-import { DocumentFileField } from './DocumentFileField'
+import { ChosenDocumentPreview, DocumentFileField, DocumentImage, DocumentPreview } from './DocumentFileField'
 import * as onboardingApi from './api/onboarding.js'
 
 // Feature 6: automated (AI-assisted) onboarding. Same page layout, sections and
@@ -42,7 +42,7 @@ const sourceField = (key: string, docType: string) => key === 'identityNumber' ?
 
 function emptyValues(): Record<string, string> {
   // Same starting values as manual entry
-  return { ...Object.fromEntries(ALL_FIELDS.map(key => [key, ''])), identityType: 'NRIC', country: 'Singapore', city: 'Singapore', state: 'Singapore' }
+  return { ...Object.fromEntries(ALL_FIELDS.map(key => [key, ''])), identityType: 'NRIC', phoneNumber: '+65', country: 'Singapore', city: 'Singapore', state: 'Singapore' }
 }
 
 /**
@@ -234,12 +234,18 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={[]} omit={backFile && values.identityType === 'NRIC' ? [...IDENTITY_FIELDS, ...BACK_FIELDS] : IDENTITY_FIELDS} onChange={onChange}
           sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 grid sm:grid-cols-2 gap-4">
-            <DocumentFileField file={file} label={values.identityType === 'NRIC' ? 'Front of NRIC *' : 'Document file *'} onFile={chosen => { setFile(chosen); setError('') }} />
-            {values.identityType === 'NRIC' && <div>
-              <DocumentFileField file={backFile} label="Back of NRIC (optional)" onFile={chosen => { setBackFile(chosen); setError('') }} />
-              <p className="text-xs text-fg-dim mt-1">{backFile
-                ? <>The address and postal code are read from the back. <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => setBackFile(null)}>Remove</button></>
-                : 'Add it to have the address read too, instead of typing it.'}</p>
+            <div className="space-y-4">
+              <DocumentFileField file={file} label={values.identityType === 'NRIC' ? 'Front of NRIC *' : 'Document file *'} onFile={chosen => { setFile(chosen); setError('') }} />
+              {file && <ChosenDocumentPreview file={file} title={values.identityType === 'NRIC' ? 'Front of NRIC' : 'Passport'} />}
+            </div>
+            {values.identityType === 'NRIC' && <div className="space-y-4">
+              <div>
+                <DocumentFileField file={backFile} label="Back of NRIC (optional)" onFile={chosen => { setBackFile(chosen); setError('') }} />
+                <p className="text-xs text-fg-dim mt-1">{backFile
+                  ? <>The address and postal code are read from the back. <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => setBackFile(null)}>Remove</button></>
+                  : 'Add it to have the address read too, instead of typing it.'}</p>
+              </div>
+              {backFile && <ChosenDocumentPreview file={backFile} title="Back of NRIC" />}
             </div>}
           </div>} />
       </fieldset>
@@ -295,37 +301,30 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
               </Field>
               <DocumentFileField file={retry.file} onFile={chosen => { setRetry(previous => previous && { ...previous, file: chosen }); setError('') }} />
             </div>
+            {retry.file && <ChosenDocumentPreview file={retry.file} title="New document" />}
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" variant="primary" disabled={busy || !retry.file} onClick={retryWithNewPhoto}>{busy ? 'Uploading…' : 'Upload & extract again'}</Button>
               <Button type="button" size="sm" disabled={busy} onClick={() => setRetry(null)}>Cancel</Button>
             </div>
           </div>}
         </div>}
-      <section className="border border-line">
-        <h2 className="font-mono text-xs uppercase tracking-wider bg-panel-2 border-b border-line px-4 py-3 flex items-center justify-between gap-3">
-          <span className="flex items-center gap-3">Uploaded document
-            {job.hasBack && <span role="group" aria-label="Side" className="flex gap-1 normal-case tracking-normal text-[11px]">
-              {(['front', 'back'] as const).map(side => <button key={side} type="button" aria-pressed={documentSide === side}
-                className={`px-2 py-0.5 border cursor-pointer ${documentSide === side ? 'border-signal text-signal' : 'border-line text-fg-dim hover:text-fg'}`}
-                onClick={() => setDocumentSide(side)}>{side === 'front' ? 'Front' : 'Back'}</button>)}
-            </span>}
-          </span>
-          {documentView && documentView !== 'failed' && <a href={documentView.url} target="_blank" rel="noreferrer" className="normal-case tracking-normal text-[11px] text-signal hover:underline">Open full size</a>}
-        </h2>
-        <div className="p-4 flex justify-center bg-ink">
-          {documentView === null && <p role="status" className="text-sm text-fg-dim">Loading document…</p>}
-          {documentView === 'failed' && <div className="text-sm text-fg-dim space-y-2 text-center">
-            <p>The document couldn’t be shown.</p>
-            <Button type="button" size="sm" onClick={() => setDocumentRevision(n => n + 1)}>Try again</Button>
-          </div>}
-          {documentView && documentView !== 'failed' && (documentView.image
-            ? <img src={documentView.url} alt={documentSide === 'back' ? 'Back of the uploaded NRIC' : 'Uploaded identity document'}
-                className="max-h-[28rem] max-w-full object-contain" style={{ imageOrientation: 'from-image' }}
-                onError={() => setDocumentView({ ...documentView, image: false })} />
-            // Not an image (a PDF), or the 5-minute link expired: open it in a new tab instead.
-            : <p className="text-sm text-fg-dim">This document can’t be previewed here. <a href={documentView.url} target="_blank" rel="noreferrer" className="text-signal hover:underline">Open it in a new tab</a> or <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => setDocumentRevision(n => n + 1)}>reload</button>.</p>)}
-        </div>
-      </section>
+      <DocumentPreview url={documentView && documentView !== 'failed' ? documentView.url : undefined}
+        toolbar={job.hasBack && <span role="group" aria-label="Side" className="flex gap-1 normal-case tracking-normal text-[11px]">
+          {(['front', 'back'] as const).map(side => <button key={side} type="button" aria-pressed={documentSide === side}
+            className={`px-2 py-0.5 border cursor-pointer ${documentSide === side ? 'border-signal text-signal' : 'border-line text-fg-dim hover:text-fg'}`}
+            onClick={() => setDocumentSide(side)}>{side === 'front' ? 'Front' : 'Back'}</button>)}
+        </span>}>
+        {documentView === null && <p role="status" className="text-sm text-fg-dim">Loading document…</p>}
+        {documentView === 'failed' && <div className="text-sm text-fg-dim space-y-2 text-center">
+          <p>The document couldn’t be shown.</p>
+          <Button type="button" size="sm" onClick={() => setDocumentRevision(n => n + 1)}>Try again</Button>
+        </div>}
+        {documentView && documentView !== 'failed' && (documentView.image
+          ? <DocumentImage url={documentView.url} alt={documentSide === 'back' ? 'Back of the uploaded NRIC' : 'Uploaded identity document'}
+              onError={() => setDocumentView({ ...documentView, image: false })} />
+          // Not an image (a PDF), or the 5-minute link expired: open it in a new tab instead.
+          : <p className="text-sm text-fg-dim">This document can’t be previewed here. <a href={documentView.url} target="_blank" rel="noreferrer" className="text-signal hover:underline">Open it in a new tab</a> or <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => setDocumentRevision(n => n + 1)}>reload</button>.</p>)}
+      </DocumentPreview>
       <p className="text-sm text-fg-dim">Assigned Agent: <span className="text-fg">{agent.name}</span>. Review the details against the identity document and correct anything that’s wrong. Fields marked * are required.</p>
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={details} readOnly={['identityType']} hints={manual ? {} : hints} onChange={onChange} />

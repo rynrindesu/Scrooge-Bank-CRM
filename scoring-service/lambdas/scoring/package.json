@@ -9,7 +9,8 @@
     "build": "node scripts/build.js",
     "build:release": "node scripts/build.js --release",
     "test-env:up": "docker compose -f test-env/docker-compose.yml up -d --wait",
-    "test-env:down": "docker compose -f test-env/docker-compose.yml down -v"
+    "test-env:down": "docker compose -f test-env/docker-compose.yml down -v",
+    "run-local": "node --env-file=.env scripts/run-local.js"
   },
   "engines": {
     "node": ">=22"

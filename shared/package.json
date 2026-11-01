@@ -17,7 +17,9 @@
     "./auth": "./auth/index.js",
     "./health": "./health/index.js",
     "./idempotency": "./idempotency/index.js",
-    "./http-client": "./http-client/index.js"
+    "./http-client": "./http-client/index.js",
+    "./countries": "./countries/index.js",
+    "./countries.json": "./countries/countries.json"
   },
   "scripts": {
     "test": "node --test tests/*.test.js",

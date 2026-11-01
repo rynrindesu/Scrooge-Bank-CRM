@@ -8,7 +8,7 @@ function input(overrides = {}) {
   return {
     fullName: 'Example Client', firstName: '', lastName: '', identityType: 'NRIC',
     identityNumber: 'S1234567D', dateOfBirth: '1990-01-02', gender: 'Female',
-    countryOfBirth: '', nationality: '', email: 'manual@example.test', phoneNumber: '+6591112222',
+    countryOfBirth: '', nationality: 'Singapore', email: 'manual@example.test', phoneNumber: '+6591112222',
     address: '123 Example Road', city: 'Singapore', state: 'Singapore', country: 'Singapore',
     postalCode: '123456', employmentStatus: 'Student', occupation: '', employerName: '',
     sourceOfIncome: 'Family Support', annualIncomeBracket: 'Below SGD 30,000', expiryDate: '',

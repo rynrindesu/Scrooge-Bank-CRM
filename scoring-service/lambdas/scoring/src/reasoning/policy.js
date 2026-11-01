@@ -7,6 +7,7 @@
  * only if one of these is true, checked in this order (the first one is recorded as the cause):
  *   - the client has no reasoning yet
  *   - the reasoning is older than REASONING_TTL_DAYS
+ *   - it was written by another model (e.g. stub text from before Bedrock was switched on)
  *   - the client was not High in the previous run (a new High episode)
  *   - the selected reasons differ from the ones the reasoning was based on
  *   - the risk score moved by more than REASONING_SCORE_DELTA (default 10, in points out of 100)
@@ -22,6 +23,7 @@ const DEFAULTS = Object.freeze({ ttlDays: 7, scoreDelta: 10 });
 const CAUSES = Object.freeze({
     NONE_YET: "no reasoning yet",
     EXPIRED: "reasoning older than REASONING_TTL_DAYS",
+    MODEL_CHANGED: "reasoning written by another model",
     NEW_EPISODE: "new High episode",
     REASONS_CHANGED: "selected reasons changed",
     SCORE_MOVED: "risk score moved more than REASONING_SCORE_DELTA",
@@ -51,12 +53,14 @@ function withinWindow(previous, nowMs, ttlDays) {
 /**
  * @param {{ riskScore: number, reasonKeys: string[] }} current   today's High score
  * @param {object|null} previous   the client's previous score row (with its reasoning fields)
+ * @param {string} [model]          the model that would write new reasoning (writer.modelId)
  * @returns {{ generate: boolean, cause: string|null }}
  */
-function reasoningDecision({ current, previous, triggeredBy, nowMs, ttlDays = DEFAULTS.ttlDays, scoreDelta = DEFAULTS.scoreDelta }) {
+function reasoningDecision({ current, previous, triggeredBy, nowMs, model, ttlDays = DEFAULTS.ttlDays, scoreDelta = DEFAULTS.scoreDelta }) {
     const generate = (cause) => ({ generate: true, cause });
     if (!previous || !previous.reasoning) return generate(CAUSES.NONE_YET);
     if (!withinWindow(previous, nowMs, ttlDays)) return generate(CAUSES.EXPIRED);
+    if (model && previous.reasoningModel !== model) return generate(CAUSES.MODEL_CHANGED);
     if (previous.riskLevel !== "High") return generate(CAUSES.NEW_EPISODE);
     if (!sameReasons(previous.reasoningReasons, current.reasonKeys)) return generate(CAUSES.REASONS_CHANGED);
     if (Math.abs(current.riskScore - previous.reasoningRiskScore) * 100 > scoreDelta) return generate(CAUSES.SCORE_MOVED);

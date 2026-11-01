@@ -1,7 +1,7 @@
 'use strict';
 /**
  * The churn-score reads against a REAL PostgreSQL: the team's setup SQL and scoring-service/migrations,
- * connected as scoring_svc (the Lambda's test-env on port 5433). Run with:
+ * connected as scoring_svc (the Lambda's test-env on port 5434). Run with:
  *   npm run test:integration --workspace scoring-service
  *
  * Checks what the unit tests can only fake: that the "current score" SQL runs, picks each client's

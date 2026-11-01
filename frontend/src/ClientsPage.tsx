@@ -48,7 +48,19 @@ type ClientProfile = ClientSummary & {
 }
 type ClientPage = { items: ClientSummary[]; page: number; pageSize: number; totalItems: number }
 type StatusFilter = '' | 'Active' | 'Deactivated'
+type AgentFilter = { userId: string; name: string } | null
 const PAGE_SIZE = 20
+const SEARCH_DELAY_MS = 300
+
+// Returns the value once it has stopped changing for delayMs, so typing sends one request.
+function useDebounced<T>(value: T, delayMs: number) {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs)
+    return () => clearTimeout(timer)
+  }, [value, delayMs])
+  return debounced
+}
 
 function errorMessage(error: unknown) {
   const status = (error as { status?: number })?.status
@@ -102,7 +114,8 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [showIngestion, setShowIngestion] = useState(false)
   const [showTransactions, setShowTransactions] = useState(false)
   const [status, setStatus] = useState<StatusFilter>('')
-  const [agentFilter, setAgentFilter] = useState('')
+  const [agentFilter, setAgentFilter] = useState<AgentFilter>(null)
+  // Active Agents' names, shown above the agent ID in the Assigned agent column.
   const [agentOptions, setAgentOptions] = useState<AgentOption[]>([])
   // Admins get the All clients view; Agents keep their own assigned list.
   const allClients = canViewAllClients(agent)
@@ -158,7 +171,7 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
     onChangeMethod={() => { setOnboarding(null); setChoosing(true) }} />
 
   return <>
-    <ClientList key={`${page}:${status}:${agentFilter}:${revision}`} api={api} admin={allClients} status={status}
+    <ClientList key={revision} api={api} admin={allClients} status={status}
       onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
       onRetry={() => setRevision(value => value + 1)} onCreate={() => setChoosing(true)}
       onReview={jobId => setOnboarding({ jobId })}
@@ -169,15 +182,26 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   </>
 }
 
-function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onReview, onTransactions, onIngestion, agentFilter = '', onAgentFilter, agentOptions = [] }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void; agentFilter?: string; onAgentFilter?: (v: string) => void; agentOptions?: AgentOption[] }) {
+function ClientList({ api, admin, status, onStatus, agentFilter, onAgentFilter, agentOptions = [], page, onPage, onSelect, onRetry, onCreate, onReview, onTransactions, onIngestion }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; agentFilter: AgentFilter; onAgentFilter: (agent: AgentFilter) => void; agentOptions?: AgentOption[]; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void }) {
+  const [query, setQuery] = useState('')
+  // Agents pick a client from the page they are on.
   const [selectedClientId, setSelectedClientId] = useState('')
   const agentNamesMap = Object.fromEntries(agentOptions.map(o => [o.value, o.label]))
+  // Admins search every page on the server; Agents filter the page they are on.
+  const search = useDebounced(admin ? query.trim() : '', SEARCH_DELAY_MS)
+  const searchChanged = useRef(false)
+  useEffect(() => {
+    if (searchChanged.current) onPage(1)
+    searchChanged.current = true
+  }, [search]) // eslint-disable-line react-hooks/exhaustive-deps
+  const assignedAgentId = agentFilter?.userId ?? ''
   const load = useCallback((signal: AbortSignal) => admin
-    ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, agentId: agentFilter, signal })
-    : api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, admin, page, status, agentFilter])
+    ? api.listAdminClients({ page, pageSize: PAGE_SIZE, status, assignedAgentId, search, signal })
+    : api.listClients({ page, pageSize: PAGE_SIZE, signal }), [api, admin, page, status, assignedAgentId, search])
   const { data, error, loading } = useClientResource<ClientPage>(load)
   const clients = data?.items ?? []
-  const filtered = selectedClientId ? clients.filter(c => c.clientId === selectedClientId) : clients
+  const filtered = !admin && selectedClientId ? clients.filter(client => client.clientId === selectedClientId) : clients
+  const filteredView = !!(search || status || agentFilter)
 
   return <div className="enter">
     <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>All Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>Ingestion Runs</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
@@ -185,13 +209,14 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
         <div className="flex flex-wrap gap-3 items-end">
           {!admin && <FilterCombobox label="Client" width="w-64" placeholder="All clients" value={selectedClientId || 'all'} onChange={v => setSelectedClientId(v === 'all' ? '' : v)} options={clients.map(c => ({ value: c.clientId, label: c.fullName }))} />}
-          {admin && <FilterCombobox label="Agent" width="w-56" placeholder="All agents" value={agentFilter || 'all'} onChange={v => onAgentFilter?.(v === 'all' ? '' : v)} options={agentOptions} />}
-          {admin && <FilterCombobox label="Client" width="w-56" placeholder="All clients" value={selectedClientId || 'all'} onChange={v => setSelectedClientId(v === 'all' ? '' : v)} options={clients.map(c => ({ value: c.clientId, label: c.fullName }))} />}
+          {/* The admin search box stays enabled while results load, so typing keeps focus. */}
+          {admin && <div className="w-full max-w-md"><Field label="Search all clients"><Input placeholder="name / id / email…" value={query} maxLength={100} onChange={event => setQuery(event.target.value)} /></Field></div>}
+          {admin && <div className="w-64"><AgentCombobox value={agentFilter} onChange={onAgentFilter} /></div>}
           {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>
             <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
           </Select></Field></div>}
         </div>
-        {data && <span className="font-mono text-[10px] text-fg-faint">Showing {filtered.length} of {clients.length} on this page</span>}
+        {data && <span className="font-mono text-[10px] text-fg-faint">{admin ? `${data.totalItems} ${data.totalItems === 1 ? 'client' : 'clients'}${filteredView ? ' match' : ''}` : `Showing ${filtered.length} of ${clients.length} on this page`}</span>}
       </div>
       {loading && <p role="status" className="p-6 text-sm text-fg-dim">Loading clients…</p>}
       {error && <LoadError message={error} onRetry={onRetry} />}
@@ -201,7 +226,7 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
           <th className="text-left font-normal px-4 py-2.5">Client</th>{admin && <th className="text-left font-normal px-4 py-2.5">Assigned agent</th>}<th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
         </tr></thead>
         <tbody>
-          {filtered.length === 0 && <tr><td colSpan={admin ? 5 : 4}><Empty label={selectedClientId ? 'No clients match the selected filter' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
+          {filtered.length === 0 && <tr><td colSpan={admin ? 5 : 4}><Empty label={!admin && selectedClientId ? 'No clients match the selected filter' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (search || agentFilter ? 'No clients match these filters' : status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
           {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
             <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
             {admin && <td className="px-4 py-3">{agentNamesMap[client.assignedAgentId] && <div className="text-fg">{agentNamesMap[client.assignedAgentId]}</div>}<div className="font-mono text-[11px] text-fg-faint break-all">{client.assignedAgentId}</div></td>}
@@ -216,6 +241,66 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
         <Button size="sm" disabled={loading || !!error || !data || data.page >= Math.ceil(data.totalItems / data.pageSize)} onClick={() => onPage(page + 1)}>Next</Button>
       </div>
     </Panel>
+  </div>
+}
+
+type AgentChoice = { userId: string; firstName: string; lastName: string; status: string }
+
+// Admin filter: type to narrow the agent list by name, pick one to filter by their UUID.
+// The list loads on first open and includes disabled agents, who may still have clients.
+function AgentCombobox({ value, onChange }: { value: AgentFilter; onChange: (agent: AgentFilter) => void }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [agents, setAgents] = useState<AgentChoice[] | null>(null)
+  const [loadError, setLoadError] = useState(false)
+  const [active, setActive] = useState(0)
+  const requested = useRef(false)
+  const typed = useDebounced(text, SEARCH_DELAY_MS / 2)
+
+  function load() {
+    if (requested.current) return
+    requested.current = true
+    setLoadError(false)
+    userApi.listUsers(new URLSearchParams({ role: 'Agent', pageSize: '100' }).toString())
+      .then((result: { items: AgentChoice[] }) => setAgents(result.items))
+      .catch(() => { requested.current = false; setLoadError(true) })
+  }
+  const name = (agent: AgentChoice) => `${agent.firstName} ${agent.lastName}`
+  const needle = typed.trim().toLowerCase()
+  const matches = (agents ?? []).filter(agent => name(agent).toLowerCase().includes(needle))
+  function choose(agent: AgentChoice) {
+    onChange({ userId: agent.userId, name: name(agent) })
+    setText(''); setOpen(false)
+  }
+  function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); load(); setActive(index => Math.min(index + 1, matches.length - 1)) }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); setActive(index => Math.max(index - 1, 0)) }
+    else if (event.key === 'Enter' && open && matches[active]) { event.preventDefault(); choose(matches[active]) }
+    else if (event.key === 'Escape') { setOpen(false); setText('') }
+  }
+
+  return <div className="relative">
+    <Field label="Assigned agent">
+      <div className="flex">
+        <Input role="combobox" aria-expanded={open} aria-controls="agent-filter-options" aria-autocomplete="list"
+          placeholder={value ? value.name : 'All agents · type to search…'} value={open ? text : value?.name ?? ''}
+          className={value ? 'pr-8' : ''}
+          onFocus={() => { setOpen(true); load() }} onBlur={() => { setOpen(false); setText('') }}
+          onChange={event => { setText(event.target.value); setActive(0); setOpen(true) }} onKeyDown={onKeyDown} />
+        {value && <button type="button" aria-label="Clear agent filter" className="-ml-8 w-8 text-fg-faint hover:text-fg cursor-pointer"
+          onClick={event => { event.preventDefault(); onChange(null); setText('') }}>×</button>}
+      </div>
+    </Field>
+    {open && <ul id="agent-filter-options" role="listbox" className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto border border-line bg-panel text-[13px]">
+      {loadError ? <li className="px-3 py-2 text-fg-dim">Agents could not be loaded. Click away and reopen to retry.</li>
+        : agents === null ? <li className="px-3 py-2 text-fg-dim">Loading agents…</li>
+        : matches.length === 0 ? <li className="px-3 py-2 text-fg-dim">No agents match</li>
+        : matches.map((agent, index) => <li key={agent.userId} role="option" aria-selected={agent.userId === value?.userId}
+          className={`px-3 py-2 cursor-pointer ${index === active ? 'bg-panel-2 text-fg' : 'text-fg-dim'}`}
+          onMouseEnter={() => setActive(index)} onMouseDown={event => { event.preventDefault(); choose(agent) }}>
+          {name(agent)}{agent.status === 'Disabled' && <span className="ml-2 font-mono text-[10px] text-fg-faint">Disabled</span>}
+        </li>)}
+    </ul>}
   </div>
 }
 

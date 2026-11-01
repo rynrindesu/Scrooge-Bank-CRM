@@ -6,7 +6,7 @@ const CLIENT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 function storedClient(overrides = {}) {
   return {
-    clientId: CLIENT_ID, fullName: 'Example Client', assignedAgentId: AGENT_A,
+    clientId: CLIENT_ID, fullName: 'EXAMPLE CLIENT', assignedAgentId: AGENT_A,
     email: 'old@example.test', phoneNumber: '+6591112222', status: 'Active',
     verificationStatus: 'Verified', createdAt: '2026-01-01T00:00:00.000Z',
     firstName: null, lastName: null, createdBy: AGENT_A, onboardingJobId: null,

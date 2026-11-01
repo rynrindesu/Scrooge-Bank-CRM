@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Checkbox, Panel } from './ui'
 import { ClientFields, clientSections } from './ClientFields'
-import { DocumentFileField } from './DocumentFileField'
+import { ChosenDocumentPreview, DOCUMENT_TYPES, DocumentFileField } from './DocumentFileField'
 import { clearCreation, pendingCreation, prepareCreation } from './api/client-creation.js'
 import * as clientApi from './api/clients.js'
 
@@ -17,7 +17,7 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
 }) {
   const [values, setValues] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(clientSections.flatMap(section => section.fields.map(([key]) => [key, '']))),
-    identityType: 'NRIC', country: 'Singapore', city: 'Singapore', state: 'Singapore'
+    identityType: 'NRIC', phoneNumber: '+65', country: 'Singapore', city: 'Singapore', state: 'Singapore'
   }))
   const [file, setFile] = useState<File | null>(null)
   const [reviewed, setReviewed] = useState(false)
@@ -30,10 +30,17 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
   const sending = useRef(false)
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
 
+  // A new file replaces a wrong or rejected one: its earlier rejection no longer applies.
+  function chooseFile(selected: File) {
+    setFile(selected); setReviewed(false)
+    if (details.some(detail => detail.field === 'document')) setError('')
+    setDetails(previous => previous.filter(detail => detail.field !== 'document'))
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (sending.current) return
-    if (!file || file.size === 0 || file.size > 5 * 1024 * 1024) {
+    if (!file || !DOCUMENT_TYPES.includes(file.type) || file.size === 0 || file.size > 5 * 1024 * 1024) {
       setError('Select a JPEG, PNG or PDF of 5 MB or smaller.'); return
     }
     sending.current = true
@@ -55,7 +62,9 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
       if (active.current) {
         setPending(readPending(agent.id))
         setDetails(failure.details || [])
-        setError(failure.status === 401 ? 'Sign in again, then retry with the same details and attachment.'
+        const fileRejected = (failure.details || []).some(detail => detail.field === 'document')
+        setError(fileRejected ? `${failure.message || 'The identity document was rejected.'} Choose a different file under Identity document, then create the client again.`
+          : failure.status === 401 ? 'Sign in again, then retry with the same details and attachment.'
           : failure.status === 403 ? 'Only an active Agent can create clients.'
           : failure.status === 404 ? 'This client is no longer available to you. Check with your administrator.'
           : failure.message || 'Creation could not be confirmed. Retry with the same details and attachment.')
@@ -81,9 +90,10 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={details}
           onChange={(key, value) => { setValues(previous => ({ ...previous, [key]: value })); setReviewed(false) }}
-          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2">
+          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 space-y-4">
             <DocumentFileField file={file} issue={details.find(detail => detail.field === 'document')?.issue}
-              onFile={selected => { setFile(selected); setReviewed(false) }} />
+              onFile={chooseFile} />
+            {file && <ChosenDocumentPreview file={file} />}
           </div>} />
         <label className="flex gap-3 items-start text-sm"><Checkbox required checked={reviewed} onChange={event => setReviewed(event.target.checked)} />I have reviewed the client details against the identity document and confirm they are correct. This will mark the client as Verified.</label>
       </fieldset>
