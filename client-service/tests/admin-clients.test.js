@@ -38,6 +38,14 @@ function listDb() {
     if (/assigned_agent_id = \$/.test(sql)) rows = rows.filter(row => row.assignedAgentId === param('assigned_agent_id ='));
     if (/status = 'Active'/.test(sql)) rows = rows.filter(row => row.status === 'Active');
     if (/status = \$/.test(sql)) rows = rows.filter(row => row.status === param('status ='));
+    if (/full_name ILIKE \$/.test(sql)) {
+      // Turns the LIKE pattern back into a regex: \x is literal, % is any run, _ is one character.
+      const source = param('full_name ILIKE').replace(/\\(.)|([%_])|([^\\%_]+)/g,
+        (_, escaped, wildcard, text) => wildcard === '%' ? '.*' : wildcard === '_' ? '.'
+          : (escaped ?? text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      const like = new RegExp(`^${source}$`, 'i');
+      rows = rows.filter(row => [row.fullName, row.clientId, row.email].some(value => like.test(value)));
+    }
 
     if (/SELECT COUNT\(\*\) AS total\s+FROM clients\.client/.test(sql)) {
       return { rows: [{ total: String(rows.length) }] };
@@ -92,7 +100,8 @@ test('paging uses the shared rules: page 2, a 100 cap, and invalid values reject
   assert.equal(second.body.items[0].clientId, table[20].clientId);
   assert.equal((await call('/api/admin/clients?pageSize=100', 'admin')).body.items.length, 25);
   for (const query of ['pageSize=101', 'pageSize=0', 'page=0', 'page=x', 'agentId=someone', 'status=Pending',
-    'status=active', 'status=', 'status=Active&status=Deactivated']) {
+    'status=active', 'status=', 'status=Active&status=Deactivated', 'assignedAgentId=someone',
+    'assignedAgentId=', 'search=', 'search=%20%20', `search=${'x'.repeat(101)}`, 'search=a&search=b']) {
     const result = await call(`/api/admin/clients?${query}`, 'admin');
     assert.equal(result.status, 400, query);
     assert.equal(result.body.error.code, 'VALIDATION_FAILED');
@@ -110,6 +119,38 @@ test('the status filter applies to both the items and totalItems', async t => {
   assert.equal(active.body.items.length, 5);
   assert.ok(active.body.items.every(item => item.status === 'Active'));
   assert.equal(JSON.parse(state.audits.at(-1).afterValue).status, 'Active');
+});
+
+test('Admins can filter by assigned agent, across statuses, combined with status', async t => {
+  const state = listDb();
+  const call = await serve(t, createApp({ ...auth, db: state.db }));
+  const result = await call(`/api/admin/clients?assignedAgentId=${AGENT_B.toUpperCase()}&pageSize=100`, 'admin');
+  assert.equal(result.status, 200);
+  const agentB = table.filter(row => row.assignedAgentId === AGENT_B);
+  assert.equal(result.body.totalItems, agentB.length);
+  assert.ok(result.body.items.every(item => item.assignedAgentId === AGENT_B));
+  assert.ok(result.body.items.some(item => item.status === 'Deactivated'), 'not limited to Active');
+  assert.equal(JSON.parse(state.audits.at(-1).afterValue).assignedAgentId, AGENT_B);
+  const both = await call(`/api/admin/clients?assignedAgentId=${AGENT_B}&status=Deactivated`, 'admin');
+  assert.equal(both.body.totalItems, agentB.filter(row => row.status === 'Deactivated').length);
+});
+
+test('Admins can search every page by name, client ID or email, and the term is not audited', async t => {
+  const state = listDb();
+  const call = await serve(t, createApp({ ...auth, db: state.db }));
+  const byEmail = await call('/api/admin/clients?search=CLIENT21%40', 'admin');
+  assert.deepEqual(byEmail.body.items.map(item => item.clientId), [table[21].clientId]);
+  assert.equal(byEmail.body.totalItems, 1);
+  const byId = await call(`/api/admin/clients?search=${table[3].clientId.slice(-4)}`, 'admin');
+  assert.deepEqual(byId.body.items.map(item => item.clientId), [table[3].clientId]);
+  const byName = await call(`/api/admin/clients?search=${encodeURIComponent(` ${table[0].fullName.slice(1, 5)} `)}`, 'admin');
+  assert.equal(byName.body.totalItems, table.filter(row => row.fullName.toLowerCase().includes(table[0].fullName.slice(1, 5).toLowerCase())).length);
+  // LIKE wildcards are matched literally.
+  assert.equal((await call('/api/admin/clients?search=%25', 'admin')).body.totalItems, 0);
+  assert.equal((await call('/api/admin/clients?search=client_1', 'admin')).body.totalItems, 0);
+  const audit = JSON.parse(state.audits.at(-1).afterValue);
+  assert.equal(audit.search, true);
+  assert.ok(!JSON.stringify(state.audits).includes('client21'), 'search text is not audited');
 });
 
 test('the agent list is unchanged: own Active clients only', async t => {

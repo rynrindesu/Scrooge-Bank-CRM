@@ -272,6 +272,10 @@ test('the admin list sends page, pageSize and status only when a status is chose
     assert.equal(calls[1].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20');
     await listAdminClients({ status: '' });
     assert.equal(calls[2].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20', 'All sends no status');
+    await listAdminClients({ assignedAgentId: 'agent-b', search: '  Tan Ah@ ' });
+    assert.equal(calls[3].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20&assignedAgentId=agent-b&search=Tan+Ah%40');
+    await listAdminClients({ assignedAgentId: '', search: '   ' });
+    assert.equal(calls[4].url, 'http://localhost:3002/api/admin/clients?page=1&pageSize=20', 'blank filters are not sent');
 });
 
 test('the client audit trail is read from Client Service with the Admin session (IDT-125)', async () => {
