@@ -57,6 +57,17 @@ function clientStatusParameter(value) {
   return value;
 }
 
+// Optional name / client ID / email search for the Admin list.
+function searchParameter(value) {
+  if (value === undefined) return undefined;
+  const search = typeof value === 'string' ? value.trim() : '';
+  if (search.length < 1 || search.length > 100) {
+    throw new shared.AppError('VALIDATION_FAILED', 'search must be between 1 and 100 characters');
+  }
+  return search;
+}
+
 module.exports = {
-  invalid, integerParameter, uuidParameter, clientIdParameter, clientStatusParameter, pagination
+  invalid, integerParameter, uuidParameter, clientIdParameter, clientStatusParameter, searchParameter,
+  pagination
 };
