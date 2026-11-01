@@ -6,7 +6,8 @@ import { FilterCombobox } from './pages.js'
 import * as interactionApi from './api/interactions.js'
 import { formatMoney } from './money.js'
 import { formatDateOnly } from './date-utils.js'
-import { COMPLAINT_STATUSES, needsFollowUpTask, nextComplaintStatus, taskDisplayTitle } from './interaction-rules.js'
+import { needsFollowUpTask, taskDisplayTitle } from './interaction-rules.js'
+import { ComplaintLifecycleControls as SharedComplaintLifecycleControls, ComplaintStageFlow as SharedComplaintStageFlow, type ComplaintChange as SharedComplaintChange } from './ComplaintLifecycle'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
 import { IngestionPage } from './IngestionPage'
@@ -231,7 +232,7 @@ type OngoingTaskPriority = 'High' | 'Med' | 'Low'
 type AccountRecord = { accountId: string; type: string; status: string }
 type PageResult<T> = { items: T[] }
 type WorkspaceDetail = { kind: 'goal' | 'interaction' | 'task'; id: string }
-type ComplaintChange = { interactionId: string; nextStatus: string; resume: boolean }
+type ComplaintChange = SharedComplaintChange
 
 function priorityLabel(priority: string) {
   return priority === 'Med' ? 'Medium' : priority
@@ -627,15 +628,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
 }
 
 function ComplaintStageFlow({ status, compact = false }: { status: string; compact?: boolean }) {
-  const tone = status === 'Open' ? 'danger' : status === 'Investigating' ? 'amber' : status === 'Resolved' ? 'signal' : 'neutral'
-  const activeIndex = COMPLAINT_STATUSES.indexOf(status)
-  return <div aria-label={`Complaint stage: ${status}`} className={`flex flex-wrap items-center gap-1.5 font-mono ${compact ? 'text-[9px]' : 'text-[10px]'} uppercase tracking-[0.08em]`}>
-    <span className="text-fg-faint">Complaint stage</span>
-    {COMPLAINT_STATUSES.map((stage, index) => <span key={stage} className="flex items-center gap-1.5">
-      {index > 0 && <span aria-hidden="true" className="text-fg-faint">›</span>}
-      {stage === status ? <Badge tone={tone} dot>{stage}</Badge> : <span className={index < activeIndex ? 'text-fg-dim' : 'text-fg-faint'}>{stage}</span>}
-    </span>)}
-  </div>
+  return <SharedComplaintStageFlow status={status} compact={compact} />
 }
 
 function ComplaintLifecycleControls({ interaction, canUpdate, busy, error, onRequest }: {
@@ -645,17 +638,7 @@ function ComplaintLifecycleControls({ interaction, canUpdate, busy, error, onReq
   error: string
   onRequest: (change: ComplaintChange) => void
 }) {
-  const status = interaction.complaintStatus ?? 'Open'
-  const nextStatus = nextComplaintStatus(status)
-  const nextAction = status === 'Open' ? 'Start Investigation' : status === 'Investigating' ? 'Mark as Resolved' : status === 'Resolved' ? 'Mark as Closed' : null
-  return <section className="space-y-3 border border-line-soft px-4 py-3">
-    <ComplaintStageFlow status={status} />
-    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-    {canUpdate && (nextStatus || status === 'Resolved') && <div className="flex justify-end gap-2">
-      {status === 'Resolved' && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRequest({ interactionId: interaction.interactionId, nextStatus: 'Investigating', resume: true })}>Resume Investigation</Button>}
-      {nextStatus && nextAction && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRequest({ interactionId: interaction.interactionId, nextStatus, resume: false })}>{nextAction} →</Button>}
-    </div>}
-  </section>
+  return <SharedComplaintLifecycleControls interaction={interaction} canUpdate={canUpdate} busy={busy} error={error} onRequest={onRequest} />
 }
 
 function WorkspaceList({ loading, error, empty, onRetry, children }: { loading: boolean; error: string; empty: string; onRetry: () => void; children: React.ReactNode }) {
