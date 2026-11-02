@@ -74,14 +74,18 @@ export function IngestionPage() {
     return () => controller.abort()
   }, [status, from, to, page, reload])
 
-  // The latest run is the newest batch overall, so it does not follow the filters.
+  // The latest run is the newest batch overall, so it does not follow the filters. On the unfiltered first page the table's
+  // first row is that batch, so the table answers it and no second request (and no second audited read) is made.
+  const tableShowsLatest = status === 'all' && from === '' && to === '' && page === 1
   useEffect(() => {
+    if (tableShowsLatest) return
     const controller = new AbortController()
     listIngestionBatches({ page: 1, pageSize: 1 }, { signal: controller.signal })
       .then((result: any) => setLatest(result.items[0] ?? null))
       .catch(() => { if (!controller.signal.aborted) setLatest(null) })
     return () => controller.abort()
-  }, [reload])
+  }, [reload, tableShowsLatest])
+  const latestRun = tableShowsLatest ? (list?.items[0] ?? null) : latest
 
   useEffect(() => {
     setDetail(null)
@@ -140,7 +144,7 @@ export function IngestionPage() {
           </div>
         )}
         <div className="px-5 py-2">
-          <KeyVal k="Latest Run" v={latest ? <span className="flex items-center gap-2"><Badge tone={ingestionTone(latest.status)}>{latest.status}</Badge><span className="text-fg-dim">{fmtTime(latest.completedAt)}</span></span> : '—'} />
+          <KeyVal k="Latest Run" v={latestRun ? <span className="flex items-center gap-2"><Badge tone={ingestionTone(latestRun.status)}>{latestRun.status}</Badge><span className="text-fg-dim">{fmtTime(latestRun.completedAt)}</span></span> : '—'} />
         </div>
       </Panel>
 
@@ -162,18 +166,18 @@ export function IngestionPage() {
             <div className="overflow-auto max-h-[max(16rem,calc(100vh-26rem))]">
               <table className="w-full border-separate border-spacing-0 text-[12px]">
                 <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint">
-                  <th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Batch ID</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Date / Time</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Triggered By</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Status</th>
-                  <th className="sticky top-0 z-10 bg-panel border-b border-line text-right font-normal px-2 py-2">Processed</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-right font-normal px-2 py-2">Accepted</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-right font-normal px-2 py-2">Rejected</th>
+                  <th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Batch ID</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2">Date / Time</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2 min-w-[7rem]">Triggered By</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal px-2 py-2 min-w-[11rem]">Status</th>
+                  <th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal whitespace-nowrap pl-3 pr-2 py-2 w-[1%]">Processed</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal whitespace-nowrap pl-3 pr-2 py-2 w-[1%]">Accepted</th><th className="sticky top-0 z-10 bg-panel border-b border-line text-left font-normal whitespace-nowrap pl-3 pr-2 py-2 w-[1%]">Rejected</th>
                 </tr></thead>
                 <tbody>{batches.map((b) => (
                   <tr key={b.batchId} onClick={() => setSelectedId(b.batchId)} className="cursor-pointer hover:bg-panel-2">
-                    <td className="border-b border-line-soft whitespace-nowrap px-2 py-2.5 font-mono text-fg">{b.batchId}</td>
+                    <td title={b.batchId} className="border-b border-line-soft whitespace-nowrap px-2 py-2.5 font-mono uppercase text-fg">{b.batchId.slice(0, 8)}</td>
                     <td className="border-b border-line-soft whitespace-nowrap px-2 py-2.5 font-mono text-fg-dim">{fmtTime(b.startedAt)}</td>
-                    <td className="border-b border-line-soft px-2 py-2.5 text-[12px] text-fg-dim">{b.triggeredBy}</td>
+                    <td className="border-b border-line-soft whitespace-nowrap px-2 py-2.5 text-[12px] text-fg-dim">{b.triggeredBy === 'Ingestion Scheduler' ? 'Scheduler' : b.triggeredBy}</td>
                     <td className="border-b border-line-soft whitespace-nowrap px-2 py-2.5"><Badge tone={ingestionTone(b.status)}>{b.status}</Badge></td>
-                    <td className="border-b border-line-soft px-2 py-2.5 text-right font-mono tnum text-fg-dim">{b.processed}</td>
-                    <td className="border-b border-line-soft px-2 py-2.5 text-right font-mono tnum text-signal">{b.accepted}</td>
-                    <td className={`border-b border-line-soft px-2 py-2.5 text-right font-mono tnum ${b.rejected ? 'text-danger' : 'text-fg-faint'}`}>{b.rejected}</td>
+                    <td className="border-b border-line-soft whitespace-nowrap pl-3 pr-2 py-2.5 text-left font-mono tnum text-fg-dim">{b.processed}</td>
+                    <td className="border-b border-line-soft whitespace-nowrap pl-3 pr-2 py-2.5 text-left font-mono tnum text-fg-dim">{b.accepted}</td>
+                    <td className="border-b border-line-soft whitespace-nowrap pl-3 pr-2 py-2.5 text-left font-mono tnum text-fg-dim">{b.rejected}</td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -201,7 +205,6 @@ export function IngestionPage() {
           {detailError ? (
             <div className="space-y-4">
               <div role="alert" className="border border-danger/40 bg-danger-dim/40 px-3 py-2 text-[13px] text-fg">{detailError}</div>
-              <div className="flex justify-end"><Button onClick={() => setSelectedId(null)}>Close</Button></div>
             </div>
           ) : !selected ? <Empty label="Loading batch…" /> : (
             <div className="space-y-4">
@@ -221,9 +224,9 @@ export function IngestionPage() {
                   <div className="mt-1 text-[13px] text-fg">{selected.errorMessage}</div>
                 </div>
               )}
-              {(selected.rejectionDetails.length > 0 || !selected.errorMessage) && <div>
+              {selected.rejectionDetails.length > 0 && <div>
                 <h4 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim mb-2">Rejection Details · {selected.rejectionDetails.length}</h4>
-                {selected.rejectionDetails.length === 0 ? <Empty label="No rejected records — every record was accepted" /> : (
+                {(
                   <table className="w-full text-[13px]">
                     <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line"><th className="text-left font-normal px-3 py-2">Row</th><th className="text-left font-normal px-3 py-2">Transaction ID</th><th className="text-left font-normal px-3 py-2">Account</th><th className="text-left font-normal px-3 py-2">Reason</th></tr></thead>
                     <tbody>{rejections.rows.map((r: any, i: number) => (
@@ -241,7 +244,6 @@ export function IngestionPage() {
                   </div>
                 )}
               </div>}
-              <div className="flex justify-end"><Button onClick={() => setSelectedId(null)}>Close</Button></div>
             </div>
           )}
         </Modal>
