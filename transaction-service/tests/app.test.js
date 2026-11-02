@@ -245,15 +245,12 @@ test('an Agent cannot read another Agent\'s client, and nothing is audited', asy
   });
 });
 
-test('an internal service token reads a client\'s transactions, audited under its own client id', async () => {
+test('an internal service token reads a client\'s transactions, and the read is not audited here', async () => {
   await withServer(async (call) => {
     const before = audits.length;
     const res = await call(`/api/clients/${OTHER_CLIENT}/transactions?page=1&pageSize=10`, 'service');
     assert.equal(res.status, 200);
-    assert.deepEqual(
-      audits.slice(before).map((a) => [a.crudAction, a.entityId, a.agentId]),
-      [['Read', OTHER_CLIENT, 'internal']],
-    );
+    assert.equal(audits.length, before, 'the calling service audits the person, not this service');
   });
 });
 
