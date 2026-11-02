@@ -116,5 +116,23 @@ export function createRunWatcher({
     };
 }
 
+/**
+ * Tells the Ingestion Runs window when the run being followed has changed since the window last looked, so that it reloads
+ * its table then and only then. It starts from the run as it is when the window opens: a run already in progress, or one
+ * left over from an earlier visit, is not a change, and the table the window has just asked for is already current. Going back
+ * to idle (a new run clears the old one first, or the result is dismissed) changes nothing in the history, so it does not
+ * reload either; the reload for the run that starts a moment later covers it.
+ * @param {{ batches: number, phase: string }} run  the run as the window opens
+ * @returns {(run: { batches: number, phase: string }) => boolean}  call it with the run each time it may have changed
+ */
+export function createRunReloadGate(run) {
+    let last = { batches: run.batches, phase: run.phase };
+    return (next) => {
+        const changed = next.batches !== last.batches || next.phase !== last.phase;
+        last = { batches: next.batches, phase: next.phase };
+        return changed && next.phase !== 'idle';
+    };
+}
+
 // The one watcher the app uses.
 export const ingestionRun = createRunWatcher();

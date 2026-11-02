@@ -1,9 +1,9 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal, ConfirmDialog } from './ui'
 import { fmtTime } from './store'
 import { listIngestionBatches, getIngestionBatch, triggerIngestion } from './api/ingestion.js'
 import { pageOf, triggerErrorMessage } from './api/ingestion-view.js'
-import { ingestionRun } from './api/ingestion-run.js'
+import { ingestionRun, createRunReloadGate } from './api/ingestion-run.js'
 
 /* The Ingestion screen, opened from the "Ingestion Runs" button on the Admin's Clients page.
    It lives in its own file, like ClientsPage.tsx, so ClientsPage can use it without importing pages.tsx
@@ -116,8 +116,11 @@ export function IngestionPage() {
     }
   }
 
-  // New batches, or the end of the run, change what the table and the latest run should show.
-  useEffect(() => { if (run.version > 0) setReload((n) => n + 1) }, [run.batches, run.phase])
+  // New batches, or the end of the run, change what the table and the latest run should show. Opening the window is not a change:
+  // the table has just been asked for, so reloading it again would cancel that request (the service still reads and audits it).
+  const reloadGate = useRef<ReturnType<typeof createRunReloadGate> | null>(null)
+  if (reloadGate.current === null) reloadGate.current = createRunReloadGate(run)
+  useEffect(() => { if (reloadGate.current!(run)) setReload((n) => n + 1) }, [run.batches, run.phase])
 
   const filter = (set: (value: string) => void) => (value: string) => { set(value); setPage(1) }
   const filtered = status !== 'all' || from !== '' || to !== ''

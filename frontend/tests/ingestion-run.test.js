@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunWatcher } from '../src/api/ingestion-run.js';
+import { createRunWatcher, createRunReloadGate } from '../src/api/ingestion-run.js';
 
 // A fake clock and a fake history, so no real time passes and nothing is fetched. `tick()` runs one check, like the timer would.
 function setup(overrides = {}) {
@@ -183,4 +183,84 @@ test('a result is "seen" only if the Admin was looking at the window when it fin
 
     away.watcher.start();
     assert.equal(away.watcher.getSnapshot().seen, false, 'a new run starts unread');
+});
+
+// The Ingestion Runs window reloads its table only when the run it follows has changed since the window opened.
+// `open()` is one visit to the window: it makes a gate from the run as it is, and `look()` is the window checking it again.
+function visit(watcher) {
+    const gate = createRunReloadGate(watcher.getSnapshot());
+    return { look: () => gate(watcher.getSnapshot()) };
+}
+
+test('opening the window is not a change, however often it is checked on opening (StrictMode checks twice)', () => {
+    const { watcher } = setup();
+    const window1 = visit(watcher);
+    assert.equal(window1.look(), false);
+    assert.equal(window1.look(), false);
+});
+
+test('leaving and coming back without a reload does not reload the table, though the watcher has changed in between', () => {
+    const { watcher } = setup();
+    // The window itself tells the watcher it is being looked at, and that it is not any more, on every visit.
+    for (let visits = 0; visits < 3; visits += 1) {
+        watcher.setViewing(true);
+        const open = visit(watcher);
+        assert.equal(open.look(), false, `visit ${visits + 1}: the table that was just asked for is current`);
+        watcher.setViewing(false);
+    }
+    assert.ok(watcher.getSnapshot().version > 0, 'the watcher has changed, which is what used to trigger a second request');
+});
+
+test('a run started while the window is open reloads the table once when it starts, then as its batches arrive and when it ends', async () => {
+    const { watcher, tick, addBatch } = setup();
+    const open = visit(watcher);
+    watcher.reset(); // a new run clears the last one first
+    assert.equal(open.look(), false, 'still idle: nothing changed in the history');
+    watcher.start();
+    assert.equal(open.look(), true, 'the run has started');
+    assert.equal(open.look(), false, 'looking again finds nothing new');
+    addBatch();
+    await tick();
+    assert.equal(open.look(), true, 'a batch has appeared');
+    await tick();
+    await tick();
+    assert.equal(watcher.getSnapshot().phase, 'done');
+    assert.equal(open.look(), true, 'the run has ended');
+    assert.equal(open.look(), false);
+});
+
+test('starting a second run after a finished one reloads once, not twice', async () => {
+    const { watcher, tick, addBatch } = setup();
+    watcher.start();
+    addBatch();
+    await tick(); await tick(); await tick();
+    assert.equal(watcher.getSnapshot().phase, 'done');
+    const open = visit(watcher);
+    assert.equal(open.look(), false, 'a finished run from earlier is not a change');
+    let reloads = 0;
+    watcher.reset();
+    if (open.look()) reloads += 1;
+    watcher.start();
+    if (open.look()) reloads += 1;
+    assert.equal(reloads, 1, 'clearing the old run does not reload; starting the new one does');
+});
+
+test('dismissing a finished result does not reload the table', async () => {
+    const { watcher, tick, addBatch } = setup();
+    watcher.start();
+    addBatch();
+    await tick(); await tick(); await tick();
+    const open = visit(watcher);
+    watcher.reset();
+    assert.equal(open.look(), false);
+});
+
+test('a run already in progress when the window opens is followed from there', async () => {
+    const { watcher, tick, addBatch } = setup();
+    watcher.start();
+    const open = visit(watcher);
+    assert.equal(open.look(), false, 'the table just loaded already shows what there is');
+    addBatch();
+    await tick();
+    assert.equal(open.look(), true, 'then a new batch is a change');
 });
