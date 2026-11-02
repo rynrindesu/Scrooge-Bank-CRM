@@ -7,6 +7,7 @@
  *   - unknown routes give the standard "not found" error
  *   - the ingestion batch history is Admin only (Agents and service tokens get 403)
  *   - an Admin can list batches and open one, and a bad filter gives 400
+ *   - the run status (following a run just asked for) is Admin only, and writes no audit entry
  *   - a client's transactions: an assigned Agent, an Admin or an internal service
  *   - an account's transactions: an assigned Agent only
  * Does not check the details of the data; the other two test files do that.
@@ -126,6 +127,21 @@ test('ingestion batch history is Admin only', async () => {
       assert.equal((await call(path, 'agent')).status, 403, `${path} as an Agent`);
       assert.equal((await call(path, 'service')).status, 403, `${path} with a service token`);
     }
+  });
+});
+
+test('the run status is Admin only, and following a run writes no audit entry', async () => {
+  await withServer(async (call) => {
+    const path = `/api/transactions/ingest/status?since=${encodeURIComponent(new Date(Date.now() - 60000).toISOString())}`;
+    assert.equal((await call(path)).status, 401, 'without a token');
+    assert.equal((await call(path, 'agent')).status, 403, 'as an Agent');
+    assert.equal((await call(path, 'service')).status, 403, 'with a service token');
+    const before = audits.length;
+    const res = await call(path, 'admin');
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).items[0].errorMessage, 'SFTP connection failed');
+    assert.equal(audits.length, before, 'checking on a run is not audited');
+    assert.equal((await call('/api/transactions/ingest/status', 'admin')).status, 400, 'since is required');
   });
 });
 

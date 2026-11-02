@@ -13,6 +13,7 @@ handling come from `@crm/shared`.
 | GET | `/health` | public | Health check |
 | GET | `/api/admin/ingestion-batches?status=&from=&to=&page=&pageSize=` | Admin | Ingestion batch history (one batch = one ingested file), newest first |
 | GET | `/api/admin/ingestion-batches/{batchId}` | Admin | One batch with its checksum and per-record rejection reasons |
+| GET | `/api/transactions/ingest/status?since=` | Admin | Follows a run just asked for: the Admin-triggered batches that started since `since` (an ISO 8601 UTC time, at most 15 minutes ago), newest first, at most 100, as `{ items }` in the list's shape. The Ingestion Runs window checks it every few seconds until the run's batches appear. No audit entry (see below) |
 | GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date. Each row also has `currency`, the currency of its account: one call to client-service per page (`POST /api/accounts/lookup`), `null` if client-service cannot answer. Other transaction endpoints do not return it, since a client's page already has its accounts |
 | GET | `/api/admin/transactions/audit-logs?entityId=&agentId=&crudAction=&from=&to=&includeAuditReads=&page=&pageSize=` | Admin | This service's audit trail (`transactions.audit_log`), newest first, for the Admin Audit page. Served by the shared `listAuditLogs()` handler (filters and paging as in `/shared/README.md`). Each view is itself audited |
 | GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), Admin, or an internal service | One client's transactions across all their accounts, newest first by transaction date |
@@ -69,6 +70,7 @@ The `resource` tag exists because the IDs are all plain UUIDs: it tells the Audi
 
 **Not audited:** refused or failed requests (401, 403, 400 and errors), `account-summaries` and `signals` (only aggregates leave this service),
 service-token reads of a client's transactions (the calling service audits the person),
+the run status (the run was audited when requested, and the window only checks it every few seconds; the 15-minute limit, Admin-only batches and 100-row cap stop it being used to read the history unaudited),
 and the currency lookups to client-service. The service never edits or deletes a transaction, so there are no `Update` or `Delete` entries.
 
 List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults to 20 (max 100).
@@ -156,7 +158,7 @@ clean up leftovers with `npm run db:clean-test --workspace @crm/ingestion`.
 | File | What it checks |
 |---|---|
 | `tests/pagination.test.js` | Query-string checks: defaults, limits, filters, dates |
-| `tests/ingestion-batches.test.js` | The two batch-history handlers against a fake database |
+| `tests/ingestion-batches.test.js` | The batch-history handlers (list, detail and the run status) against a fake database |
 | `tests/transactions.test.js` | The all-transactions, single-transaction, client-transactions and account-transactions handlers: shape, order, filters as parameters, access, audit |
 | `tests/summary.test.js` | The client summary: the Singapore-day window, exact money sums, access and audit |
 | `tests/client-access.test.js` | The "may this user see this client" check, with a fake client-service |
@@ -166,7 +168,7 @@ clean up leftovers with `npm run db:clean-test --workspace @crm/ingestion`.
 | `tests/ingestion-trigger.test.js` | `POST /api/transactions/ingest`: Admin only, the queued message, the audit entry, a clean 503 without a queue |
 | `tests/audit-logs.test.js` | `GET /api/admin/transactions/audit-logs`: Admin only, the response shape, the view is audited, bad filters are rejected |
 | `tests/app.test.js` | Access rules over HTTP: 401, 403, 404, Admin allowed |
-| `tests/integration/ingestion-batches.integration.test.js` | The real SQL: order, paging, filters, details, injection attempts, and the audit entries for reads |
+| `tests/integration/ingestion-batches.integration.test.js` | The real SQL: order, paging, filters, details, injection attempts, the audit entries for reads, and the run status |
 | `tests/integration/account-summaries.integration.test.js` | The account totals against a real database, and the summary index from migration 003 |
 | `tests/integration/signals.integration.test.js` | The signals query against a real database, and that it leaves no audit entry |
 

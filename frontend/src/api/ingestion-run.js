@@ -2,11 +2,11 @@
 // window, so closing the window, or moving to another page, does not stop the watching or lose the result: a small card mounted
 // once in App.tsx shows it on every page, and the window shows the same state when it is open.
 //
-// A run is only "queued" when the request is answered, so this checks the history every few seconds for the batches the run
-// saves. A run that finds nothing new saves no batch, so waiting ends after a fixed time. No React in here, so it can be tested
+// A run is only "queued" when the request is answered, so this checks the run status every few seconds for the batches the run
+// saves (a lighter check than the history, and not an audited read, because the run itself was audited when it was requested). A run that finds nothing new saves no batch, so waiting ends after a fixed time. No React in here, so it can be tested
 // with a fake clock and a fake history.
-import { listIngestionBatches } from './ingestion.js';
-import { batchesSince, summariseRun } from './ingestion-view.js';
+import { listRunBatches } from './ingestion.js';
+import { batchesSince, summariseRun, CLOCK_TOLERANCE_MS } from './ingestion-view.js';
 
 export const POLL_MS = 3000; // the history is checked this often
 export const WATCH_MS = 90000; // and for at most this long
@@ -24,7 +24,9 @@ export const SETTLE_POLLS = 2; // once batches have appeared, the run is finishe
 const IDLE = Object.freeze({ phase: 'idle', text: '', tone: 'neutral', batches: 0, viewing: false, openRequested: false, seen: false, version: 0 });
 
 export function createRunWatcher({
-    list = (options) => listIngestionBatches({ page: 1, pageSize: 20 }, options),
+    // Checks the run status, which is not an audited read like the history. `since` is when the run was requested, less the
+    // clock tolerance, and `signal` cancels the check.
+    list = ({ since, signal }) => listRunBatches(since, { signal }),
     now = () => Date.now(),
     setTimer = (fn, ms) => setInterval(fn, ms),
     clearTimer = (id) => clearInterval(id),
@@ -76,7 +78,7 @@ export function createRunWatcher({
                 if (busy) return;
                 busy = true;
                 try {
-                    const page = await list({ signal });
+                    const page = await list({ signal, since: requestedAt - CLOCK_TOLERANCE_MS });
                     const found = batchesSince(page.items, requestedAt);
                     const timedOut = now() - startedWatching >= watchMs;
                     if (found.length !== seen) { seen = found.length; unchanged = 0; } else if (found.length > 0) unchanged += 1;
@@ -117,20 +119,23 @@ export function createRunWatcher({
 }
 
 /**
- * Tells the Ingestion Runs window when the run being followed has changed since the window last looked, so that it reloads
- * its table then and only then. It starts from the run as it is when the window opens: a run already in progress, or one
- * left over from an earlier visit, is not a change, and the table the window has just asked for is already current. Going back
- * to idle (a new run clears the old one first, or the result is dismissed) changes nothing in the history, so it does not
- * reload either; the reload for the run that starts a moment later covers it.
+ * Tells the Ingestion Runs window when the run being followed has changed what its history table shows, so that it reloads the
+ * table then and only then. Every reload of the table is an audited read, so it is kept to what is useful:
+ * - Opening the window is not a change. It starts from the run as it is: a run already in progress, or one left over from an
+ *   earlier visit, is not a change, and the table the window has just asked for is already current.
+ * - A run starting, or going back to idle (a new run clears the old one first, or the result is dismissed), shows nothing new:
+ *   no batch has been saved yet.
+ * - New batches are a change, and so is the end of a run that saved some.
  * @param {{ batches: number, phase: string }} run  the run as the window opens
  * @returns {(run: { batches: number, phase: string }) => boolean}  call it with the run each time it may have changed
  */
 export function createRunReloadGate(run) {
     let last = { batches: run.batches, phase: run.phase };
     return (next) => {
-        const changed = next.batches !== last.batches || next.phase !== last.phase;
+        const newBatches = next.batches !== last.batches && next.batches > 0;
+        const ended = next.phase !== last.phase && next.phase === 'done' && next.batches > 0;
         last = { batches: next.batches, phase: next.phase };
-        return changed && next.phase !== 'idle';
+        return newBatches || ended;
     };
 }
 
