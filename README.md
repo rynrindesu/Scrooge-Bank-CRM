@@ -96,7 +96,8 @@ These are for **fresh feature database** whose service tables have not been crea
     -v ON_ERROR_STOP=1 --single-transaction \
     -f interaction-service/migrations/001_interaction_tables.sql \
     -f interaction-service/migrations/002_interaction_types_and_channels.sql \
-    -f "interaction-service/migrations/003_client_insight.sql"
+    -f interaction-service/migrations/003_client_insight.sql
+    -f interaction-service/migrations/004_client_insight_status.sql
 
   # Scoring Service — fresh database only
   PGPASSWORD=localdev psql -h 127.0.0.1 -p 5432 -U scoring_svc -d postgres \
