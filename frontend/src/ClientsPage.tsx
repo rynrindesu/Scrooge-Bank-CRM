@@ -19,6 +19,7 @@ import * as userApi from './api/users.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
 import { NewClientChoice } from './NewClientChoice'
 import { getSnapshot } from './api/interactions.js'
+import { RECENT_LOADING, loadRecentTransactions, recentTransactionsView } from './recent-transactions.js'
 import { REFRESH_AFTER, bumpRevisions, initialRevisions } from './workspace-refresh.js'
 import { ClientTransactions } from './ClientTransactions'
 
@@ -101,7 +102,7 @@ export function ClientsPage(props: Props) {
 // Production always receives the authenticated API module above.
 type AgentOption = { value: string; label: string }
 
-export function AssignedClients({ agent, api = clientApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn }: Props & { agent: Agent; api?: typeof clientApi }) {
+export function AssignedClients({ agent, api = clientApi, snapshotApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn }: Props & { agent: Agent; api?: typeof clientApi; snapshotApi?: typeof getSnapshot }) {
   const [selected, setSelected] = useState(initialClientId)
   const [returnTo] = useState(initialClientId ? initialReturn : null)
   const [page, setPage] = useState(1)
@@ -153,7 +154,7 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
       setSelected(null)
     }
   }
-  if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
+  if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} snapshotApi={snapshotApi} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} />
 
   // + New Client asks for the method first; manual entry and AI-assisted onboarding are separate processes.
   if (choosing && !allClients) return <NewClientChoice onCancel={() => setChoosing(false)} onChoose={method => {
@@ -816,30 +817,36 @@ function fmtTxnDate(d: string) {
   return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
-function SnapshotTransactionsCard({ clientId }: { clientId: string }) {
-  const [preview, setPreview] = useState<any[] | null>(null)
+function SnapshotTransactionsCard({ clientId, snapshotApi = getSnapshot }: { clientId: string; snapshotApi?: typeof getSnapshot }) {
+  const [state, setState] = useState<any>(RECENT_LOADING)
   const [showAll, setShowAll] = useState(false)
+  const [revision, setRevision] = useState(0)
   useEffect(() => {
-    setPreview(null)
+    setState(RECENT_LOADING)
     const controller = new AbortController()
-    getSnapshot(clientId, { signal: controller.signal })
-      .then((res: any) => {
-        const items = res?.recentTransactions?.items
-        setPreview(Array.isArray(items) ? items : [])
-      })
-      .catch(() => { setPreview([]) })
+    loadRecentTransactions(snapshotApi, clientId, { signal: controller.signal }).then(next => { if (next) setState(next) })
     return () => controller.abort()
-  }, [clientId])
+  }, [clientId, snapshotApi, revision])
+  const view = recentTransactionsView(state)
+  const viewAll = <button onClick={() => setShowAll(true)} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer mt-1">View All Transactions →</button>
   return (
     <>
       <DashCard title="Transactions">
-        {preview === null ? (
+        {view.loading ? (
           <div className="font-mono text-[11px] text-fg-faint">Loading…</div>
-        ) : preview.length === 0 ? (
+        ) : view.error ? (
+          <div className="space-y-2">
+            <div role="alert" className="font-mono text-[11px] text-danger">{state.message}</div>
+            <div className="flex items-center gap-4">
+              <button onClick={() => setRevision(r => r + 1)} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
+              {viewAll}
+            </div>
+          </div>
+        ) : view.empty ? (
           <div className="font-mono text-[11px] text-fg-faint">No transactions</div>
         ) : (
           <div className="space-y-3">
-            {preview.map((t: any) => (
+            {state.items.map((t: any) => (
               <div key={t.transactionId} className="flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="font-mono text-[12px] text-fg">{t.transactionType}</div>
@@ -848,7 +855,7 @@ function SnapshotTransactionsCard({ clientId }: { clientId: string }) {
                 <span className={`tnum font-mono text-[12px] shrink-0 ${t.transactionType === 'Deposit' ? 'text-signal' : 'text-danger'}`}>{t.transactionType === 'Deposit' ? '+' : '-'}{Number(t.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
             ))}
-            <button onClick={() => setShowAll(true)} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer mt-1">View All Transactions →</button>
+            {viewAll}
           </div>
         )}
       </DashCard>
@@ -987,7 +994,7 @@ function dateText(value: string) {
   return new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
 }
 
-function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientId: string; agent: Agent; api: typeof clientApi; onBack: () => void; onRetry: () => void; backLabel: string }) {
+function Profile({ clientId, agent, api, snapshotApi, onBack, onRetry, backLabel }: { clientId: string; agent: Agent; api: typeof clientApi; snapshotApi?: typeof getSnapshot; onBack: () => void; onRetry: () => void; backLabel: string }) {
   const load = useCallback((signal: AbortSignal) => api.getClient(clientId, { signal }), [api, clientId])
   const { data: client, error, loading } = useClientResource<ClientProfile>(load)
   const [showDetails, setShowDetails] = useState(false)
@@ -1050,7 +1057,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel }: { clientI
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
         <ClientWorkspace clientId={client.clientId} canCreate={isAgent && client.status === 'Active'} />
         <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
-        <SnapshotTransactionsCard clientId={client.clientId} />
+        <SnapshotTransactionsCard clientId={client.clientId} snapshotApi={snapshotApi} />
         <CaseSummaryCard clientId={client.clientId} />
       </div>
       {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
