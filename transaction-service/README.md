@@ -106,6 +106,7 @@ The ECS task needs these:
 | `tests/integration/` | Integration test against a throwaway local PostgreSQL in Docker (see Testing) |
 | `migrations/` | `001_create_ingestion_batch.sql`, `002_create_transaction.sql`, `003_create_account_summary_index.sql` (applied by hand as `transactions_svc`) |
 | `lambdas/ingestion/` | The ingestion Lambda (own package, own README) |
+| `LOCAL-SETUP.md` | How to run the databases, queue, worker, services and mock bank files locally, to see the transaction data |
 | `Dockerfile` | Build from the **repo root**: `docker build -f transaction-service/Dockerfile -t transaction-service .` |
 
 ## Run locally
@@ -133,6 +134,8 @@ tokens). Without a token every route except `/health` returns 401. Your `.env` i
 
 **Trying "Run ingestion now" locally** needs a fake queue and the local worker: see the commented block in
 `.env.example` and "Trying the Admin Run ingestion now button locally" in `lambdas/ingestion/README.md`.
+To set up everything you need to see the transaction data locally (databases, queue, worker, the other services and the mock
+bank files), follow [LOCAL-SETUP.md](LOCAL-SETUP.md).
 
 ## Testing
 
