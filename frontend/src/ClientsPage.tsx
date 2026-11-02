@@ -19,6 +19,7 @@ import * as userApi from './api/users.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
 import { NewClientChoice } from './NewClientChoice'
 import { getSnapshot } from './api/interactions.js'
+import { REFRESH_AFTER, bumpRevisions, initialRevisions } from './workspace-refresh.js'
 import { ClientTransactions } from './ClientTransactions'
 
 type Agent = { id: string; name: string; role: string }
@@ -308,6 +309,7 @@ function Placeholder({ title }: { title: string }) {
 }
 
 type WorkspaceKind = 'goal' | 'interaction' | 'task'
+type WorkspaceResource = 'goals' | 'interactions' | 'tasks'
 type GoalRecord = { goalId: string; accountId: string | null; goalName: string; goalType: string; currentAmount: string; targetAmount: string; targetDate: string; status: string }
 type InteractionRecord = { interactionId: string; goalId: string | null; type: string; channel: string; notes: string; outcome: string; complaintStatus: string | null; createdAt: string }
 type TaskRecord = { taskId: string; interactionId: string | null; interactionType: string | null; interactionOutcome: string | null; complaintStatus: string | null; dueDate: string; priority: string; status: string; notes: string | null; createdAt: string; updatedAt: string }
@@ -338,7 +340,9 @@ function sortCompletedTasks(tasks: TaskRecord[]) {
 }
 
 function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate: boolean }) {
-  const [revision, setRevision] = useState(0)
+  const [revisions, setRevisions] = useState<Record<WorkspaceResource, number>>(initialRevisions)
+  // Reloads only the named lists, so a Retry or a save does not refetch the ones it cannot change.
+  const refresh = (...resources: readonly WorkspaceResource[]) => setRevisions(current => bumpRevisions(current, resources))
   const [form, setForm] = useState<WorkspaceKind | null>(null)
   const [goalDraft, setGoalDraft] = useState(initialGoalDraft)
   const [interactionDraft, setInteractionDraft] = useState(initialInteractionDraft)
@@ -360,10 +364,10 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const keys = useRef(createIdempotencyKeys())
-  const loadGoals = useCallback((signal: AbortSignal) => interactionApi.listClientGoals(clientId, { signal }), [clientId, revision])
-  const loadInteractions = useCallback((signal: AbortSignal) => interactionApi.listClientInteractions(clientId, { signal }), [clientId, revision])
-  const loadTasks = useCallback((signal: AbortSignal) => interactionApi.listClientTasks(clientId, { signal }), [clientId, revision])
-  const loadAccounts = useCallback((signal: AbortSignal) => clientApi.listAccounts(clientId, { signal }), [clientId, revision])
+  const loadGoals = useCallback((signal: AbortSignal) => interactionApi.listClientGoals(clientId, { signal }), [clientId, revisions.goals])
+  const loadInteractions = useCallback((signal: AbortSignal) => interactionApi.listClientInteractions(clientId, { signal }), [clientId, revisions.interactions])
+  const loadTasks = useCallback((signal: AbortSignal) => interactionApi.listClientTasks(clientId, { signal }), [clientId, revisions.tasks])
+  const loadAccounts = useCallback((signal: AbortSignal) => clientApi.listAccounts(clientId, { signal }), [clientId])
   const goals = useClientResource<PageResult<GoalRecord>>(loadGoals)
   const interactions = useClientResource<PageResult<InteractionRecord>>(loadInteractions)
   const tasks = useClientResource<PageResult<TaskRecord>>(loadTasks)
@@ -381,7 +385,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
     try {
       await interactionApi.updateClientTaskStatus(task.taskId, { status })
       setDetail(null)
-      setRevision(current => current + 1)
+      refresh(...REFRESH_AFTER.taskStatus)
     } catch (error) {
       setTaskUpdateError(error instanceof Error ? error.message : 'The task could not be updated. Try again.')
     } finally {
@@ -396,7 +400,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
     try {
       await interactionApi.updateClientComplaintStatus(clientId, complaintChange.interactionId, complaintChange.nextStatus)
       setComplaintChange(null)
-      setRevision(current => current + 1)
+      refresh(...REFRESH_AFTER.complaintStatus)
     } catch (error) {
       setComplaintChange(null)
       setComplaintUpdateError(error instanceof Error ? error.message : 'The complaint stage could not be updated. Try again.')
@@ -443,7 +447,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
         await interactionApi.createClientTask(clientId, taskDraft, { key: keys.current.task })
       }
       setForm(null)
-      setRevision(current => current + 1)
+      refresh(...REFRESH_AFTER[form])
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'The record could not be saved. Try again.')
     } finally {
@@ -467,7 +471,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
 
   return <>
     <Panel title="Goals" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-violet">{goalItems.length}</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('goal')}>+ Add</Button>}</div>}>
-      <WorkspaceList loading={goals.loading} error={goals.error} empty="No goals recorded." onRetry={() => setRevision(value => value + 1)}>
+      <WorkspaceList loading={goals.loading} error={goals.error} empty="No goals recorded." onRetry={() => refresh('goals')}>
         {goalItems.map(goal => <button key={goal.goalId} type="button" onClick={() => setDetail({ kind: 'goal', id: goal.goalId })} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet last:border-0">
           <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{goal.goalName}</strong><Badge tone={goal.status === 'Active' ? 'signal' : 'neutral'}>{goal.status}</Badge></div>
           <div className="mt-1 font-mono text-[10px] text-fg-faint">{goal.goalType} · {formatMoney(goal.currentAmount, 'SGD')} / {formatMoney(goal.targetAmount, 'SGD')} · by {dateText(goal.targetDate)}</div>
@@ -477,7 +481,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
     </Panel>
     <Panel title="Interactions" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-cyan">{interactions.data?.items.length ?? 0}</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('interaction')}>+ Add</Button>}</div>}>
       {interactions.loading ? <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
-        : interactions.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{interactions.error}</p><Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>
+        : interactions.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{interactions.error}</p><Button size="sm" onClick={() => refresh('interactions')}>Retry</Button></div>
         : <div className="flex flex-col h-96">
           <div className="flex-1 overflow-y-auto p-4">
             {(interactions.data?.items ?? []).length === 0
@@ -496,7 +500,7 @@ function ClientWorkspace({ clientId, canCreate }: { clientId: string; canCreate:
     </Panel>
     <Panel title="Tasks" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-amber">{tasks.data?.items.filter(task => task.status !== 'Done').length ?? 0} open</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('task')}>+ Add</Button>}</div>}>
       {tasks.loading ? <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
-        : tasks.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{tasks.error}</p><Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>
+        : tasks.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{tasks.error}</p><Button size="sm" onClick={() => refresh('tasks')}>Retry</Button></div>
         : (() => {
           const ongoing = sortOngoingTasks((tasks.data?.items ?? []).filter(task => task.status !== 'Done'), ongoingTaskSort)
           const hasDone = (tasks.data?.items ?? []).some(t => t.status === 'Done')
