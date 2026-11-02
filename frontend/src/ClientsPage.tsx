@@ -861,32 +861,55 @@ type CaseSummaryState =
   | { phase: 'loading' }
   | { phase: 'queued' }
   | { phase: 'ready'; insightId: string; summary: string[]; generatedAt: string; modelVersion: string }
+  | { phase: 'failed' }
+  | { phase: 'slow' }
   | { phase: 'error' }
+
+// While a summary is being generated the card asks again this often, and gives up waiting after the limit.
+const SUMMARY_POLL_MS = 5000
+const SUMMARY_WAIT_MS = 120000
 
 function CaseSummaryCard({ clientId }: { clientId: string }) {
   const [state, setState] = useState<CaseSummaryState>({ phase: 'loading' })
   const [showModal, setShowModal] = useState(false)
   const [revision, setRevision] = useState(0)
+  // Set by Retry for the next load only, so a later Refresh does not queue another summary.
+  const retryNext = useRef(false)
 
   useEffect(() => {
     setState({ phase: 'loading' })
     const controller = new AbortController()
-    interactionApi.getCaseSummary(clientId, { signal: controller.signal })
-      .then((res: any) => {
-        if (res?.status === 'queued') {
-          setState({ phase: 'queued' })
-        } else {
-          setState({
-            phase: 'ready',
-            insightId: res.insightId,
-            summary: (res.summary as string).split('\n').filter(Boolean),
-            generatedAt: res.generatedAt,
-            modelVersion: res.modelVersion,
-          })
-        }
-      })
-      .catch(() => setState({ phase: 'error' }))
-    return () => controller.abort()
+    const startedAt = Date.now()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = (retry: boolean) => {
+      interactionApi.getCaseSummary(clientId, { signal: controller.signal, retry })
+        .then((res: any) => {
+          if (controller.signal.aborted) return
+          if (res?.status === 'failed') {
+            setState({ phase: 'failed' })
+          } else if (res?.status === 'queued') {
+            if (Date.now() - startedAt >= SUMMARY_WAIT_MS) {
+              setState({ phase: 'slow' })
+              return
+            }
+            setState({ phase: 'queued' })
+            timer = setTimeout(() => load(false), SUMMARY_POLL_MS)
+          } else {
+            setState({
+              phase: 'ready',
+              insightId: res.insightId,
+              summary: (res.summary as string).split('\n').filter(Boolean),
+              generatedAt: res.generatedAt,
+              modelVersion: res.modelVersion,
+            })
+          }
+        })
+        .catch(() => { if (!controller.signal.aborted) setState({ phase: 'error' }) })
+    }
+    const retry = retryNext.current
+    retryNext.current = false
+    load(retry)
+    return () => { controller.abort(); clearTimeout(timer) }
   }, [clientId, revision])
 
   const fmtTime = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Singapore' })
@@ -898,13 +921,24 @@ function CaseSummaryCard({ clientId }: { clientId: string }) {
         {state.phase === 'queued' && (
           <div className="space-y-2">
             <div className="flex items-center gap-2 font-mono text-[11px] text-violet"><span className="inline-block h-1.5 w-1.5 animate-pulse bg-violet" /> Generating AI case summary…</div>
+          </div>
+        )}
+        {state.phase === 'slow' && (
+          <div className="space-y-2">
+            <div className="font-mono text-[11px] text-fg-dim">Taking longer than expected.</div>
             <button onClick={() => setRevision(r => r + 1)} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Refresh →</button>
+          </div>
+        )}
+        {state.phase === 'failed' && (
+          <div className="space-y-2">
+            <div className="font-mono text-[11px] text-danger">The summary could not be generated.</div>
+            <button onClick={() => { retryNext.current = true; setRevision(r => r + 1) }} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
           </div>
         )}
         {state.phase === 'error' && (
           <div className="space-y-2">
             <div className="font-mono text-[11px] text-danger">Unable to load summary.</div>
-            <button onClick={() => setRevision(r => r + 1)} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
+            <button onClick={() => { retryNext.current = true; setRevision(r => r + 1) }} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
           </div>
         )}
         {state.phase === 'ready' && (
