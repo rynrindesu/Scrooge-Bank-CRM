@@ -2,13 +2,14 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Field, Select, Badge, Empty, Modal, KeyVal } from './ui'
 import { fmtTime } from './store'
 import * as clientApi from './api/clients.js'
-import { listClientTransactions, getClientTransactionSummary, getTransaction } from './api/transactions.js'
+import { listClientTransactions, getClientTransactionSummary, getTransaction, refreshClientTransactions } from './api/transactions.js'
 import { formatAmount, signedAmount, weeklyBuckets, niceCeil, axisLabel } from './api/transactions-view.js'
 
 /* The Transactions tab of one client, opened from the client page (Agent). The three totals and the weekly chart come
    from the summary endpoint and the table from the client's transaction list, both on transaction-service.
    Totals and chart cover the last 30 days and follow the account filter; the type and status filters only change
-   the table. Clicking a row opens that transaction's details (GET /api/transactions/{id}). */
+   the table. Clicking a row opens that transaction's details (GET /api/transactions/{id}). Reads are kept in memory for a few
+   minutes (api/transactions-cache.js); Refresh forgets them and reloads from transaction-service. */
 
 type Tone = NonNullable<React.ComponentProps<typeof Badge>['tone']>
 type Account = { accountId: string; type: string; currency: string }
@@ -171,6 +172,7 @@ export function ClientTransactions({ clientId, initialAccountId = 'all' }: { cli
         <FilterSelect label="Status" width="w-40" value={status} onChange={filter(setStatus)}>
           <option value="all">All</option><option>Completed</option><option>Pending</option><option>Failed</option>
         </FilterSelect>
+        <div className="flex items-end"><Button size="sm" onClick={() => { refreshClientTransactions(clientId); setReload((n) => n + 1) }}>Refresh</Button></div>
       </div>
 
       {summaryError ? (
