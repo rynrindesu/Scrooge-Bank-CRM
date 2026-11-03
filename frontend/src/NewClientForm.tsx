@@ -20,6 +20,8 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
     identityType: 'NRIC', phoneNumber: '+65', country: 'Singapore', city: 'Singapore', state: 'Singapore'
   }))
   const [file, setFile] = useState<File | null>(null)
+  // Optional back of the NRIC, previewed so the agent can check the address. It is never sent.
+  const [backFile, setBackFile] = useState<File | null>(null)
   const [reviewed, setReviewed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -35,6 +37,11 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
     setFile(selected); setReviewed(false)
     if (details.some(detail => detail.field === 'document')) setError('')
     setDetails(previous => previous.filter(detail => detail.field !== 'document'))
+  }
+
+  // The agent confirms the details against what is shown, so a different back needs a new review.
+  function chooseBackFile(selected: File | null) {
+    setBackFile(selected); setReviewed(false)
   }
 
   async function submit(event: React.FormEvent) {
@@ -75,6 +82,8 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
     }
   }
 
+  const isNric = values.identityType === 'NRIC'
+
   return <Panel title="New client · Manual entry" right={<Button size="sm" disabled={busy} onClick={onCancel}>Back to clients</Button>}>
     <form onSubmit={submit} className="p-4 sm:p-6 space-y-6">
       {onChangeMethod && <button type="button" disabled={busy} onClick={onChangeMethod} className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim hover:text-fg cursor-pointer">← Change method</button>}
@@ -90,10 +99,17 @@ export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onC
       <fieldset disabled={busy} className="space-y-6">
         <ClientFields values={values} details={details}
           onChange={(key, value) => { setValues(previous => ({ ...previous, [key]: value })); setReviewed(false) }}
-          sectionExtra={title => title === 'Identity document' && <div className="sm:col-span-2 space-y-4">
-            <DocumentFileField file={file} issue={details.find(detail => detail.field === 'document')?.issue}
-              onFile={chooseFile} />
-            {file && <ChosenDocumentPreview file={file} />}
+          sectionExtra={title => title === 'Identity document' && <div className={`sm:col-span-2 grid gap-4 ${isNric ? 'sm:grid-cols-2' : ''}`}>
+            <div className="space-y-4">
+              <DocumentFileField file={file} label={isNric ? 'Front of NRIC *' : 'Document file *'} issue={details.find(detail => detail.field === 'document')?.issue}
+                onFile={chooseFile} />
+              {file && <ChosenDocumentPreview file={file} title={isNric ? 'Front of NRIC' : 'Passport'} />}
+            </div>
+            {isNric && <div className="space-y-4">
+              <DocumentFileField file={backFile} label="Back of NRIC (optional)" onFile={chooseBackFile} />
+              {backFile && <ChosenDocumentPreview file={backFile} title="Back of NRIC" />}
+              <p className="text-xs text-fg-dim">Shown here to check the address. It isn’t saved with the client.{backFile && <> <button type="button" className="text-signal hover:underline cursor-pointer" onClick={() => chooseBackFile(null)}>Remove</button></>}</p>
+            </div>}
           </div>} />
         <label className="flex gap-3 items-start text-sm"><Checkbox required checked={reviewed} onChange={event => setReviewed(event.target.checked)} />I have reviewed the client details against the identity document and confirm they are correct. This will mark the client as Verified.</label>
       </fieldset>

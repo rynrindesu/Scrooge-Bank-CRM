@@ -3,7 +3,7 @@
 Each card is a different made-up person with its own identity number, so the same
 local database can onboard all of them without deleting clients in between.
 
-  fixtures/test-ids/ic/           10 NRICs that should extract cleanly (ExtractionReady)
+  fixtures/test-ids/ic/           11 NRICs that should extract cleanly (ExtractionReady)
   fixtures/test-ids/ic-back/      the back (address side) of each of those NRICs
   fixtures/test-ids/passport/     10 passports that should extract cleanly
   fixtures/test-ids/fail/ic/      NRICs that should go to Manual Review or be rejected on confirm
@@ -43,6 +43,7 @@ NRICS = [
     ("TAN JUN HAO", "M", "2000-04-27", "SINGAPORE"),
     ("KAVITHA D/O RAMASAMY", "F", "1983-08-16", "SINGAPORE"),
     ("NGUYEN VAN MINH", "M", "1998-02-11", "VIETNAM"),
+    ("CHARLIE KIRK", "M", "1992-06-21", "SINGAPORE"),
 ]
 
 # Back of each NRIC above, in the same order: made-up address lines, postal code, date of issue.
@@ -58,6 +59,7 @@ NRIC_BACKS = [
     (["BLK 88 FICTION WALK", "#09-14"], "820088", "2016-04-28"),
     (["BLK 333 SAMPLE RISE", "#05-56"], "680333", "2001-12-12"),
     (["9 PROTOTYPE PARK VIEW", "UNIT 12"], "598009", "2014-07-23"),
+    (["BLK 77 SAMPLE CLOSE", "#06-19"], "530077", "2010-10-05"),
 ]
 
 # ICAO code, state name, nationality word, surname, given names, sex, date of birth, expiry.
