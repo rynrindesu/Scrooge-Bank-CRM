@@ -3,7 +3,7 @@
 /**
  * Turns one client's pooled transaction signals into the churn model's features (IDT-73).
  *
- *   featuresFromSignals(signal, complaintCount, asOf)
+ *   featuresFromSignals(signal, complaintCount, asOf, newestAccountOpenedAt?)
  *     -> { days_since_last_txn, txn_frequency_trend, net_flow_trend, failed_txn_rate,
  *          complaint_count_90d }
  *
@@ -11,7 +11,8 @@
  * either. The signals are aggregates from transaction-service ("recent" = the last WINDOW_DAYS,
  * "previous" = the WINDOW_DAYS before), so scoring never sees a raw transaction:
  *
- *   days since last transaction  asOf - lastTransactionDate, in days, capped at 90 (90 if none)
+ *   days since last transaction  asOf - lastTransactionDate, in days, capped at 90. With no
+ *                                transaction ever: since the newest account opened, or 90 if unknown
  *   frequency trend              recentCount / (previousCount + 1)
  *   balance trend                recentNetFlow / (|previousNetFlow| + 1), capped at +/-3
  *   failure rate                 recentFailedCount / recentCount (0 if no recent transactions)
@@ -29,6 +30,9 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAYS = 90; // the model's window: anything older is "no recent transactions"
 const NET_FLOW_CAP = 3;
+// A client who has never transacted is not churning while their newest account is this new.
+const NEW_ACCOUNT_GRACE_DAYS = 30;
+const NEW_ACCOUNT_REASON = "new account with no transactions yet";
 
 function clamp(value, limit) {
     return Math.max(-limit, Math.min(limit, value));
@@ -39,15 +43,17 @@ function clamp(value, limit) {
  *           recentNetFlow: number, previousNetFlow: number, recentFailedCount: number }} signal
  * @param {number} complaintCount  complaint interactions in the last 90 days
  * @param {number|Date|string} asOf  when the run started; days are counted back from here
+ * @param {string|null} [newestAccountOpenedAt]  used only when the client has never transacted
  */
-function featuresFromSignals(signal, complaintCount, asOf) {
+function featuresFromSignals(signal, complaintCount, asOf, newestAccountOpenedAt = null) {
     if (!Number.isInteger(complaintCount) || complaintCount < 0) {
         throw new TypeError(`complaintCount must be a whole number, 0 or more, got ${JSON.stringify(complaintCount)}`);
     }
     const asOfMs = asOf instanceof Date ? asOf.getTime() : typeof asOf === "number" ? asOf : Date.parse(asOf);
     if (!Number.isFinite(asOfMs)) throw new TypeError("asOf must be a valid time");
 
-    const last = signal.lastTransactionDate === null ? null : Date.parse(signal.lastTransactionDate);
+    const since = signal.lastTransactionDate ?? newestAccountOpenedAt;
+    const last = since === null ? null : Date.parse(since);
     const days = last === null ? MAX_DAYS : Math.min(Math.max((asOfMs - last) / DAY_MS, 0), MAX_DAYS);
 
     return {
@@ -60,4 +66,13 @@ function featuresFromSignals(signal, complaintCount, asOf) {
     };
 }
 
-module.exports = { featuresFromSignals, MAX_DAYS, NET_FLOW_CAP };
+/**
+ * True while a client has never transacted and their newest active account is under
+ * NEW_ACCOUNT_GRACE_DAYS old. No opening date means no grace period.
+ */
+function inNewAccountGrace(signal, newestAccountOpenedAt, asOfMs) {
+    if (signal.lastTransactionDate !== null || !newestAccountOpenedAt) return false;
+    return asOfMs - Date.parse(newestAccountOpenedAt) < NEW_ACCOUNT_GRACE_DAYS * DAY_MS;
+}
+
+module.exports = { featuresFromSignals, inNewAccountGrace, MAX_DAYS, NET_FLOW_CAP, NEW_ACCOUNT_GRACE_DAYS, NEW_ACCOUNT_REASON };

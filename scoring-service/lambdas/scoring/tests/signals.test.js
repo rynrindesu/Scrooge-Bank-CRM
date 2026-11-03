@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createAccountsSource, parseActiveAccountsPage, DEFAULT_STUB_AGENT_ID } = require("../src/signals/accounts");
 const { createTransactionSignalsSource, parseSignalsResponse, WINDOW_DAYS, BATCH_SIZE } = require("../src/signals/transactions");
-const { featuresFromSignals } = require("../src/signals/derive");
+const { featuresFromSignals, inNewAccountGrace, NEW_ACCOUNT_GRACE_DAYS, NEW_ACCOUNT_REASON } = require("../src/signals/derive");
 const { gatherPage, singaporeDate } = require("../src/signals");
 const { computeFeatures } = require("../src/model/features");
 const { scoreClient } = require("../src/model/score");
@@ -61,6 +61,28 @@ test("accounts api: GET /api/clients/active-accounts with page, pageSize and an 
 test("accounts api: an empty accountIds list is kept (the client is Unscored)", () => {
     const page = parseActiveAccountsPage({ items: [{ clientId: C1, assignedAgentId: AGENT, accountIds: [] }], totalItems: 1 });
     assert.deepEqual(page.items[0].accountIds, []);
+});
+
+test("accounts api: the newest account's opening date is passed on, and may be absent or null", () => {
+    const openedAt = "2026-10-20T01:02:03.000Z";
+    const { items } = parseActiveAccountsPage({
+        items: [
+            { clientId: C1, assignedAgentId: AGENT, accountIds: [A1], newestAccountOpenedAt: openedAt },
+            { clientId: C2, assignedAgentId: AGENT, accountIds: [], newestAccountOpenedAt: null },
+            { clientId: C3, assignedAgentId: AGENT, accountIds: [A2] },
+        ],
+        totalItems: 3,
+    });
+    assert.equal(items[0].newestAccountOpenedAt, openedAt);
+    assert.equal("newestAccountOpenedAt" in items[1], false);
+    assert.equal("newestAccountOpenedAt" in items[2], false, "a client-service without the field still works");
+});
+
+test("accounts api: an opening date that is not a timestamp is rejected", () => {
+    for (const newestAccountOpenedAt of ["yesterday", 1730000000, {}]) {
+        const body = { items: [{ clientId: C1, assignedAgentId: AGENT, accountIds: [A1], newestAccountOpenedAt }], totalItems: 1 };
+        assert.throws(() => parseActiveAccountsPage(body), isKind("accounts", "invalid_response"));
+    }
 });
 
 test("accounts api: malformed pages, bad requests, outages and missing settings each fail clearly", async () => {
@@ -195,6 +217,31 @@ test("features: the same keys computeFeatures() returns, so scoreClient() scores
     assert.match(scoreClient(fromSignals).riskLevel, /^(Low|Med|High)$/);
 });
 
+test("grace period: only a client who has never transacted, on a newest account under 30 days old", () => {
+    const never = { lastTransactionDate: null };
+    const ago = (days) => new Date(NOW - days * DAY).toISOString();
+    assert.equal(NEW_ACCOUNT_GRACE_DAYS, 30);
+
+    assert.equal(inNewAccountGrace(never, ago(0), NOW), true, "opened today");
+    assert.equal(inNewAccountGrace(never, new Date(NOW - 30 * DAY + 1).toISOString(), NOW), true, "just under 30 days");
+    assert.equal(inNewAccountGrace(never, ago(30), NOW), false, "exactly 30 days is scored");
+    assert.equal(inNewAccountGrace(never, ago(200), NOW), false, "an old account that was never used is scored");
+    assert.equal(inNewAccountGrace(never, null, NOW), false, "no opening date, no grace period");
+    assert.equal(inNewAccountGrace(never, undefined, NOW), false);
+    assert.equal(inNewAccountGrace({ lastTransactionDate: ago(1) }, ago(1), NOW), false, "a new account with activity is scored");
+    assert.equal(inNewAccountGrace({ lastTransactionDate: ago(89) }, ago(1), NOW), false, "a known client who opened another account is scored");
+});
+
+test("features: with no transaction ever, inactivity counts from the opening date, capped at 90", () => {
+    const never = { lastTransactionDate: null, recentCount: 0, previousCount: 0, recentNetFlow: 0, previousNetFlow: 0, recentFailedCount: 0 };
+    const ago = (days) => new Date(NOW - days * DAY).toISOString();
+    assert.equal(featuresFromSignals(never, 0, NOW, ago(40)).days_since_last_txn, 40);
+    assert.equal(featuresFromSignals(never, 0, NOW, ago(400)).days_since_last_txn, 90);
+    assert.equal(featuresFromSignals(never, 0, NOW).days_since_last_txn, 90, "no opening date");
+    const active = { ...never, lastTransactionDate: ago(5) };
+    assert.equal(featuresFromSignals(active, 0, NOW, ago(1)).days_since_last_txn, 5, "a real transaction always wins");
+});
+
 // ---------- one page ----------
 
 function sources({ items, signals = {}, complaints = {} }) {
@@ -233,6 +280,33 @@ test("page: clients without active accounts are Unscored and never sent to the o
     assert.equal(clients[0].features.complaint_count_90d, 3);
     assert.deepEqual(clients[1], { clientId: C2, assignedAgentId: AGENT, accountIds: [], basedOnAccountCount: 0, signal: null, complaintCount: null, features: null });
     assert.equal(scoreClient(clients[1].features).riskLevel, "Unscored");
+});
+
+test("page: a new client is Unscored with nothing pooled; other clients are scored as before", async () => {
+    const never = { lastTransactionDate: null, recentCount: 0, previousCount: 0, recentNetFlow: 0, previousNetFlow: 0, recentFailedCount: 0 };
+    const ago = (days) => new Date(NOW - days * DAY).toISOString();
+    const C4 = "44444444-4444-4444-8444-444444444444";
+    const src = sources({
+        items: [
+            { clientId: C1, assignedAgentId: AGENT, accountIds: [A1], newestAccountOpenedAt: ago(2) },
+            { clientId: C2, assignedAgentId: AGENT, accountIds: [A2], newestAccountOpenedAt: ago(40) },
+            { clientId: C3, assignedAgentId: AGENT, accountIds: [A3], newestAccountOpenedAt: ago(2) },
+            { clientId: C4, assignedAgentId: AGENT, accountIds: ["aaaaaaaa-0000-4000-8000-000000000004"] },
+        ],
+        signals: { [C1]: never, [C2]: never, [C3]: { ...never, lastTransactionDate: ago(1), recentCount: 1 }, [C4]: never },
+    });
+    const { clients } = await gatherPage({ page: 1, pageSize: 100, asOf: new Date(NOW).toISOString() }, src);
+
+    assert.equal(clients[0].features, null);
+    assert.equal(clients[0].basedOnAccountCount, 0, "the database requires 0 for Unscored");
+    assert.equal(clients[0].unscoredReason, NEW_ACCOUNT_REASON);
+    assert.equal(scoreClient(clients[0].features).riskLevel, "Unscored");
+
+    assert.equal(clients[1].features.days_since_last_txn, 40, "past the grace period, scored from the opening date");
+    assert.equal(clients[1].basedOnAccountCount, 1);
+    assert.equal(clients[2].features.days_since_last_txn, 1, "has a transaction, so scored");
+    assert.equal(clients[3].features.days_since_last_txn, 90, "no opening date: as before");
+    for (const c of clients.slice(1)) assert.equal(c.unscoredReason, undefined);
 });
 
 test("page: a page of Unscored clients makes no signal or complaint calls", async () => {

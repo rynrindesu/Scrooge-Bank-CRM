@@ -14,7 +14,9 @@
  * 3. featuresFromSignals() for each of them.
  *
  * A client with no active accounts gets signal, complaintCount and features null, and is scored
- * Unscored; the other services are not asked about it. Scoring never reads another schema:
+ * Unscored; the other services are not asked about it. So is a client in the new-account grace
+ * period (derive.js): no transactions ever and a newest account under 30 days old. Nothing was
+ * pooled for that client, so its basedOnAccountCount is 0. Scoring never reads another schema:
  * everything comes from these three APIs.
  *
  * sources: { getActiveAccounts, getTransactionSignals, getComplaintCounts }; createSources()
@@ -23,7 +25,7 @@
 
 const { createAccountsSource } = require("./accounts");
 const { createTransactionSignalsSource } = require("./transactions");
-const { featuresFromSignals } = require("./derive");
+const { featuresFromSignals, inNewAccountGrace, NEW_ACCOUNT_REASON } = require("./derive");
 const { createComplaintSource } = require("../complaints");
 const { TIME_ZONE } = require("../model/features");
 
@@ -54,7 +56,11 @@ async function gatherPage({ page, pageSize, clientId, asOf }, { getActiveAccount
         if (c.accountIds.length === 0) return { ...base, signal: null, complaintCount: null, features: null };
         const signal = signals.get(c.clientId);
         const complaintCount = complaints[c.clientId] ?? 0;
-        return { ...base, signal, complaintCount, features: featuresFromSignals(signal, complaintCount, asOfMs) };
+        const openedAt = c.newestAccountOpenedAt ?? null;
+        if (inNewAccountGrace(signal, openedAt, asOfMs)) {
+            return { ...base, basedOnAccountCount: 0, signal, complaintCount, features: null, unscoredReason: NEW_ACCOUNT_REASON };
+        }
+        return { ...base, signal, complaintCount, features: featuresFromSignals(signal, complaintCount, asOfMs, openedAt) };
     });
     return { totalItems, clients };
 }

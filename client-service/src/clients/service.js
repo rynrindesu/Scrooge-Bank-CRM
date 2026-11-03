@@ -275,6 +275,8 @@ function createClients(
 
     // Feature 4: the scoring Lambda's page of Active clients, each with its assigned Agent and the
     // IDs of its Active accounts. accountIds [] means no active accounts (scored as Unscored).
+    // newestAccountOpenedAt (null without an Active account) lets scoring tell a brand-new client
+    // apart from an inactive one.
     // Oldest first, so clients created during a run land on later pages, not between them.
     async function listActiveAccounts({ actorId, clientId, page, pageSize }) {
         return db.withTransaction(async (tx) => {
@@ -286,7 +288,8 @@ function createClients(
                 `SELECT c.client_id AS "clientId",
                 c.assigned_agent_id AS "assignedAgentId",
                 COALESCE(array_agg(a.account_id::text ORDER BY a.account_id)
-                    FILTER (WHERE a.account_id IS NOT NULL), '{}'::text[]) AS "accountIds"
+                    FILTER (WHERE a.account_id IS NOT NULL), '{}'::text[]) AS "accountIds",
+                MAX(a.opened_at) AS "newestAccountOpenedAt"
          FROM clients.client c
          LEFT JOIN clients.account a ON a.client_id = c.client_id AND a.status = 'Active'
          WHERE ${filter}

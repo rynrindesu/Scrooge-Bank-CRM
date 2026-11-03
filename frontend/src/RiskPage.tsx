@@ -140,14 +140,15 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
                 </Badge></div>
                 <div className="mt-3 h-1 bg-line-soft"><div className={`h-full ${score?.riskLevel === 'High' ? 'bg-danger' : score?.riskLevel === 'Med' ? 'bg-amber' : 'bg-signal'}`} style={{ width: `${(score?.riskScore ?? 0) * 100}%` }} /></div>
                 <div className="mt-2 text-[10px] text-fg-faint">{score
-                  ? `Based on ${score.basedOnAccountCount} active account${score.basedOnAccountCount === 1 ? '' : 's'}`
+                  ? score.riskLevel === 'Unscored' ? 'Not scored yet'
+                    : `Based on ${score.basedOnAccountCount} active account${score.basedOnAccountCount === 1 ? '' : 's'}`
                   : 'No saved calculation available.'}</div>
               </div>
               <div className="border border-line-soft bg-panel-2 p-4">
                 <div className="mb-2 font-mono text-[10px] uppercase text-fg-faint">Reasons (LLM-Generated)</div>
                 {high && score.reasons.length ? <ul className="space-y-1.5">{score.reasons.map((reason, i) => <li key={i} className="text-[13px]">▸ {reason}</li>)}</ul>
                   : <p className="text-[12px] text-fg-dim">{!score ? 'Waiting for the first saved score.'
-                    : score.riskLevel === 'Unscored' ? 'Client has no active accounts.' : high ? 'No saved reasoning available.' : '—'}</p>}
+                    : score.riskLevel === 'Unscored' ? 'No active accounts, or a new account with no transactions yet.' : high ? 'No saved reasoning available.' : '—'}</p>}
               </div>
               <div className="border border-line-soft bg-panel-2 p-4">
                 <div className="mb-2 font-mono text-[10px] uppercase text-fg-faint">Suggested Actions · Advisory</div>

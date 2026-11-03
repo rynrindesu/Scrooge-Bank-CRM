@@ -411,7 +411,7 @@ function AgentOverview({ agent, onBack, backLabel = 'All Agents', onViewAllRisk,
                       <div className="min-w-0">
                         <div className="text-[13px] text-fg">{client.firstName} {client.lastName} <span className="font-mono text-[11px] text-fg-faint">· {client.id}</span></div>
                         <div className="font-mono text-[10px] text-fg-faint mt-0.5 line-clamp-1">
-                          {basedOnText(risk.basedOnAccountCount)}{risk.riskLevel === 'Unscored' ? ' — not scored' : risk.reasons[0] ? ` · ${risk.reasons[0]}` : ''}
+                          {risk.riskLevel === 'Unscored' ? 'Not scored yet' : `${basedOnText(risk.basedOnAccountCount)}${risk.reasons[0] ? ` · ${risk.reasons[0]}` : ''}`}
                         </div>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">

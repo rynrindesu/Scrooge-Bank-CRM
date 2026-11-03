@@ -20,6 +20,7 @@ Two parts, one schema (`scoring`):
 - **Score fields:**
   - `clientId`, `assignedAgentId`, `riskLevel` (`Low`, `Med`, `High`, `Unscored`)
   - `riskScore`: the probability, 0 to 1. `null` when the client is Unscored.
+  - Unscored means no active accounts, or a new client: no transactions ever and a newest active account under 30 days old. `basedOnAccountCount` is 0 either way, because nothing was pooled.
   - `basedOnAccountCount`, `modelVersion`, `calculatedAt`
   - High only: `reasons`, `suggestedActions` and `reasoning`
 - **Lists:** `?riskLevel=` ignores case. `?page=` and `?pageSize=` (default 20, max 100) return `{ items, page, pageSize, totalItems }`.
