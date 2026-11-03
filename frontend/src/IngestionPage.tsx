@@ -65,27 +65,33 @@ export function IngestionPage() {
     return () => { document.removeEventListener('visibilitychange', update); ingestionRun.setViewing(false) }
   }, [])
 
+  // The latest run is the newest batch overall, so it does not follow the filters. The unfiltered first page already holds it, so
+  // when that page arrives it answers it, and no second request (and no second audited read) is made. Any other view asks once.
+  // `latest` is only ever set from a response that really holds it, so it never shows a batch from another page or filter, and it
+  // keeps its value while the next page loads. `latestFor` is the reload it was last read for.
+  const tableShowsLatest = status === 'all' && from === '' && to === '' && page === 1
+  const latestFor = useRef<number | null>(null)
+
   useEffect(() => {
     const controller = new AbortController()
     setListError('')
     listIngestionBatches({ status: status === 'all' ? undefined : status, from, to, page, pageSize: INGESTION_PAGE_SIZE }, { signal: controller.signal })
-      .then((result: any) => setList(result))
+      .then((result: any) => {
+        setList(result)
+        if (tableShowsLatest) { setLatest(result.items[0] ?? null); latestFor.current = reload }
+      })
       .catch((error: any) => { if (!controller.signal.aborted) { setList(null); setListError(ingestionError(error)) } })
     return () => controller.abort()
   }, [status, from, to, page, reload])
 
-  // The latest run is the newest batch overall, so it does not follow the filters. On the unfiltered first page the table's
-  // first row is that batch, so the table answers it and no second request (and no second audited read) is made.
-  const tableShowsLatest = status === 'all' && from === '' && to === '' && page === 1
   useEffect(() => {
-    if (tableShowsLatest) return
+    if (tableShowsLatest || latestFor.current === reload) return
     const controller = new AbortController()
     listIngestionBatches({ page: 1, pageSize: 1 }, { signal: controller.signal })
-      .then((result: any) => setLatest(result.items[0] ?? null))
+      .then((result: any) => { setLatest(result.items[0] ?? null); latestFor.current = reload })
       .catch(() => { if (!controller.signal.aborted) setLatest(null) })
     return () => controller.abort()
   }, [reload, tableShowsLatest])
-  const latestRun = tableShowsLatest ? (list?.items[0] ?? null) : latest
 
   useEffect(() => {
     setDetail(null)
@@ -147,7 +153,7 @@ export function IngestionPage() {
           </div>
         )}
         <div className="px-5 py-2">
-          <KeyVal k="Latest Run" v={latestRun ? <span className="flex items-center gap-2"><Badge tone={ingestionTone(latestRun.status)}>{latestRun.status}</Badge><span className="text-fg-dim">{fmtTime(latestRun.completedAt)}</span></span> : '—'} />
+          <KeyVal k="Latest Run" v={latest ? <span className="flex items-center gap-2"><Badge tone={ingestionTone(latest.status)}>{latest.status}</Badge><span className="text-fg-dim">{fmtTime(latest.completedAt)}</span></span> : '—'} />
         </div>
       </Panel>
 
@@ -229,14 +235,12 @@ export function IngestionPage() {
               )}
               {selected.rejectionDetails.length > 0 && <div>
                 <h4 className="font-mono text-[11px] uppercase tracking-[0.14em] text-fg-dim mb-2">Rejection Details · {selected.rejectionDetails.length}</h4>
-                {(
-                  <table className="w-full text-[13px]">
-                    <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line"><th className="text-left font-normal px-3 py-2">Row</th><th className="text-left font-normal px-3 py-2">Transaction ID</th><th className="text-left font-normal px-3 py-2">Account</th><th className="text-left font-normal px-3 py-2">Reason</th></tr></thead>
-                    <tbody>{rejections.rows.map((r: any, i: number) => (
-                      <tr key={rejections.start + i} className="border-b border-line-soft"><td className="px-3 py-1.5 font-mono text-fg-dim">{r.row ?? '—'}</td><td className="px-3 py-1.5 font-mono text-fg-dim">{r.transactionId ?? '—'}</td><td className="px-3 py-1.5 font-mono text-fg-dim">{r.accountId ?? '—'}</td><td className="px-3 py-1.5 text-danger">{r.reason}</td></tr>
-                    ))}</tbody>
-                  </table>
-                )}
+                <table className="w-full text-[13px]">
+                  <thead><tr className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-faint border-b border-line"><th className="text-left font-normal px-3 py-2">Row</th><th className="text-left font-normal px-3 py-2">Transaction ID</th><th className="text-left font-normal px-3 py-2">Account</th><th className="text-left font-normal px-3 py-2">Reason</th></tr></thead>
+                  <tbody>{rejections.rows.map((r: any, i: number) => (
+                    <tr key={rejections.start + i} className="border-b border-line-soft"><td className="px-3 py-1.5 font-mono text-fg-dim">{r.row ?? '—'}</td><td className="px-3 py-1.5 font-mono text-fg-dim">{r.transactionId ?? '—'}</td><td className="px-3 py-1.5 font-mono text-fg-dim">{r.accountId ?? '—'}</td><td className="px-3 py-1.5 text-danger">{r.reason}</td></tr>
+                  ))}</tbody>
+                </table>
                 {rejections.total > REJECTIONS_PER_PAGE && (
                   <div className="flex items-center justify-between border-t border-line-soft px-3 py-2">
                     <span className="font-mono text-[10px] text-fg-faint">Showing {rejections.start + 1}–{rejections.start + rejections.rows.length} of {rejections.total} · Page {rejections.page} of {rejections.pages}</span>

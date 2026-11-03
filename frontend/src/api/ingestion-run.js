@@ -3,12 +3,13 @@
 // once in App.tsx shows it on every page, and the window shows the same state when it is open.
 //
 // A run is only "queued" when the request is answered, so this checks the run status every few seconds for the batches the run
-// saves (a lighter check than the history, and not an audited read, because the run itself was audited when it was requested). A run that finds nothing new saves no batch, so waiting ends after a fixed time. No React in here, so it can be tested
-// with a fake clock and a fake history.
+// saves. That check is lighter than the history list and is not an audited read, because the run itself was audited when it was
+// requested. A run that finds nothing new saves no batch, so waiting ends after a fixed time. No React in here, so it can be
+// tested with a fake clock and a fake run status.
 import { listRunBatches } from './ingestion.js';
 import { batchesSince, summariseRun, CLOCK_TOLERANCE_MS } from './ingestion-view.js';
 
-export const POLL_MS = 3000; // the history is checked this often
+export const POLL_MS = 3000; // the run status is checked this often
 export const WATCH_MS = 90000; // and for at most this long
 export const SETTLE_POLLS = 2; // once batches have appeared, the run is finished when they stop changing for this many checks
 
@@ -89,7 +90,7 @@ export function createRunWatcher({
                     // A failed check is not the end of the run: try again at the next tick, until the waiting time is over.
                     if (!signal.aborted && now() - startedWatching >= watchMs) {
                         stopTimer();
-                        publish({ phase: 'done', text: 'Could not read the history to find the result. Open Ingestion Runs and refresh to check.', tone: 'danger' });
+                        publish({ phase: 'done', text: 'Could not check whether the run finished. The Ingestion Runs history shows any batches it saved.', tone: 'danger' });
                     }
                 } finally {
                     busy = false;
@@ -126,14 +127,16 @@ export function createRunWatcher({
  * - A run starting, or going back to idle (a new run clears the old one first, or the result is dismissed), shows nothing new:
  *   no batch has been saved yet.
  * - New batches are a change, and so is the end of a run that saved some.
- * @param {{ batches: number, phase: string }} run  the run as the window opens
- * @returns {(run: { batches: number, phase: string }) => boolean}  call it with the run each time it may have changed
+ * - So is the end of a run whose checks all failed (a "danger" result with no batches): the history may still hold what the run
+ *   saved, and the result message points there.
+ * @param {{ batches: number, phase: string, tone?: string }} run  the run as the window opens
+ * @returns {(run: { batches: number, phase: string, tone?: string }) => boolean}  call it with the run each time it may have changed
  */
 export function createRunReloadGate(run) {
     let last = { batches: run.batches, phase: run.phase };
     return (next) => {
         const newBatches = next.batches !== last.batches && next.batches > 0;
-        const ended = next.phase !== last.phase && next.phase === 'done' && next.batches > 0;
+        const ended = next.phase !== last.phase && next.phase === 'done' && (next.batches > 0 || next.tone === 'danger');
         last = { batches: next.batches, phase: next.phase };
         return newBatches || ended;
     };

@@ -102,7 +102,21 @@ test('a failed check does not end the run, but when the time is up the Admin is 
     for (let i = 0; i < 30; i += 1) await tick();
     assert.equal(watcher.getSnapshot().phase, 'done');
     assert.equal(watcher.getSnapshot().tone, 'danger');
-    assert.match(watcher.getSnapshot().text, /Could not read the history/);
+    assert.match(watcher.getSnapshot().text, /Could not check whether the run finished/);
+    assert.doesNotMatch(watcher.getSnapshot().text, /refresh/i, 'the window has no refresh button, so it is not mentioned');
+});
+
+test('a run whose checks all fail still reloads the table once at the end, so the history is as current as it can be', async () => {
+    const { watcher, tick, calls } = setup({ watchMs: 9000 });
+    const open = visit(watcher);
+    calls.fail = true;
+    watcher.start();
+    assert.equal(open.look(), false, 'starting reloads nothing');
+    for (let i = 0; i < 4; i += 1) await tick();
+    assert.equal(watcher.getSnapshot().phase, 'done');
+    assert.equal(watcher.getSnapshot().tone, 'danger');
+    assert.equal(open.look(), true, 'the run ended without a result');
+    assert.equal(open.look(), false);
 });
 
 test('listeners are told only when something changed, and the snapshot is the same object until then', async () => {
