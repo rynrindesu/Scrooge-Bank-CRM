@@ -4,6 +4,9 @@ phases:
   install:
     commands:
       - npm ci
+  pre_build:
+    commands:
+      - curl -fsSo certs/global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
   build:
     commands:
       - docker build -f interaction-service/Dockerfile -t ${ECR_REPOSITORY_URI}:${CODEBUILD_RESOLVED_SOURCE_VERSION} .
