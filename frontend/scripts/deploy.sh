@@ -30,8 +30,8 @@ if [[ -z "${DIST_ID}" || "${DIST_ID}" == "None" ]]; then
   exit 1
 fi
 
+# Old assets are deleted last, so a page already open never asks for a file that has gone.
 aws s3 sync "${FRONTEND_DIR}/dist/" "s3://${BUCKET}/" \
-  --delete \
   --exclude index.html \
   --cache-control "public,max-age=31536000,immutable"
 aws s3 cp "${FRONTEND_DIR}/dist/index.html" "s3://${BUCKET}/index.html" \
@@ -40,5 +40,6 @@ export MSYS_NO_PATHCONV=1
 aws cloudfront create-invalidation \
   --distribution-id "${DIST_ID}" \
   --paths "/index.html"
+aws s3 sync "${FRONTEND_DIR}/dist/" "s3://${BUCKET}/" --delete --exclude index.html
 
 echo "Deployed ${FRONTEND_DIR} to s3://${BUCKET} via CloudFront ${DIST_ID}."
