@@ -207,6 +207,35 @@ npm run env:up     # start Aurora, then redeploy crm-compute and all six service
 - **AWS restarts a stopped Aurora cluster after 7 days,** so run `env:down` again if a gap lasts longer.
 - **Still billing while down:** the NAT gateways, plus a little for Aurora storage.
 
+**If changes were merged while paused,** `env:up` deploys the services itself, from the commit you're on, so update first. Pipelines don't catch up on their own.
+
+```sh
+git switch main
+git pull
+npm run env:up
+```
+
+| Component | While paused | After `env:up` |
+|---|---|---|
+| Six services | The pipeline fails at its stack check, as expected, and doesn't retry | Up to date, because `env:up` builds them from your commit |
+| Four Lambdas | The pipeline still deploys, because it doesn't need compute | Already up to date |
+| Frontend | The pipeline still deploys, so the site updates, but it can't reach the API | Already up to date |
+
+Afterwards, check the CodePipeline console. Failed service pipelines from the pause are expected, but a failed Lambda or frontend pipeline is a real failure. To retry one, use **Release change**. Once the system is back up, pushes to `main` deploy automatically again.
+
+**If a merged change added a migration,** apply it before deploying the code that needs it. `env:up` doesn't apply migrations, so start Aurora first:
+
+```sh
+aws rds start-db-cluster --db-cluster-identifier crm-aurora --region ap-southeast-1
+aws rds wait db-cluster-available --db-cluster-identifier crm-aurora --region ap-southeast-1
+# apply the new migration, then:
+npm run env:up
+```
+
+A Lambda that needs the new table may already have deployed during the pause, and it will fail if it runs before the migration is applied.
+
+**If a merged change edited a shared stack's template,** `env:up` deploys the current `compute.yaml`, but the others, such as `frontend.yaml`, need a manual deploy.
+
 ### Tearing it down
 
 `npm run env:down` stops most of the hourly cost. To remove everything at the end of the project, also start Aurora if it's stopped, then delete the remaining stacks. Stacks with data, such as `crm-database`, keep some resources on purpose, so check for leftover databases, snapshots, buckets and KMS keys, and for the NAT gateways, which bill all the time.
