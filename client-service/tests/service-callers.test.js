@@ -2,12 +2,13 @@
 process.env.COGNITO_SERVICE_CLIENT_IDS = 'test-internal';
 process.env.DB_SCHEMA = 'clients';
 /**
- * An internal service (a service token) may read a client's profile, and nothing else:
+ * An internal service (a service token) may read a client's profile and accounts, and nothing else:
  *   - the transaction-service access check calls GET /api/clients/:clientId to learn which Agent the client is assigned to
  *   - a service has no assigned Agent to check, so it reads any client, like an Admin
  *   - its read is audited under its own client id
- *   - every other route, and every other method on that path, still refuses a service token
- *     before any data is touched, including the accounts read that the interaction-service snapshot will need
+ *   - the same goes for GET /api/clients/:clientId/accounts, which the interaction-service snapshot reads
+ *   - every other route, and every other method on those paths, still refuses a service token
+ *     before any data is touched
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -37,6 +38,23 @@ test('a service reads any client\'s profile, including the assigned Agent, audit
   assert.equal(state.audits.length, 1, 'an unknown client leaves no audit entry');
 });
 
+test('a service reads any client\'s accounts without an assigned Agent, audited under its client id', async t => {
+  const other = storedClient({ assignedAgentId: AGENT_B });
+  const state = fakeDb((sql, params) => {
+    assert.doesNotMatch(sql, /assigned_agent_id/, 'a service has no Agent to filter by');
+    if (sql.includes('FROM clients.client')) return params[0] === other.clientId ? { rows: [{ client_id: other.clientId }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    return { rows: [] };
+  });
+  const call = await serve(t, createApp({ ...auth, db: state.db }));
+
+  const result = await call(`/api/clients/${other.clientId}/accounts`, 'service');
+  assert.equal(result.status, 200);
+  assert.deepEqual(state.audits.map(a => [a.crudAction, a.entityId, a.agentId]), [['Read', other.clientId, SERVICE_ID]]);
+
+  assert.equal((await call(`/api/clients/${randomUUID()}/accounts`, 'service')).status, 404);
+  assert.equal(state.audits.length, 1, 'an unknown client leaves no audit entry');
+});
+
 test('a malformed client id is 400 for a service, before the database is touched', async t => {
   let accesses = 0;
   const unexpected = async () => { accesses++; throw new Error('Unexpected database access'); };
@@ -45,14 +63,13 @@ test('a malformed client id is 400 for a service, before the database is touched
   assert.equal(accesses, 0);
 });
 
-test('a service is refused everywhere else: other routes (including the accounts read), other methods on the same path, with no data touched', async t => {
+test('a service is refused everywhere else: other routes, other methods on the same path, with no data touched', async t => {
   let accesses = 0;
   const unexpected = async () => { accesses++; throw new Error('Unexpected database access'); };
   const call = await serve(t, createApp({ ...auth, db: { query: unexpected, withTransaction: unexpected } }));
   const id = randomUUID();
   const json = { body: '{}', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() } };
   const refused = [
-    [`/api/clients/${id}/accounts`, 'GET'],
     ['/api/clients', 'GET'],
     [`/api/clients/${id}`, 'PUT'],
     [`/api/clients/${id}/deactivate`, 'PUT'],
