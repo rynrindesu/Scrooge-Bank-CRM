@@ -203,3 +203,99 @@ test('a rejected password policy leaves the session available for correction', a
     assert.deepEqual(await api.me(), user);
     assert.equal(storage.size, 0);
 });
+
+test('concurrent profile loads share one request, while a later visit reads again', async () => {
+    callbackState(); await api.finishLogin(); calls = [];
+    let finish;
+    globalThis.fetch = (url, options) => {
+        calls.push({ url, ...options });
+        return new Promise(resolve => { finish = resolve; });
+    };
+    const first = api.me(), repeatedEffect = api.me();
+    assert.equal(first, repeatedEffect);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].headers.Authorization, 'Bearer access-test');
+    finish({ ok: true, json: async () => user });
+    assert.deepEqual(await first, user);
+    const nextVisit = api.me();
+    assert.notEqual(nextVisit, first);
+    assert.equal(calls.length, 2);
+    finish({ ok: true, json: async () => ({ ...user, firstName: 'Fresh' }) });
+    assert.equal((await nextVisit).firstName, 'Fresh');
+});
+
+test('directory reads share only identical in-flight queries and never completed results', async () => {
+    const finishes = new Map();
+    globalThis.fetch = (url, options) => {
+        calls.push({ url, ...options });
+        return new Promise(resolve => { finishes.set(url, resolve); });
+    };
+    const agents = api.listUsers('role=Agent&pageSize=100');
+    assert.equal(api.listUsers('role=Agent&pageSize=100'), agents);
+    const admins = api.listUsers('role=Admin&pageSize=100');
+    const pageTwo = api.listUsers('role=Agent&pageSize=100&page=2');
+    assert.equal(calls.length, 3);
+    for (const [url, finish] of finishes) finish({ ok: true, json: async () => ({ url, items: [] }) });
+    assert.deepEqual((await Promise.all([agents, admins, pageTwo])).map(result => result.url), calls.map(call => call.url));
+    const nextVisit = api.listUsers('role=Agent&pageSize=100');
+    assert.equal(calls.length, 4);
+    finishes.get('/api/users?role=Agent&pageSize=100')({ ok: true, json: async () => ({ items: [] }) });
+    await nextVisit;
+});
+
+test('a failed shared read reaches both consumers and a retry sends a new request', async () => {
+    let finish;
+    globalThis.fetch = (url, options) => {
+        calls.push({ url, ...options });
+        return new Promise(resolve => { finish = resolve; });
+    };
+    const first = api.me(), second = api.me();
+    const failed = Promise.allSettled([first, second]);
+    finish({ ok: false, status: 503, json: async () => ({ error: { message: 'Unavailable' } }) });
+    assert.ok((await failed).every(result => result.status === 'rejected' && result.reason.status === 503));
+    assert.equal(calls.length, 1);
+    const retry = api.me();
+    assert.equal(calls.length, 2);
+    finish({ ok: true, json: async () => user });
+    assert.deepEqual(await retry, user);
+});
+
+test('a session change discards old reads without letting their cleanup remove the new session request', async () => {
+    callbackState(); await api.finishLogin(); calls = [];
+    const finishes = [];
+    globalThis.fetch = (url, options) => {
+        calls.push({ url, ...options });
+        return new Promise(resolve => finishes.push(resolve));
+    };
+    const oldRead = api.me();
+    api.clearSession();
+    const newRead = api.me();
+    assert.notEqual(oldRead, newRead);
+    assert.equal(calls.length, 2);
+    const oldRejected = assert.rejects(oldRead, { status: 401 });
+    finishes[0]({ ok: true, json: async () => user });
+    await oldRejected;
+    assert.equal(api.me(), newRead);
+    assert.equal(calls.length, 2);
+    finishes[1]({ ok: true, json: async () => ({ ...user, userId: 'new-user' }) });
+    assert.equal((await newRead).userId, 'new-user');
+});
+
+test('a successful user update prevents new reads sharing an older in-flight response', async () => {
+    const finishes = [];
+    globalThis.fetch = (url, options) => {
+        calls.push({ url, ...options });
+        if (options.method === 'PUT') return Promise.resolve({ ok: true, json: async () => ({ ...user, firstName: 'Updated' }) });
+        return new Promise(resolve => finishes.push(resolve));
+    };
+    const oldRead = api.me();
+    await api.updateMe({ firstName: 'Updated', lastName: 'User' });
+    const freshRead = api.me();
+    assert.notEqual(oldRead, freshRead);
+    assert.equal(calls.length, 3);
+    finishes[0]({ ok: true, json: async () => user });
+    await oldRead;
+    assert.equal(api.me(), freshRead);
+    finishes[1]({ ok: true, json: async () => ({ ...user, firstName: 'Updated' }) });
+    assert.equal((await freshRead).firstName, 'Updated');
+});

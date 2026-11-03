@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from './store';
 import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui';
-import { AUDIT_SERVICES, auditService, listServiceAudit, listAllAudit, anyHasMore } from './api/audit-logs.js';
-import { actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, mergeAuditRows, ingestionTarget, ingestionDetails, transactionReadTarget, onboardingTarget, readDescription } from './api/audit-view.js';
+import { AUDIT_SERVICES, auditService, listServiceAudit, listAllAudit } from './api/audit-logs.js';
+import { AUDIT_PAGE_SIZE, actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, ingestionTarget, ingestionDetails, transactionReadTarget, onboardingTarget, readDescription } from './api/audit-view.js';
 
 const blankFilters = { crudAction: '', agentId: '', entityId: '', attributeName: '', from: '', to: '', includeAuditReads: false, includeListReads: false };
 const ALL = '';
@@ -41,45 +41,45 @@ function AuditDirectory() {
     const [response, setResponse] = useState(null);
     const [error, setError] = useState('');
     const [selected, setSelected] = useState(null);
-    const [loadingMore, setLoadingMore] = useState(false);
-    // All services page with "Load more", so their page counters live in the response.
-    const requestKey = `${service}:${auditQuery(filters, service === ALL ? 1 : page)}:${reload}`;
+    const combinedCache = useRef(null);
+    // Page changes reuse the buffer; filters, service changes and Refresh start fresh.
+    const collectionKey = `${service}:${auditQuery(filters)}:${reload}`;
+    const requestKey = `${collectionKey}:${page}`;
     const data = response?.key === requestKey ? response.data : null;
     const [finishedKey, setFinishedKey] = useState(null);
     const loading = finishedKey !== requestKey;
     useEffect(() => {
-        let cancelled = false;
-        setError(''); setSelected(null); setLoadingMore(false);
+        const controller = new AbortController();
+        const { signal } = controller;
+        setError(''); setSelected(null);
+        const previous = combinedCache.current?.key === collectionKey ? combinedCache.current.data : undefined;
         const load = service === ALL
-            ? listAllAudit(filters).then(state => {
+            ? listAllAudit(filters, page, { previous, signal }).then(state => {
                 const failures = Object.values(state.services).filter(item => item.failed);
                 // Only a total failure fails the page; otherwise the others still show.
-                if (failures.length === AUDIT_SERVICES.length) throw failures[0].error;
+                if (failures.length === AUDIT_SERVICES.length && !state.totalItems) throw failures[0].error;
                 return state;
             })
-            : listServiceAudit(service, filters, page);
-        load.then(data => { if (!cancelled) setResponse({ key: requestKey, data }); })
-            .catch(error => { if (!cancelled) { setResponse(null); setError(errorMessage(error, service || undefined)); } })
-            .finally(() => { if (!cancelled) setFinishedKey(requestKey); });
-        return () => { cancelled = true; };
+            : listServiceAudit(service, filters, page, { signal });
+        load.then(data => {
+            if (signal.aborted) return;
+            if (service === ALL) combinedCache.current = { key: collectionKey, data };
+            setResponse({ key: requestKey, data });
+        })
+            .catch(error => { if (!signal.aborted) { setResponse(null); setError(errorMessage(error, service || undefined)); } })
+            .finally(() => { if (!signal.aborted) setFinishedKey(requestKey); });
+        return () => { controller.abort(); };
     }, [requestKey]); // requestKey covers service, filters, page and reload
     // Changing a filter or the service starts every service again from its first page.
     function restart(nextFilters = filters, nextService = service) {
         setFilters(nextFilters); setService(nextService); setPage(1); setSelected(null);
         setReload(value => value + 1);
     }
-    function loadMore() {
-        const key = requestKey;
-        setLoadingMore(true);
-        listAllAudit(filters, { previous: data })
-            .then(next => setResponse(current => current?.key === key ? { key, data: next } : current))
-            .finally(() => setLoadingMore(false));
-    }
     function change(field, value) { setDraft(previous => ({ ...previous, [field]: value })); }
     const all = service === ALL;
-    const rows = data ? (all ? mergeAuditRows(data) : data.items) : [];
+    const rows = data?.items ?? [];
     const unavailable = all && data ? AUDIT_SERVICES.filter(item => data.services[item.id]?.failed) : [];
-    const matching = all && data ? Object.values(data.services).reduce((sum, item) => sum + (item.failed ? 0 : item.totalItems), 0) : 0;
+    const totalPages = Math.max(1, Math.ceil((data?.totalItems ?? 0) / AUDIT_PAGE_SIZE));
     return <div className="enter space-y-4">
         <p className="text-sm text-fg-dim">Audit records from every service: users, clients, transactions, scoring, interactions and documents. Each service keeps its own audit log; choose one service or view them together. Admins and Root Admins can view all records.</p>
         <Panel title="Audit Trail" right={<Button size="sm" disabled={loading} onClick={() => restart()}>Refresh</Button>}>
@@ -128,14 +128,13 @@ function AuditDirectory() {
                         </tr>)}</tbody>
                     </table>
                 </div>
-                {all ? <div className="p-4 flex items-center justify-between gap-3">
-                    <span className="text-xs text-fg-dim">{rows.length} of {matching} records from all services · newest first</span>
-                    {anyHasMore(data) && <Button size="sm" disabled={loadingMore} onClick={loadMore}>{loadingMore ? 'Loading…' : 'Load more'}</Button>}
-                </div> : <div className="p-4 flex items-center justify-between gap-3">
-                    <span className="text-xs text-fg-dim">Page {data.page} · {data.items.length} of {data.totalItems} records · newest first</span>
-                    <div className="flex gap-2"><Button size="sm" disabled={page === 1} onClick={() => { setSelected(null); setPage(value => value - 1); }}>Previous</Button>
-                        <Button size="sm" disabled={data.page * data.pageSize >= data.totalItems} onClick={() => { setSelected(null); setPage(value => value + 1); }}>Next</Button></div>
-                </div>}
+                <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs text-fg-dim">Page {data.page} of {totalPages} · {AUDIT_PAGE_SIZE} per page · {data.totalItems ? (data.page - 1) * AUDIT_PAGE_SIZE + 1 : 0}–{Math.min(data.page * AUDIT_PAGE_SIZE, data.totalItems)} of {data.totalItems} {unavailable.length ? 'available records (partial results)' : 'records'} · newest first</span>
+                    <nav aria-label="Audit trail pagination" className="flex gap-2">
+                        <Button size="sm" disabled={data.page <= 1} onClick={() => { setSelected(null); setPage(data.page - 1); }}>Previous</Button>
+                        <Button size="sm" disabled={data.page >= totalPages} onClick={() => { setSelected(null); setPage(data.page + 1); }}>Next</Button>
+                    </nav>
+                </div>
             </>}
         </Panel>
         <p className="text-xs text-fg-faint">Directory/list reads and audit trail reads are hidden by default; include them using the filters above. All audit entries remain saved. Times use your local timezone. Actor names and roles reflect current user profiles; unavailable names appear as Unknown actor. IDs are shown as recorded. New records can shift results between pages. User-service Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>

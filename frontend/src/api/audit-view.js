@@ -181,8 +181,10 @@ export function auditOutcome(entry) {
     if (['Success', 'Failure', 'Accepted'].includes(value?.result)) return value.result;
     return null;
 }
+export const AUDIT_PAGE_SIZE = 25;
+
 export function auditQuery(filters, page = 1) {
-    const query = new URLSearchParams({ page: String(page), pageSize: '20' });
+    const query = new URLSearchParams({ page: String(page), pageSize: String(AUDIT_PAGE_SIZE) });
     for (const field of ['crudAction', 'agentId', 'entityId', 'attributeName']) {
         if (filters[field] !== undefined && filters[field] !== '') query.set(field, filters[field]);
     }
@@ -206,6 +208,8 @@ export function auditQuery(filters, page = 1) {
 export function compareAuditRows(a, b) {
     if (a.dateTime !== b.dateTime) return a.dateTime > b.dateTime ? -1 : 1;
     if (a.logId !== b.logId) return a.logId > b.logId ? -1 : 1;
+    // IDs are unique within a service, but two services can contain the same ID.
+    if (a.service !== b.service) return (a.service ?? '') > (b.service ?? '') ? -1 : 1;
     return 0;
 }
 
@@ -217,7 +221,7 @@ export function serviceHasMore(state) {
 /**
  * The rows loaded from every service, merged newest first. A service with more pages may
  * still hold rows newer than other services' older rows, so rows older than the oldest
- * row loaded from any such service are held back until "Load more" fetches the gap.
+ * row loaded from any such service are held back until the requested page fetches the gap.
  */
 export function mergeAuditRows(state) {
     const services = Object.values(state.services);

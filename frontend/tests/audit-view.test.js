@@ -20,12 +20,12 @@ test('authentication event names and outcomes are shown for user-service rows on
 test('filters use the shared names, preserve exact text, and encode page numbers',()=>{
     const q=new URLSearchParams(auditQuery({crudAction:'Update',agentId:' actor&test ',entityId:'target-1',attributeName:'email',includeAuditReads:true},2));
     assert.deepEqual(Object.fromEntries(q),{
-        page:'2',pageSize:'20',crudAction:'Update',agentId:' actor&test ',entityId:'target-1',attributeName:'email',includeAuditReads:'true',includeListReads:'false',
+        page:'2',pageSize:'25',crudAction:'Update',agentId:' actor&test ',entityId:'target-1',attributeName:'email',includeAuditReads:'true',includeListReads:'false',
     });
 });
 test('omitted filters start at page one and use the server audit-read exclusion default',()=>{
-    assert.deepEqual(Object.fromEntries(new URLSearchParams(auditQuery({}))),{page:'1',pageSize:'20',includeListReads:'false'});
-    assert.deepEqual(Object.fromEntries(new URLSearchParams(auditQuery({crudAction:'',agentId:'',entityId:'',attributeName:'',includeAuditReads:false}))),{page:'1',pageSize:'20',includeListReads:'false'});
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(auditQuery({}))),{page:'1',pageSize:'25',includeListReads:'false'});
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(auditQuery({crudAction:'',agentId:'',entityId:'',attributeName:'',includeAuditReads:false}))),{page:'1',pageSize:'25',includeListReads:'false'});
 });
 test('list reads can be included independently of audit trail reads',()=>{
     const query=new URLSearchParams(auditQuery({includeListReads:true,includeAuditReads:false}));
