@@ -783,7 +783,7 @@ Resources:
               ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: '1' }
               Configuration:
                 ProjectName: !Ref LambdaBuildProject
-                EnvironmentVariables: '[{"name":"WORKSPACE","value":"@crm/case-summary","type":"PLAINTEXT"},{"name":"BUILD_SCRIPT","value":"build","type":"PLAINTEXT"},{"name":"STACK_NAME","value":"crm-case-summary","type":"PLAINTEXT"},{"name":"TEMPLATE_FILE","value":"infrastructure/case-summary.yaml","type":"PLAINTEXT"}]'
+                EnvironmentVariables: '[{"name":"WORKSPACE","value":"@crm/case-summary","type":"PLAINTEXT"},{"name":"BUILD_SCRIPT","value":"build:release","type":"PLAINTEXT"},{"name":"STACK_NAME","value":"crm-case-summary","type":"PLAINTEXT"},{"name":"TEMPLATE_FILE","value":"infrastructure/case-summary.yaml","type":"PLAINTEXT"}]'
               InputArtifacts:
                 - Name: Source
       Tags:
@@ -832,7 +832,7 @@ Resources:
               ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: '1' }
               Configuration:
                 ProjectName: !Ref LambdaBuildProject
-                EnvironmentVariables: '[{"name":"WORKSPACE","value":"@crm/ingestion","type":"PLAINTEXT"},{"name":"BUILD_SCRIPT","value":"build","type":"PLAINTEXT"},{"name":"STACK_NAME","value":"crm-ingestion","type":"PLAINTEXT"},{"name":"TEMPLATE_FILE","value":"infrastructure/ingestion.yaml","type":"PLAINTEXT"}]'
+                EnvironmentVariables: '[{"name":"WORKSPACE","value":"@crm/ingestion","type":"PLAINTEXT"},{"name":"BUILD_SCRIPT","value":"build:release","type":"PLAINTEXT"},{"name":"STACK_NAME","value":"crm-ingestion","type":"PLAINTEXT"},{"name":"TEMPLATE_FILE","value":"infrastructure/ingestion.yaml","type":"PLAINTEXT"}]'
               InputArtifacts:
                 - Name: Source
       Tags:

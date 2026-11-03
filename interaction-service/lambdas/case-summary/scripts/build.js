@@ -4,6 +4,12 @@
  * Bundles the case-summary Lambda and its workspace dependencies into
  * dist/index.js. The resulting directory is packaged by CloudFormation and
  * must run without the repository's node_modules directory.
+ *
+ *   npm run build --workspace @crm/case-summary           (local runs and tests)
+ *   npm run build:release --workspace @crm/case-summary   (for deploying)
+ *
+ * --release also puts the public RDS CA bundle in dist/, which the template's DB_SSL_CA points at,
+ * so the Lambda verifies Aurora's certificate.
  */
 
 const fs = require('node:fs');
@@ -14,6 +20,8 @@ const esbuild = require('esbuild');
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_OUT_DIR = path.join(ROOT, 'dist');
 const TARGET = 'node22';
+const RDS_CA_URL = 'https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem';
+const RDS_CA_FILE = 'global-bundle.pem';
 const EXTERNALS = Object.freeze(['*.node', 'pg-native']);
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((name) => `node:${name}`)]);
 
@@ -76,11 +84,20 @@ async function build({ outDir = DEFAULT_OUT_DIR, quiet = false } = {}) {
   return summary;
 }
 
+/** Downloads the RDS CA bundle into the output folder and checks it looks like PEM certificates. */
+async function addRdsCaBundle({ outDir = DEFAULT_OUT_DIR, fetchFn = fetch } = {}) {
+  const res = await fetchFn(RDS_CA_URL);
+  if (!res.ok) throw new Error(`Could not download the RDS CA bundle (HTTP ${res.status})`);
+  const pem = await res.text();
+  if (!pem.includes('-----BEGIN CERTIFICATE-----')) throw new Error('The RDS CA bundle is not a PEM certificate file');
+  fs.writeFileSync(path.join(outDir, RDS_CA_FILE), pem);
+}
+
 if (require.main === module) {
-  build().catch((err) => {
+  build().then(() => (process.argv.includes('--release') ? addRdsCaBundle() : undefined)).catch((err) => {
     console.error(err.message);
     process.exitCode = 1;
   });
 }
 
-module.exports = { build, BUILTINS, DEFAULT_OUT_DIR, EXTERNALS, TARGET };
+module.exports = { build, addRdsCaBundle, BUILTINS, DEFAULT_OUT_DIR, EXTERNALS, RDS_CA_FILE, TARGET };

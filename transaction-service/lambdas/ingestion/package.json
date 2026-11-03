@@ -18,6 +18,7 @@
     "test:integration:s3": "node --test tests/integration-s3/*.test.js",
     "test:e2e": "node --test tests/integration-e2e/*.test.js",
     "build": "node scripts/build.js",
+    "build:release": "node scripts/build.js --release",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "invoke:local": "node scripts/invoke-local.js",
     "invoke:bundle": "node scripts/invoke-local.js --bundle",
