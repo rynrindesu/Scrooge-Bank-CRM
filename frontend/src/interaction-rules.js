@@ -24,6 +24,14 @@ export function taskDisplayTitle({ notes = '', interactionType, interactionOutco
     return description;
 }
 
+export function isComplaintTask(task) {
+    return Boolean(task?.interactionId && task?.interactionType === 'Complaint');
+}
+
+export function canCompleteTask(task) {
+    return !isComplaintTask(task);
+}
+
 export function nextComplaintStatus(status) {
     if (status !== 'Open' && status !== 'Investigating' && status !== 'Resolved' && status !== 'Closed') return null;
     const index = COMPLAINT_STATUSES.indexOf(status);
