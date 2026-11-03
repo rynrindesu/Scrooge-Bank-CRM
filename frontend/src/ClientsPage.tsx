@@ -17,6 +17,7 @@ import { ReasonDialog } from './ReasonDialog'
 import { canManageClient, canReactivateClient, canViewAllClients } from './client-actions.js'
 import * as userApi from './api/users.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
+import { discardOnboardingJob } from './api/onboarding.js'
 import { NewClientChoice } from './NewClientChoice'
 import { getSnapshot } from './api/interactions.js'
 import { ClientTransactions } from './ClientTransactions'
@@ -110,6 +111,8 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   // Automated onboarding page: null = closed; jobId null = a new job.
   // A job opened from the dashboard's Pending Verification starts open here.
   const [onboarding, setOnboarding] = useState<{ jobId: string | null } | null>(initialJobId ? { jobId: initialJobId } : null)
+  // A stuck onboarding job being finished by hand: it stays open until the client exists.
+  const [manualStart, setManualStart] = useState<{ values: Record<string, string>; jobId: string } | null>(null)
   const [showIngestion, setShowIngestion] = useState(false)
   const [showTransactions, setShowTransactions] = useState(false)
   const [status, setStatus] = useState<StatusFilter>('')
@@ -145,6 +148,13 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
     <Empty label="Your account cannot access this client view." />
   </Panel>
 
+  async function closeStuckJob() {
+    if (!manualStart) return
+    setManualStart(null)
+    try { await discardOnboardingJob(manualStart.jobId, 'Client created through manual entry: extraction did not finish') }
+    catch { /* The client exists, which is what matters; the job can still be discarded from the list. */ }
+  }
+
   function back() {
     if (returnTo && onReturn) onReturn(returnTo)
     else {
@@ -161,13 +171,14 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
     else setOnboarding({ jobId: null })
   }} />
 
-  if (creating && !allClients) return <NewClientForm agent={agent} api={api} onCancel={() => { setCreating(false); setRevision(value => value + 1) }} onCreated={clientId => { setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }}
-    onChangeMethod={() => { setCreating(false); setChoosing(true) }} />
+  if (creating && !allClients) return <NewClientForm agent={agent} api={api} initialValues={manualStart?.values} onCancel={() => { setCreating(false); setManualStart(null); setRevision(value => value + 1) }} onCreated={async clientId => { await closeStuckJob(); setCreating(false); setPage(1); setRevision(value => value + 1); setSelected(clientId) }}
+    onChangeMethod={() => { setCreating(false); setManualStart(null); setChoosing(true) }} />
 
   if (onboarding && !allClients) return <AutomatedOnboarding key={onboarding.jobId ?? 'new'} agent={agent} jobId={onboarding.jobId}
     onBack={() => { setOnboarding(null); setRevision(value => value + 1) }}
     onConfirmed={clientId => { setOnboarding(null); setPage(1); setRevision(value => value + 1); setSelected(clientId) }}
-    onChangeMethod={() => { setOnboarding(null); setChoosing(true) }} />
+    onChangeMethod={() => { setOnboarding(null); setChoosing(true) }}
+    onSwitchToManual={(values, jobId) => { setOnboarding(null); setManualStart({ values, jobId }); setCreating(true) }} />
 
   return <>
     <ClientList key={revision} api={api} admin={allClients} status={status}

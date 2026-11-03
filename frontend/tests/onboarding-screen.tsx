@@ -1,6 +1,6 @@
 // Manual browser checks of automated onboarding (Feature 6) with synthetic fixtures.
 // No login, no real tokens and no network requests; no production entry point imports this.
-// Pick a scenario with ?scenario=capture | processing | review | manual-review | rejected | list
+// Pick a scenario with ?scenario=capture | processing | stuck | review | manual-review | rejected | list
 // manual-review shows Retry with another photo (the retried job then comes back ready) and Enter manually instead.
 import React, { useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -16,6 +16,7 @@ const scenario = new URLSearchParams(location.search).get('scenario') || 'captur
 const JOB_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000001'
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const field = (value: string, confidence: number) => ({ value, confidence })
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString()
 
 // What the agent typed on the capture step (scenario=capture); other scenarios use sample values.
 let entered: Record<string, string> | null = null
@@ -44,6 +45,7 @@ function Fixture() {
   const api = useMemo(() => {
     let polls = 0
     let retried = false
+    let restarted = false
     return {
       ...realApi,
       async startOnboardingJob(input: any) { entered = input.manualFields; log(`START ${input.docType} manual=${Object.keys(input.manualFields).length}`); await delay(300); return { jobId: crypto.randomUUID(), uploadUrl: 'about:blank', ...(input.includeBack ? { backUploadUrl: 'about:blank' } : {}) } },
@@ -52,6 +54,7 @@ function Fixture() {
         log('GET job')
         if (scenario === 'capture') return job(++polls < 3 ? 'ExtractionPending' : 'ExtractionReady')
         if (scenario === 'processing') return job('ExtractionPending')
+        if (scenario === 'stuck') return { ...job('Open'), updatedAt: minutesAgo(restarted ? 0 : 30) }
         return job(scenario === 'manual-review' && !retried ? 'ManualReview' : 'ExtractionReady')
       },
       async confirmOnboardingJob(_jobId: string, fields: any) {
@@ -60,12 +63,15 @@ function Fixture() {
         return { ...job('Confirmed'), status: 'Confirmed', clientId: 'cccccccc-cccc-4ccc-8ccc-000000000001' }
       },
       async discardOnboardingJob(_jobId: string, reason: string) { log(`DISCARD ${reason}`); await delay(300); retried = true; return { ...job('Discarded'), status: 'Discarded' } },
+      async retryOnboardingExtraction() { log('RETRY EXTRACTION'); await delay(200); restarted = true; return { status: 'queued' } },
       async getDocumentLink() { log('GET document link'); await delay(200); return { url: specimenUrl, expiresAt: new Date(Date.now() + 300000).toISOString() } },
       async listPendingJobs() {
         return { items: [
           { jobId: 'j1', docType: 'Passport', status: 'ManualReview', clientName: 'Arjun Nair', overallConfidence: 74.0 },
           { jobId: 'j2', docType: 'Passport', status: 'ExtractionReady', clientName: 'Mei Ling Goh', overallConfidence: 96.2 },
-        ], page: 1, pageSize: 100, totalItems: 2 }
+          { jobId: 'j3', docType: 'NRIC', status: 'ExtractionPending', clientName: null, overallConfidence: null, createdAt: minutesAgo(1), updatedAt: minutesAgo(1) },
+          { jobId: 'j4', docType: 'NRIC', status: 'Open', clientName: null, overallConfidence: null, createdAt: minutesAgo(30), updatedAt: minutesAgo(30) },
+        ], page: 1, pageSize: 100, totalItems: 4 }
       },
     } as typeof realApi
   }, [])
@@ -79,7 +85,7 @@ function Fixture() {
       </div>
       {!open && <div className="border border-line bg-panel"><OnboardingJobsSection api={api} onReview={() => setOpen(true)} /></div>}
       {open && <AutomatedOnboarding agent={{ id: 'agent-1', name: 'Example Agent' }} jobId={resumed} api={api} onBack={() => setOpen(false)}
-        onConfirmed={id => { log(`DONE ${id}`); setOpen(false) }} onChangeMethod={() => log('CHANGE METHOD')} />}
+        onConfirmed={id => { log(`DONE ${id}`); setOpen(false) }} onChangeMethod={() => log('CHANGE METHOD')} onSwitchToManual={(values, stuckJob) => log(`MANUAL ${Object.keys(values).length} values, job ${stuckJob} left open`)} />}
     </div>
   </>
 }

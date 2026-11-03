@@ -34,7 +34,7 @@ function backKey(jobId) {
 function createStorage() {
   const { uploadUrlTtlSeconds, s3Endpoint } = getSettings();
   const bucket = requireEnv('DOCUMENTS_BUCKET');
-  const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+  const { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, CopyObjectCommand } = require('@aws-sdk/client-s3');
   const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
   const client = new S3Client({
     region: getConfig().region,
@@ -66,6 +66,28 @@ function createStorage() {
         Bucket: bucket, Key: key, ResponseContentDisposition: 'inline',
       }), { expiresIn: VIEW_URL_TTL_SECONDS });
       return { url, expiresAt: new Date(Date.now() + VIEW_URL_TTL_SECONDS * 1000).toISOString() };
+    },
+
+    /** The uploaded object's details, or null if nothing was ever uploaded to this key. */
+    async findUpload(key) {
+      try {
+        return await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+      } catch (err) {
+        if (err.$metadata?.httpStatusCode === 404 || err.name === 'NotFound') return null;
+        throw err;
+      }
+    },
+
+    /**
+     * Copies the object onto itself, so S3 sends a new ObjectCreated event and the job goes
+     * through the usual queue and Lambda again. S3 only allows this if the metadata changes.
+     */
+    async resendUploadEvent(key, upload) {
+      await client.send(new CopyObjectCommand({
+        Bucket: bucket, Key: key, CopySource: `${bucket}/${key}`, MetadataDirective: 'REPLACE',
+        ContentType: upload.ContentType,
+        Metadata: { ...upload.Metadata, 'extraction-retried-at': new Date().toISOString() },
+      }));
     },
   };
 }

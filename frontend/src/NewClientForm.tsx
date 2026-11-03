@@ -9,15 +9,18 @@ function readPending(agentId: string) {
   try { return pendingCreation(agentId) } catch { return { key: '', fingerprint: '' } }
 }
 
-export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onChangeMethod }: {
+export function NewClientForm({ agent, api = clientApi, onCreated, onCancel, onChangeMethod, initialValues }: {
   agent: { id: string; name: string }; api?: typeof clientApi
   onCreated: (clientId: string) => void; onCancel: () => void
   // Back to the + New Client method choice (manual entry or AI-assisted).
   onChangeMethod?: () => void
+  // What was already typed, when coming from a stuck onboarding job.
+  initialValues?: Record<string, string>
 }) {
   const [values, setValues] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(clientSections.flatMap(section => section.fields.map(([key]) => [key, '']))),
-    identityType: 'NRIC', phoneNumber: '+65', country: 'Singapore', city: 'Singapore', state: 'Singapore'
+    identityType: 'NRIC', phoneNumber: '+65', country: 'Singapore', city: 'Singapore', state: 'Singapore',
+    ...initialValues
   }))
   const [file, setFile] = useState<File | null>(null)
   // Optional back of the NRIC, previewed so the agent can check the address. It is never sent.
