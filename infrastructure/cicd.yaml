@@ -382,6 +382,7 @@ Resources:
           - { Name: VITE_TRANSACTION_API_URL, Value: !Ref ApiUrl }
           - { Name: VITE_DOCUMENTS_API_URL, Value: !Ref ApiUrl }
           - { Name: VITE_INTERACTION_API_URL, Value: !Ref ApiUrl }
+          - { Name: VITE_INTERACTION_SERVICE_URL, Value: !Ref ApiUrl }
           - { Name: VITE_SCORING_API_URL, Value: !Ref ApiUrl }
       LogsConfig:
         CloudWatchLogs:
@@ -711,6 +712,7 @@ Resources:
                 FilePaths:
                   Includes:
                     - 'scoring-service/lambdas/scoring/**'
+                    - 'mock-core-banking/fixtures/accounts.json'
                     - 'shared/**'
                     - 'package-lock.json'
                     - 'infrastructure/scoring.yaml'
@@ -807,6 +809,7 @@ Resources:
                 FilePaths:
                   Includes:
                     - 'transaction-service/lambdas/ingestion/**'
+                    - 'mock-core-banking/fixtures/accounts.json'
                     - 'shared/**'
                     - 'package-lock.json'
                     - 'infrastructure/ingestion.yaml'

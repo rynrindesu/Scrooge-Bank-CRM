@@ -17,6 +17,9 @@ phases:
       - npm ci
   pre_build:
     commands:
+      # deploy would create a missing stack from template defaults. First deploys are done by hand.
+      - aws cloudformation describe-stacks --stack-name "$STACK_NAME" > /dev/null
+      - npm test --workspace @crm/shared
       - npm test --workspace "$SERVICE"
       - curl -fsSo certs/global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
       - REPOSITORY_URI=$(aws cloudformation list-exports --query "Exports[?Name=='crm-compute-${EXPORT_NAME}RepositoryUri'].Value" --output text)

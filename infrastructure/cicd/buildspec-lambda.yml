@@ -10,6 +10,9 @@ phases:
       - npm ci
   pre_build:
     commands:
+      # deploy would create a missing stack from template defaults. First deploys are done by hand.
+      - aws cloudformation describe-stacks --stack-name "$STACK_NAME" > /dev/null
+      - npm test --workspace @crm/shared
       - npm test --workspace "$WORKSPACE"
       - curl -fsSo certs/global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
   build:
