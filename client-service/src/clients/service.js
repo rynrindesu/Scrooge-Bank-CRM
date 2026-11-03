@@ -241,7 +241,8 @@ function createClients(
     }
 
     // Agents read only their assigned clients; Admins (no agentId) read any client.
-    async function getProfile({ actorId, agentId, clientId }) {
+    // Only the service-token controller path opts out of the Read audit.
+    async function getProfile({ actorId, agentId, clientId, auditRead = true }) {
         return db.withTransaction(async (tx) => {
             const { rows } = await tx.query(
                 agentId
@@ -259,13 +260,15 @@ function createClients(
             if (!client)
                 throw new shared.AppError("NOT_FOUND", "Client not found");
 
-            // Keep the assignment stable until the Read audit commits.
-            await shared.writeAudit(tx, {
-                crudAction: "Read",
-                entityId: client.clientId,
-                agentId: actorId,
-                afterValue: { resource: "client-profile" },
-            });
+            // Keep the assignment stable until the user's Read audit commits.
+            if (auditRead) {
+                await shared.writeAudit(tx, {
+                    crudAction: "Read",
+                    entityId: client.clientId,
+                    agentId: actorId,
+                    afterValue: { resource: "client-profile" },
+                });
+            }
             return client;
         });
     }
@@ -277,7 +280,8 @@ function createClients(
     // Feature 4: the scoring Lambda's page of Active clients, each with its assigned Agent and the
     // IDs of its Active accounts. accountIds [] means no active accounts (scored as Unscored).
     // Oldest first, so clients created during a run land on later pages, not between them.
-    async function listActiveAccounts({ actorId, clientId, page, pageSize }) {
+    // Service-only read: it does not create a user audit entry.
+    async function listActiveAccounts({ clientId, page, pageSize }) {
         return db.withTransaction(async (tx) => {
             const filter = clientId
                 ? "c.status = 'Active' AND c.client_id = $1"
@@ -300,12 +304,6 @@ function createClients(
                 `SELECT COUNT(*) AS total FROM clients.client c WHERE ${filter}`,
                 params,
             );
-            await shared.writeAudit(tx, {
-                crudAction: "Read",
-                entityId: clientId || "clients:active-accounts",
-                agentId: actorId,
-                afterValue: { page, pageSize },
-            });
             return {
                 items: rows,
                 page,

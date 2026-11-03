@@ -94,7 +94,7 @@ frontend; existing client GET responses are unchanged.
 - `src/app.js`: wires global middleware, authentication, the client router and error handlers, with injectable database, authentication and storage dependencies for tests.
 - `src/clients/routes.js`: maps client and account endpoints to controllers and attaches the Agent role check and upload middleware.
 - `src/clients/controller.js`: reads HTTP inputs, validates requests, calls service operations and sends responses. Account requests keep query, content-type and client-ID validation before the submission-key check.
-- `src/clients/service.js`: implements client reads, manual creation and account operations. List and profile reads hold row share locks while their Read audits commit; audit/commit failure prevents returning client data. Account creation checks assignment and verification under a row lock, then commits the account, audit and retry result together. Account listing is also audited.
+- `src/clients/service.js`: implements client reads, manual creation and account operations. User list and profile reads hold row share locks while their Read audits commit; audit/commit failure prevents returning client data. Internal service-token profile reads and the service-only active-accounts read create no audit entry. Account creation checks assignment and verification under a row lock, then commits the account, audit and retry result together. Account listing is also audited.
 - `src/clients/validation.js`: validates and normalizes client and account fields.
 - `src/validation/params.js`: validates client IDs and pagination, and provides the common field-validation error helper.
 - `src/middleware/idempotency.js`: validates submission UUIDs from the `Idempotency-Key` header. Client creation uses its middleware before processing the upload; account creation uses its helper after checking the request format and client ID.
@@ -365,17 +365,19 @@ a warning without personal data is logged. Balances are never added across accou
 
 ### Service callers
 
-Three routes accept a service token (they are listed in `serviceRoutes` in `src/app.js`), and nothing else does:
+Five routes accept a service token (they are listed in `serviceRoutes` in `src/app.js`), and nothing else does:
 
 | Route | Used by |
 | --- | --- |
-| `GET /api/clients/:clientId` | transaction-service, to check which Agent a client is assigned to before it returns that client's transactions |
+| `GET /api/clients/:clientId` | transaction-service's assignment check, and interaction-service's snapshot and case summary |
+| `GET /api/clients/active-accounts` | the scoring Lambda, to page through Active clients and their Active account IDs; service tokens only, with no audit entry |
+| `GET /api/clients/:clientId/accounts` | interaction-service's snapshot, to read a client's accounts; this read remains audited under the service's client ID |
 | `POST /api/clients` | documents-service, to create a client when an Agent confirms an onboarding job (Path 2, see above) |
 | `POST /api/accounts/lookup` | the transaction-ingestion Lambda, to check that each CSV row's `clientId` owns its `accountId` |
 
 `POST /api/accounts/lookup` takes `{ "accountIds": [...] }`: UUID strings, at most 100 different ones (repeats are looked up once). An empty list, more than 100, a value that is not a UUID or any other field is 400 `VALIDATION_FAILED`. It returns `{ "accounts": [{ "accountId", "clientId", "accountStatus", "currency" }] }` with every existing account, including `Closed` ones and accounts of deactivated clients. Unknown accounts are left out, and no match is `{ "accounts": [] }` with 200, not 404. User tokens get 403. It is a system check by the Lambda, not a user action, so it writes no audit row. The Lambda sends a file's accounts in groups of 100. Transaction-service also calls it to show each account's `currency` next to amounts in the Admin transaction list.
 
-For the profile read, a service has no signed-in user and no assigned Agent, so it reads any client, like an Admin, and gets the same reply, which includes `assignedAgentId`. Its read is audited with the service's client ID as the actor. Service tokens on any other route, or on any other method of this path, are rejected with 403 before any data is read. `COGNITO_SERVICE_CLIENT_IDS` must include the calling service's app client for its token to be recognised, so list only the services that need this.
+For the profile read, a service has no signed-in user and no assigned Agent, so it reads any client, like an Admin, and gets the same reply, which includes `assignedAgentId`. This internal read writes no audit entry; direct Agent and Admin profile reads remain audited under their user ID. Service tokens on routes not listed above, or on other methods of these paths, are rejected with 403 before any data is read. `COGNITO_SERVICE_CLIENT_IDS` must include the calling service's app client for its token to be recognised, so list only the services that need this.
 
 ### Account closure
 

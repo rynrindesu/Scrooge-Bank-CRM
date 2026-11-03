@@ -40,11 +40,11 @@ function createClientsController(service) {
 
     async function get(req, res) {
         const clientId = clientIdParameter(req.params.clientId);
-        // Admins and internal services view any client's profile; Agents only their own. A service has
-        // no req.user, so it has no assigned Agent to check, and its read is audited under its client id.
+        // Admins and internal services view any client's profile; Agents only their own.
+        // Internal reads use service credentials and do not create a user audit entry.
         if (!req.user) {
             return res.json(
-                await service.getProfile({ actorId: req.caller.clientId, clientId }),
+                await service.getProfile({ clientId, auditRead: false }),
             );
         }
         if (req.user.role === "Admin") {
@@ -64,7 +64,6 @@ function createClientsController(service) {
                 : clientIdParameter(req.query.clientId).toLowerCase();
         res.json(
             await service.listActiveAccounts({
-                actorId: req.caller.clientId,
                 clientId,
                 ...paging,
             }),
