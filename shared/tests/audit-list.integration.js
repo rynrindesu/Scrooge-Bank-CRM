@@ -1,8 +1,9 @@
 'use strict';
 
 // Run explicitly: npm run test:integration:audit --workspace=@crm/shared
-// Requires local PostgreSQL binaries on PATH (or set PG_BIN to their directory).
+// Requires PostgreSQL 16+ binaries on PATH (or set PG_BIN to their directory).
 // Starts its own disposable cluster over a private Unix socket, with TCP disabled.
+// Alternatively AUDIT_TEST_DOCKER=1 uses a disposable postgres:16 container.
 // Existing DB_* settings and development databases are never used.
 const { test, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,6 +17,8 @@ const { listAuditLogs } = require('../audit');
 const { getPool, closePool } = require('../db');
 const { resetConfigForTests } = require('../config');
 const { createReq, createRes, run } = require('./helpers');
+const { parseAuditLogQuery } = require('../audit/validation');
+const { buildAuditLogQueries } = require('../audit/query');
 
 const execute = promisify(execFile);
 const binary = name => process.env.PG_BIN ? path.join(process.env.PG_BIN, name) : name;
@@ -33,20 +36,39 @@ const fixtures = [
   [9, 'Create', 'entity-3', null, null, 'created', 'service-client', '2026-10-16T16:07:00+08:00'],
 ];
 const visibleIds = [9, 8, 7, 5, 4, 3, 2, 1].map(uuid);
-let directory, control, pool, handler, started = false, inTransaction = false;
+let directory, container, control, pool, handler, started = false, inTransaction = false;
 
 before(async () => {
-  directory = await fs.mkdtemp('/private/tmp/crm-audit-integration-');
-  const data = path.join(directory, 'data');
-  const socket = path.join(directory, 'socket');
-  await fs.mkdir(socket);
-  await execute(binary('initdb'), ['-D', data, '-U', 'postgres', '-A', 'trust', '--no-locale', '-E', 'UTF8']);
-  await execute(binary('pg_ctl'), ['-D', data, '-l', path.join(directory, 'postgres.log'),
-    '-o', `-k ${socket} -p 55439 -c listen_addresses='' -c fsync=off`, '-w', 'start']);
-  started = true;
-
-  control = new Client({ host: socket, port: 55439, database: 'postgres', user: 'postgres' });
-  await control.connect();
+  let connection;
+  if (process.env.AUDIT_TEST_DOCKER === '1') {
+    container = `crm-audit-test-${randomUUID()}`;
+    await execute('docker', ['run', '--detach', '--rm', '--pull=never', '--name', container,
+      '--env', 'POSTGRES_PASSWORD=audit-integration-only', '--publish', '127.0.0.1::5432', 'postgres:16']);
+    const { stdout } = await execute('docker', ['port', container, '5432/tcp']);
+    connection = { host: '127.0.0.1', port: Number(stdout.trim().split(':').at(-1)),
+      database: 'postgres', user: 'postgres', password: 'audit-integration-only' };
+    for (let attempt = 0; ; attempt++) {
+      control = new Client(connection);
+      try { await control.connect(); break; }
+      catch (error) {
+        await control.end();
+        if (attempt >= 100) throw error;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+  } else {
+    directory = await fs.mkdtemp('/private/tmp/crm-audit-integration-');
+    const data = path.join(directory, 'data');
+    const socket = path.join(directory, 'socket');
+    await fs.mkdir(socket);
+    await execute(binary('initdb'), ['-D', data, '-U', 'postgres', '-A', 'trust', '--no-locale', '-E', 'UTF8']);
+    await execute(binary('pg_ctl'), ['-D', data, '-l', path.join(directory, 'postgres.log'),
+      '-o', `-k ${socket} -p 55439 -c listen_addresses='' -c fsync=off`, '-w', 'start']);
+    started = true;
+    connection = { host: socket, port: 55439, database: 'postgres', user: 'postgres' };
+    control = new Client(connection);
+    await control.connect();
+  }
   // Use the actual service migration: entity_id is text, values are text, and
   // the audit table has its production constraints and append-only trigger.
   await control.query('CREATE SCHEMA users; SET search_path=users');
@@ -58,9 +80,13 @@ before(async () => {
     CREATE ROLE audit_test_runtime LOGIN PASSWORD 'audit-integration-only';
     GRANT USAGE ON SCHEMA users TO audit_test_runtime;
     GRANT SELECT, INSERT ON users.audit_log TO audit_test_runtime`);
+  for (const schema of ['clients', 'transactions', 'scoring', 'interactions', 'documents']) {
+    if (schema !== 'clients') await control.query(`CREATE SCHEMA ${schema};
+      CREATE TABLE ${schema}.audit_log (LIKE users.audit_log INCLUDING ALL)`);
+  }
 
   Object.assign(process.env, {
-    DB_HOST: socket, DB_PORT: '55439', DB_NAME: 'postgres', DB_SCHEMA: 'users',
+    DB_HOST: connection.host, DB_PORT: String(connection.port), DB_NAME: 'postgres', DB_SCHEMA: 'users',
     DB_SSL: 'false', DB_POOL_MAX: '1', DB_SECRET_ARN: 'local:AUDIT_TEST_DB_SECRET',
     AUDIT_TEST_DB_SECRET: JSON.stringify({ username: 'audit_test_runtime', password: 'audit-integration-only' }),
   });
@@ -78,6 +104,7 @@ after(async () => {
     } finally {
       // Only remove the temporary directory after the server has stopped.
       if (started) await execute(binary('pg_ctl'), ['-D', path.join(directory, 'data'), '-m', 'immediate', '-w', 'stop']);
+      if (container) await execute('docker', ['rm', '--force', container]);
       if (directory) await fs.rm(directory, { recursive: true, force: true });
     }
   }
@@ -162,7 +189,7 @@ test('combines all exact-match filters and inclusive timestamp bounds with AND',
   assert.deepEqual(JSON.parse(audit.after_value), {
     resource: 'audit_log',
     filters: {
-      page: 1, pageSize: 1, includeAuditReads: false,
+      page: 1, pageSize: 1, includeAuditReads: false, includeListReads: true,
       entityId: 'entity-1', agentId: 'system:import', crudAction: 'Update', attributeName: 'email',
       from: '2026-10-16T08:01:00.123456Z', to: '2026-10-16T08:01:00.123456+00:00',
     },
@@ -195,7 +222,7 @@ test('keeps totalItems across pages and audits the current page count, including
     assert.deepEqual(body.items.map(item => item.logId), expected.map(uuid));
     seen.push(...body.items.map(item => item.logId));
     assert.deepEqual(JSON.parse(audit.after_value), {
-      resource: 'audit_log', filters: { page, pageSize: 3, includeAuditReads: false }, resultCount: expected.length,
+      resource: 'audit_log', filters: { page, pageSize: 3, includeAuditReads: false, includeListReads: true }, resultCount: expected.length,
     });
   }
   assert.deepEqual(seen, visibleIds);
@@ -231,7 +258,7 @@ test('audits zero matches using validated defaults, with no returned row data', 
   assertIds(body, []);
   assert.deepEqual(JSON.parse(audit.after_value), {
     resource: 'audit_log',
-    filters: { page: 1, pageSize: 20, includeAuditReads: false, entityId: 'missing' },
+    filters: { page: 1, pageSize: 20, includeAuditReads: false, includeListReads: true, entityId: 'missing' },
     resultCount: 0,
   });
 });
@@ -294,3 +321,72 @@ test('rejects invalid queries without adding database rows', async () => {
     assert.equal((await pool.query('SELECT COUNT(*) FROM audit_log')).rows[0].count, '9');
   }
 });
+
+test('hides directory reads through the real handler while retaining the saved audit rows', async () => {
+  await pool.query(`INSERT INTO audit_log(crud_action,entity_id,agent_id) VALUES
+    ('Read','users:list','directory-test'), ('Create','created-admin','directory-test')`);
+  const { body } = await read({ includeListReads: 'false', agentId: 'directory-test', pageSize: '1' });
+  assert.equal(body.totalItems, 1);
+  assert.deepEqual(body.items.map(row => row.entityId), ['created-admin']);
+  assert.equal((await pool.query("SELECT count(*) FROM audit_log WHERE agent_id='directory-test'")).rows[0].count, '2');
+  const included = await read({ includeListReads: 'true', agentId: 'directory-test' });
+  assert.equal(included.body.totalItems, 2);
+});
+
+const collections = {
+  users: [['users:list', null]],
+  clients: [['clients:list', null], ['clients:active-accounts', null],
+    ['client-id', '{ "entityType" : "AccountList" }']],
+  transactions: [['transactions:list', null], ['ingestion-batches:list', null],
+    ['client-id', '{"resource":"client-transactions"}'], ['account-id', '{"resource":"account-transactions"}']],
+  scoring: [['churn-scores:list', null]],
+  interactions: [['admin-interactions', null], ['client-id', '{"resource":"client_goal"}'],
+    ['client-id', '{"resource":"interaction"}'], ['client-id', '{"resource":"task"}']],
+  documents: [['onboarding_jobs:list', null]],
+};
+for (const [schema, listReads] of Object.entries(collections)) {
+  test(`${schema}: filters lists before pagination while preserving mutations and uncertain reads`, async () => {
+    await control.query('BEGIN');
+    try {
+      await control.query(`SET LOCAL search_path=${schema}`);
+      const keep = [
+        ['Create', listReads[0][0], listReads[0][1]],
+        ['Update', listReads[0][0], listReads[0][1]],
+        ['Delete', listReads[0][0], listReads[0][1]],
+        ...[null, '', 'plain text', '{broken', 'false', '[]', 'null', '"text"', '{"x":1e999999}']
+          .map(value => ['Read', 'uncertain-record', value]),
+        ['Read', 'individual-record', '{"resource":"client-profile"}'],
+        ['Read', 'individual-record', '{"resource":"client-transactions-summary"}'],
+        ['Read', 'individual-record', '{"resource":"snapshot"}'],
+        ['Read', 'individual-record', '{"document":"viewed"}'],
+        ['Read', 'cross-service', schema === 'interactions' ? '{"entityType":"AccountList"}' : '{"resource":"task"}'],
+        ['Read', 'unknown:list', '{"resource":"unknown"}'],
+        ['Read', 'audit_log', '{"resource":"audit_log"}'],
+        ['Read', listReads[0][0], '{"resource":"audit_log"}'],
+      ];
+      const rows = [...listReads.map(([id, value]) => ['Read', id, value]), ...keep];
+      const keepIds = [];
+      for (const [index, [action, entityId, afterValue]] of rows.entries()) {
+        const id = randomUUID();
+        if (index >= listReads.length) keepIds.push(id);
+        await control.query(`INSERT INTO audit_log(log_id,crud_action,entity_id,attribute_name,after_value,agent_id)
+          VALUES($1,$2,$3,$4,$5,'list-filter-test')`, [id, action, entityId, action === 'Update' ? 'status' : null, afterValue]);
+      }
+      const seen = [];
+      for (let page = 1; page <= Math.ceil(keep.length / 3); page++) {
+        const queries = buildAuditLogQueries(parseAuditLogQuery({ includeListReads: 'false', includeAuditReads: 'true',
+          agentId: 'list-filter-test', page: String(page), pageSize: '3' }));
+        const result = await control.query(queries.list.text, queries.list.values);
+        assert.equal(Number((await control.query(queries.count.text, queries.count.values)).rows[0].total_items), keep.length);
+        seen.push(...result.rows.map(row => row.log_id));
+      }
+      assert.deepEqual(seen.sort(), keepIds.sort());
+      const included = buildAuditLogQueries(parseAuditLogQuery({ includeListReads: 'true', includeAuditReads: 'true', agentId: 'list-filter-test' }));
+      assert.equal(Number((await control.query(included.count.text, included.count.values)).rows[0].total_items), rows.length);
+      const auditHidden = buildAuditLogQueries(parseAuditLogQuery({ includeListReads: 'false', agentId: 'list-filter-test' }));
+      assert.equal(Number((await control.query(auditHidden.count.text, auditHidden.count.values)).rows[0].total_items), keep.length - 1);
+    } finally {
+      await control.query('ROLLBACK');
+    }
+  });
+}

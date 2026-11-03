@@ -91,7 +91,7 @@ test('one failing service is marked unavailable while the others still return', 
 test('each filter is sent to every service with the shared parameter name', async () => {
     const fake = fakeServices();
     await listAllAudit({ crudAction: 'Update', agentId: 'agent-1', entityId: 'client-1', attributeName: 'status',
-        from: '2026-10-01', to: '2026-10-02', includeAuditReads: true }, { get: fake.get });
+        from: '2026-10-01', to: '2026-10-02', includeAuditReads: true, includeListReads: true }, { get: fake.get });
     assert.deepEqual(fake.servicesCalled(), AUDIT_SERVICES.map(item => item.id));
     for (const path of fake.calls) {
         const query = new URLSearchParams(path.split('?')[1]);
@@ -102,6 +102,7 @@ test('each filter is sent to every service with the shared parameter name', asyn
         assert.equal(query.get('from'), new Date('2026-10-01T00:00:00').toISOString());
         assert.match(query.get('to'), /\.999999Z$/);
         assert.equal(query.get('includeAuditReads'), 'true');
+        assert.equal(query.get('includeListReads'), 'true');
         assert.equal(query.get('page'), '1');
         assert.equal(query.get('pageSize'), '20');
     }
@@ -112,7 +113,7 @@ test('a single service uses page-based paging and tags its rows', async () => {
     const fake = fakeServices({ clients: { rows } });
     const result = await listServiceAudit('clients', { crudAction: 'Read' }, 3, { get: fake.get });
     assert.deepEqual(fake.servicesCalled(), ['clients']);
-    assert.equal(fake.calls[0], '/api/admin/clients/audit-logs?page=3&pageSize=20&crudAction=Read');
+    assert.equal(fake.calls[0], '/api/admin/clients/audit-logs?page=3&pageSize=20&crudAction=Read&includeListReads=false');
     assert.deepEqual({ page: result.page, pageSize: result.pageSize, totalItems: result.totalItems }, { page: 3, pageSize: 20, totalItems: 45 });
     assert.equal(result.items.length, 5);
     assert.ok(result.items.every(item => item.service === 'clients'));

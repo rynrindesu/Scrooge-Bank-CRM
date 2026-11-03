@@ -108,7 +108,7 @@ test('returns mapped rows, UTC dates, unchanged values, and the full numeric cou
     'Read', 'audit_log', null, null,
     JSON.stringify({
       resource: 'audit_log',
-      filters: { page: 2, pageSize: 1, includeAuditReads: false },
+      filters: { page: 2, pageSize: 1, includeAuditReads: false, includeListReads: true },
       resultCount: 1,
     }),
     'admin-1',

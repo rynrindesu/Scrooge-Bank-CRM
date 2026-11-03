@@ -264,6 +264,7 @@ function createClients(
                 crudAction: "Read",
                 entityId: client.clientId,
                 agentId: actorId,
+                afterValue: { resource: "client-profile" },
             });
             return client;
         });

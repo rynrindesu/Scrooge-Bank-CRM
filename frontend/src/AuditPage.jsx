@@ -2,14 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from './store';
 import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui';
 import { AUDIT_SERVICES, auditService, listServiceAudit, listAllAudit, anyHasMore } from './api/audit-logs.js';
-import { actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, mergeAuditRows, ingestionTarget, ingestionDetails, transactionReadTarget, onboardingTarget } from './api/audit-view.js';
+import { actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, mergeAuditRows, ingestionTarget, ingestionDetails, transactionReadTarget, onboardingTarget, readDescription } from './api/audit-view.js';
 
-const blankFilters = { crudAction: '', agentId: '', entityId: '', attributeName: '', from: '', to: '', includeAuditReads: false };
+const blankFilters = { crudAction: '', agentId: '', entityId: '', attributeName: '', from: '', to: '', includeAuditReads: false, includeListReads: false };
 const ALL = '';
 const time = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 const recordNames = { users: 'User record', clients: 'Client record', transactions: 'Transaction record', scoring: 'Scoring record', interactions: 'Interaction record', documents: 'Onboarding record' };
 const targetLabel = entry => {
     if (entry.entityId === 'audit_log' || entry.entityId === 'audit:list') return 'Audit trail';
+    const description = readDescription(entry);
+    if (description) return description.target;
     if (ingestionTarget(entry)) return ingestionTarget(entry);
     if (transactionReadTarget(entry)) return transactionReadTarget(entry);
     if (onboardingTarget(entry)) return onboardingTarget(entry);
@@ -100,8 +102,11 @@ function AuditDirectory() {
                 <Field label="Changed field"><Input value={draft.attributeName} onChange={event => change('attributeName', event.target.value)} placeholder="Exact field name" /></Field>
                 <Field label="From"><Input type="date" value={draft.from} max={draft.to || undefined} onChange={event => change('from', event.target.value)} /></Field>
                 <Field label="Through"><Input type="date" value={draft.to} min={draft.from || undefined} onChange={event => change('to', event.target.value)} /></Field>
+                <Field label="Directory/list reads"><Select value={String(draft.includeListReads)} onChange={event => change('includeListReads', event.target.value === 'true')}>
+                    <option value="false">Hide directory/list reads</option><option value="true">Include directory/list reads</option>
+                </Select></Field>
                 <Field label="Audit trail reads"><Select value={String(draft.includeAuditReads)} onChange={event => change('includeAuditReads', event.target.value === 'true')}>
-                    <option value="false">Hide general audit reads</option><option value="true">Include general audit reads</option>
+                    <option value="false">Hide audit trail reads</option><option value="true">Include audit trail reads</option>
                 </Select></Field>
                 <Button type="submit" disabled={loading}>Apply filters</Button>
                 <Button type="button" variant="ghost" onClick={() => { setDraft(blankFilters); setDraftService(ALL); restart(blankFilters, ALL); }}>Clear</Button>
@@ -133,7 +138,7 @@ function AuditDirectory() {
                 </div>}
             </>}
         </Panel>
-        <p className="text-xs text-fg-faint">Times use your local timezone. Actor names and roles reflect current user profiles; unavailable names appear as Unknown actor. IDs are shown as recorded. New records can shift results between pages. User-service Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>
+        <p className="text-xs text-fg-faint">Directory/list reads and audit trail reads are hidden by default; include them using the filters above. All audit entries remain saved. Times use your local timezone. Actor names and roles reflect current user profiles; unavailable names appear as Unknown actor. IDs are shown as recorded. New records can shift results between pages. User-service Cognito records can arrive several minutes after an event; an unconfirmed outcome is not proof of success.</p>
         {selected && <Modal title="Audit Record" onClose={() => setSelected(null)} wide centered viewport={Boolean(ingestionDetails(selected))}>
             <div className="grid sm:grid-cols-2 gap-x-6">
                 <KeyVal k="Record ID" v={selected.logId} /><KeyVal k="Recorded time (UTC)" v={selected.dateTime} />

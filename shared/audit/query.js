@@ -19,6 +19,28 @@ function buildAuditLogQueries(filters) {
     conditions.push(`entity_id <> ${bind('audit_log')}`);
   }
 
+  if (filters.includeListReads === false) {
+    // Values are stored as text, including plain text and legacy malformed JSON.
+    // PostgreSQL 16 validates jsonb before casting; unknown reads stay visible.
+    const value = `(CASE WHEN pg_input_is_valid(after_value, 'jsonb')
+      THEN after_value::jsonb ELSE '{}'::jsonb END)`;
+    // Match known collection reads in their own service schema. Never hide a
+    // mutation just because its target or payload happens to look like a list.
+    conditions.push(`NOT (crud_action = 'Read'
+      AND ${value}->>'resource' IS DISTINCT FROM 'audit_log'
+      AND COALESCE(CASE current_schema()
+      WHEN 'users' THEN entity_id = 'users:list'
+      WHEN 'clients' THEN entity_id IN ('clients:list', 'clients:active-accounts')
+        OR ${value}->>'entityType' = 'AccountList'
+      WHEN 'transactions' THEN entity_id IN ('transactions:list', 'ingestion-batches:list')
+        OR ${value}->>'resource' IN ('client-transactions', 'account-transactions')
+      WHEN 'scoring' THEN entity_id = 'churn-scores:list'
+      WHEN 'interactions' THEN entity_id = 'admin-interactions'
+        OR ${value}->>'resource' IN ('client_goal', 'interaction', 'task')
+      WHEN 'documents' THEN entity_id = 'onboarding_jobs:list'
+      ELSE FALSE END, FALSE))`);
+  }
+
   // These mappings are application constants, not request-supplied SQL names.
   const exactFilters = [
     ['entityId', 'entity_id'],
