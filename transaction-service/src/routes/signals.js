@@ -11,7 +11,7 @@
  * transactions are pooled across the accounts it was sent with, and a row counts only when both its
  * client and account match, so an account the caller pairs with the wrong client adds nothing.
  * Net flow is Completed deposits minus Completed withdrawals, as a decimal string. One aggregate
- * query; raw transactions are never returned. The read is audited as one Read entry.
+ * query; raw transactions are never returned. Not audited: only aggregates leave, for a service, not a person.
  */
 const { AppError } = require('@crm/shared');
 
@@ -78,7 +78,7 @@ function parseBody(body) {
 const iso = (value) => (value == null ? null : new Date(value).toISOString());
 
 /**
- * @param {{ db: { withTransaction: Function, writeAudit: Function }, now?: () => Date }} deps  `now` is for tests
+ * @param {{ db: { query: Function }, now?: () => Date }} deps  `now` is for tests
  */
 function createSignalRoutes({ db, now = () => new Date() }) {
   async function signals(req, res) {
@@ -89,18 +89,9 @@ function createSignalRoutes({ db, now = () => new Date() }) {
     // One (client, account) pair per row, so each account is matched only with its own client.
     const pairs = clients.flatMap((c) => c.accountIds.map((a) => [c.clientId, a]));
 
-    const rows = await db.withTransaction(async (tx) => {
-      const result = await tx.query(SIGNALS_SQL, [
-        pairs.map((p) => p[0]), pairs.map((p) => p[1]), recentFrom, to, previousFrom,
-      ]);
-      await db.writeAudit(tx, {
-        crudAction: 'Read',
-        entityId: 'transactions:signals',
-        agentId: req.caller.clientId,
-        afterValue: { windowDays, clientCount: clients.length },
-      });
-      return result.rows;
-    });
+    const { rows } = await db.query(SIGNALS_SQL, [
+      pairs.map((p) => p[0]), pairs.map((p) => p[1]), recentFrom, to, previousFrom,
+    ]);
 
     const byClient = new Map(rows.map((r) => [r.client_id, r]));
     res.json({

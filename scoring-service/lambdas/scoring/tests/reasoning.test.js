@@ -43,7 +43,7 @@ test("reuse rule: each condition alone triggers new reasoning", () => {
     assert.deepEqual(decide({ previous: null }), { generate: true, cause: CAUSES.NONE_YET });
     assert.deepEqual(decide({ previous: fresh({ reasoning: null }) }), { generate: true, cause: CAUSES.NONE_YET });
     assert.deepEqual(decide({ previous: fresh({ reasoningGeneratedAt: new Date(T0 - 7 * DAY - 1).toISOString() }) }), { generate: true, cause: CAUSES.EXPIRED });
-    assert.deepEqual(decide({ previous: fresh({ reasoningModel: "stub" }), model: "anthropic.claude-3-haiku-20240307-v1:0" }), { generate: true, cause: CAUSES.MODEL_CHANGED });
+    assert.deepEqual(decide({ previous: fresh({ reasoningModel: "stub" }), model: "apac.amazon.nova-lite-v1:0" }), { generate: true, cause: CAUSES.MODEL_CHANGED });
     assert.deepEqual(decide({ previous: fresh({ riskLevel: "Med" }) }), { generate: true, cause: CAUSES.NEW_EPISODE });
     assert.deepEqual(decide({ current: { riskScore: 0.9, reasonKeys: ["failed_txn_rate"] } }), { generate: true, cause: CAUSES.REASONS_CHANGED });
     assert.deepEqual(decide({ current: { riskScore: 0.7999, reasonKeys: KEYS } }), { generate: true, cause: CAUSES.SCORE_MOVED });
@@ -154,11 +154,11 @@ test("run: stub reasoning is replaced the first night Bedrock is switched on, no
     const first = (await runOnce(deps)).scores[0];
     assert.equal(first.reasoningModel, "stub");
 
-    writer.modelId = "anthropic.claude-3-haiku-20240307-v1:0"; // REASONING_SOURCE switched to bedrock
+    writer.modelId = "apac.amazon.nova-lite-v1:0"; // REASONING_SOURCE switched to bedrock
     now = T0 + DAY;
     const second = (await runOnce(deps)).scores[0];
     assert.equal(writer.calls.length, 2, "new reasoning a day later, not after 7 days");
-    assert.equal(second.reasoningModel, "anthropic.claude-3-haiku-20240307-v1:0");
+    assert.equal(second.reasoningModel, "apac.amazon.nova-lite-v1:0");
     assert.equal(second.reasoningReused, false);
     const audit = deps.audit.filter((a) => a.attributeName === "reasoning").at(-1).afterValue;
     assert.equal(audit.generatedBecause, CAUSES.MODEL_CHANGED);

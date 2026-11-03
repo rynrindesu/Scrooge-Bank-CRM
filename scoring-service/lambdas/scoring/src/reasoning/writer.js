@@ -16,10 +16,9 @@
 
 const { BedrockRuntimeClient, ConverseCommand } = require("@aws-sdk/client-bedrock-runtime");
 
-// On demand in ap-southeast-1 (no cross-region profile). Model access must be enabled in the
-// account first (Bedrock console, one-time Marketplace agreement); see README.
-// Newer models (e.g. anthropic.claude-sonnet-5) need model access enabled first.
-const DEFAULT_MODEL_ID = "anthropic.claude-3-haiku-20240307-v1:0";
+// Amazon Nova Lite through the APAC inference profile: Nova is not offered on demand in
+// ap-southeast-1, and needs no model access agreement. See README.
+const DEFAULT_MODEL_ID = "apac.amazon.nova-lite-v1:0";
 const TIMEOUT_MS = 30000;
 const MAX_REASONING = 1200;
 const MAX_ACTIONS = 3;

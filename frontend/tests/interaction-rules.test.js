@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { completeLinkedTasksOnComplaintClose, followUpTaskTitle, needsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction, taskDisplayTitle } from '../src/interaction-rules.js';
+import { canCompleteTask, completeLinkedTasksOnComplaintClose, followUpTaskTitle, isComplaintTask, needsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction, taskDisplayTitle } from '../src/interaction-rules.js';
 import { normalizeLegacyInteraction } from '../src/interaction-rules.js';
 
 test('follow-up tasks are created for required follow-ups and unresolved complaints', () => {
@@ -66,4 +66,14 @@ test('task display titles identify complaint and required follow-up tasks consis
     assert.equal(taskDisplayTitle({ interactionType: 'Complaint', notes: 'can u check this' }), 'Complaint: can u check this');
     assert.equal(taskDisplayTitle({ interactionType: 'General Enquiry', interactionOutcome: 'Follow-up Required', notes: 'get back to client' }), 'Follow-up required: get back to client');
     assert.equal(taskDisplayTitle({ interactionType: 'General Enquiry', interactionOutcome: 'Resolved', notes: 'review account' }), 'review account');
+});
+
+test('complaint-linked tasks use complaint lifecycle instead of direct completion', () => {
+    const complaintTask = { interactionId: 'int-1', interactionType: 'Complaint' };
+    const regularTask = { interactionId: 'int-2', interactionType: 'General Enquiry' };
+
+    assert.equal(isComplaintTask(complaintTask), true);
+    assert.equal(canCompleteTask(complaintTask), false);
+    assert.equal(isComplaintTask(regularTask), false);
+    assert.equal(canCompleteTask(regularTask), true);
 });

@@ -13,6 +13,7 @@ handling come from `@crm/shared`.
 | GET | `/health` | public | Health check |
 | GET | `/api/admin/ingestion-batches?status=&from=&to=&page=&pageSize=` | Admin | Ingestion batch history (one batch = one ingested file), newest first |
 | GET | `/api/admin/ingestion-batches/{batchId}` | Admin | One batch with its checksum and per-record rejection reasons |
+| GET | `/api/transactions/ingest/status?since=` | Admin | Follows a run just asked for: the Admin-triggered batches that started since `since` (an ISO 8601 UTC time, at most 15 minutes ago), newest first, at most 100, as `{ items }` in the list's shape. The Ingestion Runs window checks it every few seconds until the run's batches appear. No audit entry (see below) |
 | GET | `/api/admin/transactions?status=&transactionType=&clientId=&accountId=&from=&to=&page=&pageSize=` | Admin | Transactions across all clients, newest first by transaction date. Each row also has `currency`, the currency of its account: one call to client-service per page (`POST /api/accounts/lookup`), `null` if client-service cannot answer. Other transaction endpoints do not return it, since a client's page already has its accounts |
 | GET | `/api/admin/transactions/audit-logs?entityId=&agentId=&crudAction=&from=&to=&includeAuditReads=&page=&pageSize=` | Admin | This service's audit trail (`transactions.audit_log`), newest first, for the Admin Audit page. Served by the shared `listAuditLogs()` handler (filters and paging as in `/shared/README.md`). Each view is itself audited |
 | GET | `/api/clients/{clientId}/transactions?status=&transactionType=&accountId=&from=&to=&page=&pageSize=` | Agent (client assigned to them), Admin, or an internal service | One client's transactions across all their accounts, newest first by transaction date |
@@ -20,7 +21,7 @@ handling come from `@crm/shared`.
 | GET | `/api/accounts/{accountId}/transactions?status=&transactionType=&from=&to=&page=&pageSize=` | Agent (client assigned to them), or Admin | One account's transactions, newest first by transaction date |
 | GET | `/api/transactions/{transactionId}` | Agent (client assigned to them), or Admin | One transaction, with its ingestion source file and ingestion time |
 | POST | `/api/transactions/account-summaries` | Service token only (client-service) | Body `{ "accountIds": [...] }` (1 to 100 UUIDs). Per account, the totals client-service needs to work out a balance: `netFlow` (Completed deposits minus Completed withdrawals, 2 decimals), `pendingCount` and `lastTransactionDate`, plus `asOf` (the end of the Singapore day of the newest Successful or PartiallySuccessful file). Accounts with no transactions are left out. No audit entry: only totals leave this service |
-| POST | `/api/transactions/signals` | Service token only (scoring Lambda) | Body `{ "windowDays": 30, "clients": [{ "clientId": "...", "accountIds": [...] }] }`: `windowDays` 1 to 365, up to 100 clients, up to 100 accounts each. Per client, pooled over the accounts sent with it (a row counts only when its client and account both match): `lastTransactionDate`, `recentCount`, `previousCount`, `recentNetFlow`, `previousNetFlow` and `recentFailedCount`. "Recent" is the last `windowDays`, "previous" the `windowDays` before that. Net flow is Completed deposits minus Completed withdrawals, as a decimal string. Aggregates only: raw transactions are never returned. Audited as one `Read` entry |
+| POST | `/api/transactions/signals` | Service token only (scoring Lambda) | Body `{ "windowDays": 30, "clients": [{ "clientId": "...", "accountIds": [...] }] }`: `windowDays` 1 to 365, up to 100 clients, up to 100 accounts each. Per client, pooled over the accounts sent with it (a row counts only when its client and account both match): `lastTransactionDate`, `recentCount`, `previousCount`, `recentNetFlow`, `previousNetFlow` and `recentFailedCount`. "Recent" is the last `windowDays`, "previous" the `windowDays` before that. Net flow is Completed deposits minus Completed withdrawals, as a decimal string. Aggregates only: raw transactions are never returned. No audit entry |
 | POST | `/api/transactions/ingest` | Admin | Manually re-trigger ingestion (recovery). Puts the same message the daily schedule sends on the ingestion queue, with `triggeredBy: "Admin"` and the Admin's user ID as `requestedBy`, and answers `202 { "status": "queued", "requestId": "..." }`. The Lambda does the work exactly as for a scheduled run: files already ingested are skipped, failed ones are retried, and the batch is recorded as `Admin`. Needs `INGESTION_QUEUE_URL`. The request is audited |
 
 ### Who may call what
@@ -28,7 +29,7 @@ handling come from `@crm/shared`.
 Three routes accept service tokens:
 
 - `GET /api/clients/{clientId}/transactions` is read by the interaction-service client snapshot. A service caller skips the
-  assigned-Agent check, because the caller has already made it, and its read is audited under the service's client ID.
+  assigned-Agent check, because the caller has already made it.
 - `POST /api/transactions/account-summaries` is for service tokens only (client-service). User tokens get 403.
 - `POST /api/transactions/signals` is for the scoring service token only. User tokens, Agents and Admins get 403.
 
@@ -63,12 +64,13 @@ returned or saved without its entry. The service can only insert and read audit 
 | A client's transaction summary | the client ID | `client-transactions-summary` |
 | An account's transactions | the account ID | `account-transactions` |
 | One transaction | the transaction ID | `transaction` |
-| Transaction signals (scoring) | `transactions:signals` | none (`afterValue` has `windowDays` and `clientCount`) |
 | Viewing this audit trail | `audit_log`, or the entity filter | `audit_log`, written by the shared handler |
 
 The `resource` tag exists because the IDs are all plain UUIDs: it tells the Audit page what kind of read it was.
 
-**Not audited:** refused or failed requests (401, 403, 400 and errors), `account-summaries` (only totals leave this service),
+**Not audited:** refused or failed requests (401, 403, 400 and errors), `account-summaries` and `signals` (only aggregates leave this service),
+service-token reads of a client's transactions (the calling service audits the person),
+the run status (the run was audited when requested, and the window only checks it every few seconds; the 15-minute limit, Admin-only batches and 100-row cap stop it being used to read the history unaudited),
 and the currency lookups to client-service. The service never edits or deletes a transaction, so there are no `Update` or `Delete` entries.
 
 List responses are `{ items, page, pageSize, totalItems }`. `pageSize` defaults to 20 (max 100).
@@ -104,6 +106,7 @@ The ECS task needs these:
 | `tests/integration/` | Integration test against a throwaway local PostgreSQL in Docker (see Testing) |
 | `migrations/` | `001_create_ingestion_batch.sql`, `002_create_transaction.sql`, `003_create_account_summary_index.sql` (applied by hand as `transactions_svc`) |
 | `lambdas/ingestion/` | The ingestion Lambda (own package, own README) |
+| `LOCAL-SETUP.md` | How to run the databases, queue, worker, services and mock bank files locally, to see the transaction data |
 | `Dockerfile` | Build from the **repo root**: `docker build -f transaction-service/Dockerfile -t transaction-service .` |
 
 ## Run locally
@@ -131,6 +134,8 @@ tokens). Without a token every route except `/health` returns 401. Your `.env` i
 
 **Trying "Run ingestion now" locally** needs a fake queue and the local worker: see the commented block in
 `.env.example` and "Trying the Admin Run ingestion now button locally" in `lambdas/ingestion/README.md`.
+To set up everything you need to see the transaction data locally (databases, queue, worker, the other services and the mock
+bank files), follow [LOCAL-SETUP.md](LOCAL-SETUP.md).
 
 ## Testing
 
@@ -156,19 +161,19 @@ clean up leftovers with `npm run db:clean-test --workspace @crm/ingestion`.
 | File | What it checks |
 |---|---|
 | `tests/pagination.test.js` | Query-string checks: defaults, limits, filters, dates |
-| `tests/ingestion-batches.test.js` | The two batch-history handlers against a fake database |
+| `tests/ingestion-batches.test.js` | The batch-history handlers (list, detail and the run status) against a fake database |
 | `tests/transactions.test.js` | The all-transactions, single-transaction, client-transactions and account-transactions handlers: shape, order, filters as parameters, access, audit |
 | `tests/summary.test.js` | The client summary: the Singapore-day window, exact money sums, access and audit |
 | `tests/client-access.test.js` | The "may this user see this client" check, with a fake client-service |
 | `tests/account-currency.test.js` | The currency lookup for the Admin list: grouping by 100, and never throwing |
 | `tests/account-summaries.test.js` | `POST /api/transactions/account-summaries`: body checks, service-token-only access, the totals |
-| `tests/signals.test.js` | `POST /api/transactions/signals`: body checks, scoring-token-only access, the pooled counts and the audit entry |
+| `tests/signals.test.js` | `POST /api/transactions/signals`: body checks, scoring-token-only access, the pooled counts and that nothing is audited |
 | `tests/ingestion-trigger.test.js` | `POST /api/transactions/ingest`: Admin only, the queued message, the audit entry, a clean 503 without a queue |
 | `tests/audit-logs.test.js` | `GET /api/admin/transactions/audit-logs`: Admin only, the response shape, the view is audited, bad filters are rejected |
 | `tests/app.test.js` | Access rules over HTTP: 401, 403, 404, Admin allowed |
-| `tests/integration/ingestion-batches.integration.test.js` | The real SQL: order, paging, filters, details, injection attempts, and the audit entries for reads |
+| `tests/integration/ingestion-batches.integration.test.js` | The real SQL: order, paging, filters, details, injection attempts, the audit entries for reads, and the run status |
 | `tests/integration/account-summaries.integration.test.js` | The account totals against a real database, and the summary index from migration 003 |
-| `tests/integration/signals.integration.test.js` | The signals query against a real database, and its audit entry |
+| `tests/integration/signals.integration.test.js` | The signals query against a real database, and that it leaves no audit entry |
 
 ## Adding a route
 

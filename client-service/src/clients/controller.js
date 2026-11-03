@@ -5,6 +5,7 @@ const {
     uuidParameter,
     clientIdParameter,
     clientStatusParameter,
+    searchParameter,
     pagination,
 } = require("../validation/params");
 const { submissionKey } = require("../middleware/idempotency");
@@ -25,10 +26,16 @@ function createClientsController(service) {
     }
 
     async function listAll(req, res) {
-        const paging = pagination(req.query, ["status", "agentId"]);
+        const paging = pagination(req.query, ["status", "assignedAgentId", "search"]);
         const status = clientStatusParameter(req.query.status);
-        const agentId = req.query.agentId ? uuidParameter(req.query.agentId, "agentId") : undefined;
-        res.json(await service.listAll(req.user.userId, { ...paging, status, agentId }));
+        const assignedAgentId =
+            req.query.assignedAgentId === undefined
+                ? undefined
+                : uuidParameter(req.query.assignedAgentId, "assignedAgentId").toLowerCase();
+        const search = searchParameter(req.query.search);
+        res.json(
+            await service.listAll(req.user.userId, { ...paging, status, assignedAgentId, search }),
+        );
     }
 
     async function get(req, res) {
@@ -117,7 +124,14 @@ function createClientsController(service) {
         if (Object.keys(req.query).length)
             invalid("query", "Query parameters are not accepted.");
         const clientId = clientIdParameter(req.params.clientId).toLowerCase();
-        // Admins read any client's accounts (read-only); Agents only their own clients'.
+        // Admins and internal services read any client's accounts (read-only); Agents only their own
+        // clients'. A service has no req.user, so no assigned Agent to check, and its read is audited
+        // under its client id.
+        if (!req.user) {
+            return res.json(
+                await service.listAccounts({ clientId, actorId: req.caller.clientId }),
+            );
+        }
         res.json(
             await service.listAccounts(
                 req.user.role === "Admin"

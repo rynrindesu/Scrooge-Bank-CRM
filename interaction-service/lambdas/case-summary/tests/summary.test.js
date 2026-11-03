@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createProcessSummary } = require('../src/summary');
+const { createProcessSummary, createMarkFailed, isPermanent } = require('../src/summary');
 
 const CLIENT_ID = 'c0000000-0000-4000-8000-000000000001'; // Alice — from seed.sql
 
@@ -139,32 +139,128 @@ test('stores the model version from BEDROCK_MODEL_ID env var', async () => {
 
     await processSummary({ clientId: CLIENT_ID });
 
-    assert.equal(inserts[0][2], 'amazon.nova-pro-v1:0');
+    assert.equal(inserts[0][3], 'amazon.nova-pro-v1:0');
   } finally {
     delete process.env.BEDROCK_MODEL_ID;
   }
 });
 
-test('still generates summary when client-service or transaction-service is unreachable', async () => {
-  const { getBedrockClient, calls } = makeBedrockClient();
-  const { withTransaction, writeAudit, audits } = makeTx();
+test('fails the job instead of summarising without the profile or transactions', async () => {
+  for (const failing of ['client', 'transactions']) {
+    const { getBedrockClient, calls } = makeBedrockClient();
+    const { withTransaction, writeAudit, audits } = makeTx();
+    const processSummary = createProcessSummary({
+      getPool: makePool(),
+      callService: async (url) => {
+        if (url.includes('/transactions') === (failing === 'transactions')) throw new Error('connection refused');
+        return makeCallService()(url);
+      },
+      getBedrockClient,
+      withTransaction,
+      writeAudit,
+    });
+
+    await assert.rejects(processSummary({ clientId: CLIENT_ID }));
+
+    assert.equal(calls.length, 0, 'Bedrock must not be called with partial data');
+    assert.equal(audits.length, 0, 'nothing must be written');
+  }
+});
+
+test('updates the queued row to Ready and audits the status change', async () => {
+  const { getBedrockClient } = makeBedrockClient();
+  const queries = [];
+  const changes = [];
+  const before = new Date();
   const processSummary = createProcessSummary({
     getPool: makePool(),
-    callService: async () => { throw new Error('connection refused'); },
+    callService: makeCallService(),
     getBedrockClient,
-    withTransaction,
-    writeAudit,
+    withTransaction: async (fn) => fn({ query: async (sql, params) => { queries.push({ sql, params }); return { rows: [{ insight_id: INSIGHT_ROW.insight_id }] }; } }),
+    writeAudit: async () => assert.fail('an update must not write a Create audit'),
+    auditChanges: async (_, change) => { changes.push(change); },
   });
 
-  await processSummary({ clientId: CLIENT_ID });
+  await processSummary({ clientId: CLIENT_ID, insightId: INSIGHT_ROW.insight_id });
 
-  assert.equal(calls.length, 1, 'Bedrock must still be called');
-  assert.equal(audits.length, 1, 'insight row must still be written');
+  assert.match(queries[0].sql, /UPDATE client_insight/);
+  assert.match(queries[0].sql, /status = 'Queued'/);
+  assert.equal(queries[0].params[0], INSIGHT_ROW.insight_id);
+  assert.equal(queries[0].params[1], 'Generated summary text.');
+  assert.ok(queries[0].params[3] instanceof Date && queries[0].params[3] <= new Date() && queries[0].params[3] >= before, 'generated_at is the time the job started');
+  assert.deepEqual(changes[0].before, { status: 'Queued' });
+  assert.deepEqual(changes[0].after, { status: 'Ready' });
+  assert.equal(changes[0].entityId, INSIGHT_ROW.insight_id);
+  assert.equal(changes[0].agentId, 'system:case-summary');
+});
 
-  const body = JSON.parse(calls[0].body);
-  const prompt = body.messages[0].content[0].text;
-  assert.ok(prompt.includes('Unknown'), 'prompt must degrade gracefully for client name');
-  assert.ok(prompt.includes('None recorded.'), 'prompt must degrade gracefully for transactions');
+test('drops the result when the request was already marked Failed', async () => {
+  const { getBedrockClient } = makeBedrockClient();
+  const changes = [];
+  const processSummary = createProcessSummary({
+    getPool: makePool(),
+    callService: makeCallService(),
+    getBedrockClient,
+    withTransaction: async (fn) => fn({ query: async () => ({ rows: [] }) }),
+    writeAudit: async () => {},
+    auditChanges: async (_, change) => { changes.push(change); },
+  });
+
+  await processSummary({ clientId: CLIENT_ID, insightId: INSIGHT_ROW.insight_id });
+
+  assert.equal(changes.length, 0);
+});
+
+test('rejects an unexpected Bedrock response with a permanent error', async () => {
+  const { withTransaction, writeAudit, audits } = makeTx();
+  for (const body of [{}, { output: { message: { content: [] } } }, { output: { message: { content: [{ text: '  ' }] } } }]) {
+    const processSummary = createProcessSummary({
+      getPool: makePool(),
+      callService: makeCallService(),
+      getBedrockClient: () => ({ send: async () => ({ body: Buffer.from(JSON.stringify(body)) }) }),
+      withTransaction,
+      writeAudit,
+    });
+    await assert.rejects(processSummary({ clientId: CLIENT_ID }), (err) => err.name === 'BadResponseError' && isPermanent(err));
+  }
+  assert.equal(audits.length, 0);
+});
+
+test('only access, validation, missing-model and bad-response errors are permanent', () => {
+  for (const name of ['AccessDeniedException', 'ValidationException', 'ResourceNotFoundException', 'BadResponseError']) {
+    assert.equal(isPermanent({ name }), true, name);
+  }
+  for (const name of ['ThrottlingException', 'ModelTimeoutException', 'DEPENDENCY_UNAVAILABLE', 'Error']) {
+    assert.equal(isPermanent({ name }), false, name);
+  }
+});
+
+test('markFailed marks only a Queued row and audits the change', async () => {
+  const queries = [];
+  const changes = [];
+  const markFailed = createMarkFailed({
+    withTransaction: async (fn) => fn({ query: async (sql, params) => { queries.push({ sql, params }); return { rows: [{ insight_id: INSIGHT_ROW.insight_id }] }; } }),
+    auditChanges: async (_, change) => { changes.push(change); },
+  });
+
+  await markFailed({ insightId: INSIGHT_ROW.insight_id, reason: 'The summary could not be generated' });
+
+  assert.match(queries[0].sql, /status = 'Failed'/);
+  assert.match(queries[0].sql, /status = 'Queued'/);
+  assert.deepEqual(queries[0].params, [INSIGHT_ROW.insight_id, 'The summary could not be generated']);
+  assert.deepEqual(changes[0].after, { status: 'Failed' });
+});
+
+test('markFailed writes no audit when the row is no longer Queued', async () => {
+  const changes = [];
+  const markFailed = createMarkFailed({
+    withTransaction: async (fn) => fn({ query: async () => ({ rows: [] }) }),
+    auditChanges: async (_, change) => { changes.push(change); },
+  });
+
+  await markFailed({ insightId: INSIGHT_ROW.insight_id, reason: 'x' });
+
+  assert.equal(changes.length, 0);
 });
 
 test('throws when Bedrock call fails so SQS retries', async () => {

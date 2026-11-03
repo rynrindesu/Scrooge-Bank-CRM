@@ -136,9 +136,11 @@ it('2. 202 and SQS message when no fresh row exists', async () => {
   assert.deepEqual(await res.json(), { status: 'queued' });
   assert.equal(sqsSent.length, 1);
   assert.equal(sqsSent[0].clientId, EMPTY_ID);
-  assert.equal(sqsSent[0].sourceVersion, 'no-interactions');
+  assert.match(sqsSent[0].insightId, /^[0-9a-f-]{36}$/);
   assert.equal(sqsCommands[0].MessageGroupId, EMPTY_ID);
-  assert.match(sqsCommands[0].MessageDeduplicationId, /^[a-f0-9]{64}$/);
+  assert.equal(sqsCommands[0].MessageDeduplicationId, sqsSent[0].insightId);
+  const { rows: [queued] } = await pool.query('SELECT status FROM client_insight WHERE insight_id = $1', [sqsSent[0].insightId]);
+  assert.equal(queued.status, 'Queued');
   assert.equal(await readAuditCount(EMPTY_ID), auditsBefore + 1);
   const audit = await latestReadAudit(EMPTY_ID);
   assert.equal(audit.entity_id, EMPTY_ID);
@@ -146,7 +148,7 @@ it('2. 202 and SQS message when no fresh row exists', async () => {
   assert.deepEqual(JSON.parse(audit.after_value), { resource: 'case_summary', result: 'queued' });
 });
 
-it('3. repeated cache misses use the same FIFO deduplication ID', async () => {
+it('3. repeated requests while a job is Queued return 202 and send nothing more', async () => {
   sqsSent = [];
   sqsCommands = [];
   callServiceImpl = async (url) => ({ data: profileMap[url.split('/api/clients/')[1]] });
@@ -156,10 +158,25 @@ it('3. repeated cache misses use the same FIFO deduplication ID', async () => {
 
   assert.equal(first.status, 202);
   assert.equal(second.status, 202);
-  assert.equal(sqsCommands.length, 2);
-  assert.equal(sqsCommands[0].MessageGroupId, EMPTY_ID);
-  assert.equal(sqsCommands[1].MessageGroupId, EMPTY_ID);
-  assert.equal(sqsCommands[0].MessageDeduplicationId, sqsCommands[1].MessageDeduplicationId);
+  assert.equal(sqsCommands.length, 0, 'test 2 already queued this client');
+  const { rows } = await pool.query("SELECT count(*)::int AS n FROM client_insight WHERE client_id = $1 AND status = 'Queued'", [EMPTY_ID]);
+  assert.equal(rows[0].n, 1);
+});
+
+it('3b. a Failed request is returned as failed, and retry=true queues a new one', async () => {
+  sqsSent = [];
+  sqsCommands = [];
+  callServiceImpl = async (url) => ({ data: profileMap[url.split('/api/clients/')[1]] });
+  await pool.query("UPDATE client_insight SET status = 'Failed', failure_reason = 'test' WHERE client_id = $1 AND status = 'Queued'", [EMPTY_ID]);
+
+  const failed = await get(EMPTY_ID);
+  assert.equal(failed.status, 200);
+  assert.equal((await failed.json()).status, 'failed');
+  assert.equal(sqsCommands.length, 0);
+
+  const retried = await fetch(`${base}/api/clients/${EMPTY_ID}/case-summary?retry=true`, { headers: { Authorization: 'Bearer agent' } });
+  assert.equal(retried.status, 202);
+  assert.equal(sqsCommands.length, 1);
 });
 
 it('4. Admin bypasses the agent assignment check', async () => {

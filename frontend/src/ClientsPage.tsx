@@ -6,7 +6,8 @@ import { FilterCombobox } from './pages.js'
 import * as interactionApi from './api/interactions.js'
 import { formatMoney } from './money.js'
 import { formatDateOnly } from './date-utils.js'
-import { COMPLAINT_STATUSES, needsFollowUpTask, nextComplaintStatus, taskDisplayTitle } from './interaction-rules.js'
+import { needsFollowUpTask, taskDisplayTitle } from './interaction-rules.js'
+import { ComplaintLifecycleControls as SharedComplaintLifecycleControls, ComplaintStageFlow as SharedComplaintStageFlow, type ComplaintChange as SharedComplaintChange } from './ComplaintLifecycle'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
 import { IngestionPage } from './IngestionPage'
@@ -19,6 +20,8 @@ import * as userApi from './api/users.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
 import { NewClientChoice } from './NewClientChoice'
 import { getSnapshot } from './api/interactions.js'
+import { RECENT_LOADING, loadRecentTransactions, recentTransactionsView } from './recent-transactions.js'
+import { REFRESH_AFTER, bumpRevisions, initialRevisions } from './workspace-refresh.js'
 import { ClientTransactions } from './ClientTransactions'
 import { useClientRisk, ClientRiskSummary, useRiskLevels, RiskBadge, ChurnTaskCompleteModal } from './ChurnRisk'
 import { isChurnTask, clientsAtRisk, CHURN_TASK_TITLE, churnTaskSummary } from './churn-view.js'
@@ -49,7 +52,19 @@ type ClientProfile = ClientSummary & {
 }
 type ClientPage = { items: ClientSummary[]; page: number; pageSize: number; totalItems: number }
 type StatusFilter = '' | 'Active' | 'Deactivated'
+type AgentFilter = { userId: string; name: string } | null
 const PAGE_SIZE = 20
+const SEARCH_DELAY_MS = 300
+
+// Returns the value once it has stopped changing for delayMs, so typing sends one request.
+function useDebounced<T>(value: T, delayMs: number) {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs)
+    return () => clearTimeout(timer)
+  }, [value, delayMs])
+  return debounced
+}
 
 function errorMessage(error: unknown) {
   const status = (error as { status?: number })?.status
@@ -90,7 +105,7 @@ export function ClientsPage(props: Props) {
 // Production always receives the authenticated API module above.
 type AgentOption = { value: string; label: string }
 
-export function AssignedClients({ agent, api = clientApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn, onViewChurnDetails }: Props & { agent: Agent; api?: typeof clientApi }) {
+export function AssignedClients({ agent, api = clientApi, snapshotApi, initialClientId = null, initialReturn = 'risk', initialJobId, onInitialClientConsumed, onReturn, onViewChurnDetails }: Props & { agent: Agent; api?: typeof clientApi; snapshotApi?: typeof getSnapshot }) {
   const [selected, setSelected] = useState(initialClientId)
   const [returnTo] = useState(initialClientId ? initialReturn : null)
   const [page, setPage] = useState(1)
@@ -103,8 +118,9 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   const [showIngestion, setShowIngestion] = useState(false)
   const [showTransactions, setShowTransactions] = useState(false)
   const [status, setStatus] = useState<StatusFilter>('')
-  const [agentFilter, setAgentFilter] = useState('')
+  const [agentFilter, setAgentFilter] = useState<AgentFilter>(null)
   const [riskFilter, setRiskFilter] = useState('')
+  // Active Agents' names, shown above the agent ID in the Assigned agent column.
   const [agentOptions, setAgentOptions] = useState<AgentOption[]>([])
   // Admins get the All clients view; Agents keep their own assigned list.
   const allClients = canViewAllClients(agent)
@@ -142,7 +158,7 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
       setSelected(null)
     }
   }
-  if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} onViewChurnDetails={onViewChurnDetails} />
+  if (selected) return <Profile key={`${selected}:${revision}`} clientId={selected} agent={agent} api={api} snapshotApi={snapshotApi} onBack={back} onRetry={() => setRevision(value => value + 1)} backLabel={returnTo === 'risk' ? 'Churn Risk' : returnTo === 'tasks' ? 'Tasks' : 'All Clients'} onViewChurnDetails={onViewChurnDetails} />
 
   // + New Client asks for the method first; manual entry and AI-assisted onboarding are separate processes.
   if (choosing && !allClients) return <NewClientChoice onCancel={() => setChoosing(false)} onChoose={method => {
@@ -160,7 +176,7 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
     onChangeMethod={() => { setOnboarding(null); setChoosing(true) }} />
 
   return <>
-    <ClientList key={`${page}:${status}:${agentFilter}:${riskFilter}:${revision}`} api={api} admin={allClients} status={status}
+    <ClientList key={revision} api={api} admin={allClients} status={status}
       riskFilter={riskFilter} onRiskFilter={next => { setRiskFilter(next); setPage(1) }}
       onStatus={next => { setStatus(next); setPage(1) }} page={page} onPage={setPage} onSelect={setSelected}
       onRetry={() => setRevision(value => value + 1)} onCreate={() => setChoosing(true)}
@@ -172,15 +188,26 @@ export function AssignedClients({ agent, api = clientApi, initialClientId = null
   </>
 }
 
-function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRetry, onCreate, onReview, onTransactions, onIngestion, agentFilter = '', onAgentFilter, agentOptions = [], riskFilter = '', onRiskFilter }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void; agentFilter?: string; onAgentFilter?: (v: string) => void; agentOptions?: AgentOption[]; riskFilter?: string; onRiskFilter?: (v: string) => void }) {
+function ClientList({ api, admin, status, onStatus, agentFilter, onAgentFilter, agentOptions = [], page, onPage, onSelect, onRetry, onCreate, onReview, onTransactions, onIngestion, riskFilter = '', onRiskFilter }: { api: typeof clientApi; admin: boolean; status: StatusFilter; onStatus: (status: StatusFilter) => void; agentFilter: AgentFilter; onAgentFilter: (agent: AgentFilter) => void; agentOptions?: AgentOption[]; page: number; onPage: (page: number) => void; onSelect: (id: string) => void; onRetry: () => void; onCreate: () => void; onReview: (jobId: string) => void; onTransactions?: () => void; onIngestion?: () => void; riskFilter?: string; onRiskFilter?: (v: string) => void }) {
+  const [query, setQuery] = useState('')
+  // Agents pick a client from the page they are on.
   const [selectedClientId, setSelectedClientId] = useState('')
   const agentNamesMap = Object.fromEntries(agentOptions.map(o => [o.value, o.label]))
+  // Admins search every page on the server; Agents filter the page they are on.
+  const search = useDebounced(admin ? query.trim() : '', SEARCH_DELAY_MS)
+  const searchChanged = useRef(false)
+  useEffect(() => {
+    if (searchChanged.current) onPage(1)
+    searchChanged.current = true
+  }, [search]) // eslint-disable-line react-hooks/exhaustive-deps
+  const assignedAgentId = agentFilter?.userId ?? ''
   const load = useCallback(async (signal: AbortSignal): Promise<ClientPage> => {
-    const list = (p: number, size: number) => admin
-      ? api.listAdminClients({ page: p, pageSize: size, status, agentId: agentFilter, signal })
+    const list = (p: number, size: number): Promise<ClientPage> => admin
+      ? api.listAdminClients({ page: p, pageSize: size, status, assignedAgentId, search, signal })
       : api.listClients({ page: p, pageSize: size, signal })
     if (!riskFilter) return list(page, PAGE_SIZE)
-    // A risk filter needs every client (not just this page), so a match on any page is found.
+    // IDT-79: a risk filter needs every client matching the other filters (not just this page),
+    // so a match on any page is found.
     const items: ClientPage['items'] = []
     for (let p = 1; ; p += 1) {
       const result = await list(p, 100)
@@ -188,16 +215,17 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
       if (p * result.pageSize >= result.totalItems || !result.items.length) break
     }
     return { items, page: 1, pageSize: items.length, totalItems: items.length }
-  }, [api, admin, page, status, agentFilter, riskFilter])
+  }, [api, admin, page, status, assignedAgentId, search, riskFilter])
   const { data, error, loading: loadingClients } = useClientResource<ClientPage>(load)
-  // IDT-79: each client's current churn risk, and a filter by level across all pages, highest risk first.
+  // IDT-79: each client's current churn risk, and a filter by level on top of the others, highest risk first.
   const risks = useRiskLevels()
   const loading = loadingClients || (!!riskFilter && !risks)
   const matching: ClientPage['items'] | null = riskFilter ? clientsAtRisk(data?.items ?? [], risks, riskFilter) : null
   const clients = matching ?? data?.items ?? []
   const lastPage = matching ? Math.max(1, Math.ceil(matching.length / PAGE_SIZE)) : data ? Math.ceil(data.totalItems / data.pageSize) : 1
-  const filtered = selectedClientId ? clients.filter(c => c.clientId === selectedClientId)
+  const filtered = !admin && selectedClientId ? clients.filter(client => client.clientId === selectedClientId)
     : matching ? matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : clients
+  const filteredView = !!(search || status || agentFilter)
 
   return <div className="enter">
     <Panel title={admin ? 'All clients' : 'Clients'} right={<div className="flex gap-2">{admin && onTransactions && <Button size="sm" variant="ghost" onClick={onTransactions}>All Transactions</Button>}{admin && onIngestion && <Button size="sm" variant="ghost" onClick={onIngestion}>Ingestion Runs</Button>}<Button size="sm" variant="ghost" onClick={onRetry} disabled={loading}>Refresh</Button>{!admin && <Button size="sm" variant="primary" onClick={onCreate}>+ New Client</Button>}</div>}>
@@ -205,8 +233,9 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-3 py-3">
         <div className="flex flex-wrap gap-3 items-end">
           {!admin && <FilterCombobox label="Client" width="w-64" placeholder="All clients" value={selectedClientId || 'all'} onChange={v => setSelectedClientId(v === 'all' ? '' : v)} options={clients.map(c => ({ value: c.clientId, label: c.fullName }))} />}
-          {admin && <FilterCombobox label="Agent" width="w-56" placeholder="All agents" value={agentFilter || 'all'} onChange={v => onAgentFilter?.(v === 'all' ? '' : v)} options={agentOptions} />}
-          {admin && <FilterCombobox label="Client" width="w-56" placeholder="All clients" value={selectedClientId || 'all'} onChange={v => setSelectedClientId(v === 'all' ? '' : v)} options={clients.map(c => ({ value: c.clientId, label: c.fullName }))} />}
+          {/* The admin search box stays enabled while results load, so typing keeps focus. */}
+          {admin && <div className="w-full max-w-md"><Field label="Search all clients"><Input placeholder="name / id / email…" value={query} maxLength={100} onChange={event => setQuery(event.target.value)} /></Field></div>}
+          {admin && <div className="w-64"><AgentCombobox value={agentFilter} onChange={onAgentFilter} /></div>}
           {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>
             <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
           </Select></Field></div>}
@@ -214,7 +243,7 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
             <option value="">All</option><option value="High">High</option><option value="Med">Medium</option><option value="Low">Low</option><option value="Unscored">Unscored</option><option value="none">Not scored yet</option>
           </Select></Field></div>
         </div>
-        {data && !loading && <span className="font-mono text-[10px] text-fg-faint">{matching ? `${matching.length} client${matching.length === 1 ? '' : 's'} at this risk level, highest first` : `Showing ${filtered.length} of ${clients.length} on this page`}</span>}
+        {data && !loading && <span className="font-mono text-[10px] text-fg-faint">{matching ? `${matching.length} client${matching.length === 1 ? '' : 's'} at this risk level, highest first` : admin ? `${data.totalItems} ${data.totalItems === 1 ? 'client' : 'clients'}${filteredView ? ' match' : ''}` : `Showing ${filtered.length} of ${clients.length} on this page`}</span>}
       </div>
       {loading && <p role="status" className="p-6 text-sm text-fg-dim">Loading clients…</p>}
       {error && <LoadError message={error} onRetry={onRetry} />}
@@ -224,7 +253,7 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
           <th className="text-left font-normal px-4 py-2.5">Client</th>{admin && <th className="text-left font-normal px-4 py-2.5">Assigned agent</th>}<th className="text-center font-normal px-4 py-2.5">Accounts</th><th className="text-left font-normal px-4 py-2.5">Churn risk</th><th className="text-left font-normal px-4 py-2.5">Status</th><th aria-label="Open profile" />
         </tr></thead>
         <tbody>
-          {filtered.length === 0 && <tr><td colSpan={admin ? 6 : 5}><Empty label={selectedClientId || riskFilter ? 'No clients match the selected filter' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
+          {filtered.length === 0 && <tr><td colSpan={admin ? 6 : 5}><Empty label={(!admin && selectedClientId) || riskFilter ? 'No clients match the selected filter' : page > 1 ? 'No clients on this page. Use Previous to go back.' : admin ? (search || agentFilter ? 'No clients match these filters' : status ? `No ${status} clients` : 'No clients yet') : 'No clients are currently assigned to you'} /></td></tr>}
           {filtered.map(client => <tr key={client.clientId} onClick={() => onSelect(client.clientId)} className="border-b border-line-soft hover:bg-panel-2 cursor-pointer">
             <td className="px-4 py-3"><button className="text-left text-fg hover:text-signal cursor-pointer" onClick={event => { event.stopPropagation(); onSelect(client.clientId) }}>{client.fullName}</button><div className="font-mono text-[11px] text-fg-faint break-all">{client.clientId}</div></td>
             {admin && <td className="px-4 py-3">{agentNamesMap[client.assignedAgentId] && <div className="text-fg">{agentNamesMap[client.assignedAgentId]}</div>}<div className="font-mono text-[11px] text-fg-faint break-all">{client.assignedAgentId}</div></td>}
@@ -243,11 +272,72 @@ function ClientList({ api, admin, status, onStatus, page, onPage, onSelect, onRe
   </div>
 }
 
+type AgentChoice = { userId: string; firstName: string; lastName: string; status: string }
+
+// Admin filter: type to narrow the agent list by name, pick one to filter by their UUID.
+// The list loads on first open and includes disabled agents, who may still have clients.
+function AgentCombobox({ value, onChange }: { value: AgentFilter; onChange: (agent: AgentFilter) => void }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [agents, setAgents] = useState<AgentChoice[] | null>(null)
+  const [loadError, setLoadError] = useState(false)
+  const [active, setActive] = useState(0)
+  const requested = useRef(false)
+  const typed = useDebounced(text, SEARCH_DELAY_MS / 2)
+
+  function load() {
+    if (requested.current) return
+    requested.current = true
+    setLoadError(false)
+    userApi.listUsers(new URLSearchParams({ role: 'Agent', pageSize: '100' }).toString())
+      .then((result: { items: AgentChoice[] }) => setAgents(result.items))
+      .catch(() => { requested.current = false; setLoadError(true) })
+  }
+  const name = (agent: AgentChoice) => `${agent.firstName} ${agent.lastName}`
+  const needle = typed.trim().toLowerCase()
+  const matches = (agents ?? []).filter(agent => name(agent).toLowerCase().includes(needle))
+  function choose(agent: AgentChoice) {
+    onChange({ userId: agent.userId, name: name(agent) })
+    setText(''); setOpen(false)
+  }
+  function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); load(); setActive(index => Math.min(index + 1, matches.length - 1)) }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); setActive(index => Math.max(index - 1, 0)) }
+    else if (event.key === 'Enter' && open && matches[active]) { event.preventDefault(); choose(matches[active]) }
+    else if (event.key === 'Escape') { setOpen(false); setText('') }
+  }
+
+  return <div className="relative">
+    <Field label="Assigned agent">
+      <div className="flex">
+        <Input role="combobox" aria-expanded={open} aria-controls="agent-filter-options" aria-autocomplete="list"
+          placeholder={value ? value.name : 'All agents · type to search…'} value={open ? text : value?.name ?? ''}
+          className={value ? 'pr-8' : ''}
+          onFocus={() => { setOpen(true); load() }} onBlur={() => { setOpen(false); setText('') }}
+          onChange={event => { setText(event.target.value); setActive(0); setOpen(true) }} onKeyDown={onKeyDown} />
+        {value && <button type="button" aria-label="Clear agent filter" className="-ml-8 w-8 text-fg-faint hover:text-fg cursor-pointer"
+          onClick={event => { event.preventDefault(); onChange(null); setText('') }}>×</button>}
+      </div>
+    </Field>
+    {open && <ul id="agent-filter-options" role="listbox" className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto border border-line bg-panel text-[13px]">
+      {loadError ? <li className="px-3 py-2 text-fg-dim">Agents could not be loaded. Click away and reopen to retry.</li>
+        : agents === null ? <li className="px-3 py-2 text-fg-dim">Loading agents…</li>
+        : matches.length === 0 ? <li className="px-3 py-2 text-fg-dim">No agents match</li>
+        : matches.map((agent, index) => <li key={agent.userId} role="option" aria-selected={agent.userId === value?.userId}
+          className={`px-3 py-2 cursor-pointer ${index === active ? 'bg-panel-2 text-fg' : 'text-fg-dim'}`}
+          onMouseEnter={() => setActive(index)} onMouseDown={event => { event.preventDefault(); choose(agent) }}>
+          {name(agent)}{agent.status === 'Disabled' && <span className="ml-2 font-mono text-[10px] text-fg-faint">Disabled</span>}
+        </li>)}
+    </ul>}
+  </div>
+}
+
 function Placeholder({ title }: { title: string }) {
   return <DashCard title={title}><div className="font-mono text-[11px] text-fg-faint">Not available yet</div></DashCard>
 }
 
 type WorkspaceKind = 'goal' | 'interaction' | 'task'
+type WorkspaceResource = 'goals' | 'interactions' | 'tasks'
 type GoalRecord = { goalId: string; accountId: string | null; goalName: string; goalType: string; currentAmount: string; targetAmount: string; targetDate: string; status: string }
 type InteractionRecord = { interactionId: string; goalId: string | null; type: string; channel: string; notes: string; outcome: string; complaintStatus: string | null; createdAt: string }
 type TaskRecord = { taskId: string; interactionId: string | null; interactionType: string | null; interactionOutcome: string | null; complaintStatus: string | null; dueDate: string; priority: string; status: string; source?: string; notes: string | null; createdAt: string; updatedAt: string }
@@ -256,7 +346,7 @@ type OngoingTaskPriority = 'High' | 'Med' | 'Low'
 type AccountRecord = { accountId: string; type: string; status: string }
 type PageResult<T> = { items: T[] }
 type WorkspaceDetail = { kind: 'goal' | 'interaction' | 'task'; id: string }
-type ComplaintChange = { interactionId: string; nextStatus: string; resume: boolean }
+type ComplaintChange = SharedComplaintChange
 
 function priorityLabel(priority: string) {
   return priority === 'Med' ? 'Medium' : priority
@@ -294,7 +384,9 @@ function sortCompletedTasks(tasks: TaskRecord[]) {
 }
 
 function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clientId: string; clientName?: string; canCreate: boolean }) {
-  const [revision, setRevision] = useState(0)
+  const [revisions, setRevisions] = useState<Record<WorkspaceResource, number>>(initialRevisions)
+  // Reloads only the named lists, so a Retry or a save does not refetch the ones it cannot change.
+  const refresh = (...resources: readonly WorkspaceResource[]) => setRevisions(current => bumpRevisions(current, resources))
   // IDT-80: a churn follow-up (System) task is completed by logging an interaction, not with one click.
   const [completingChurn, setCompletingChurn] = useState<TaskRecord | null>(null)
   const [form, setForm] = useState<WorkspaceKind | null>(null)
@@ -318,10 +410,10 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const keys = useRef(createIdempotencyKeys())
-  const loadGoals = useCallback((signal: AbortSignal) => interactionApi.listClientGoals(clientId, { signal }), [clientId, revision])
-  const loadInteractions = useCallback((signal: AbortSignal) => interactionApi.listClientInteractions(clientId, { signal }), [clientId, revision])
-  const loadTasks = useCallback((signal: AbortSignal) => interactionApi.listClientTasks(clientId, { signal }), [clientId, revision])
-  const loadAccounts = useCallback((signal: AbortSignal) => clientApi.listAccounts(clientId, { signal }), [clientId, revision])
+  const loadGoals = useCallback((signal: AbortSignal) => interactionApi.listClientGoals(clientId, { signal }), [clientId, revisions.goals])
+  const loadInteractions = useCallback((signal: AbortSignal) => interactionApi.listClientInteractions(clientId, { signal }), [clientId, revisions.interactions])
+  const loadTasks = useCallback((signal: AbortSignal) => interactionApi.listClientTasks(clientId, { signal }), [clientId, revisions.tasks])
+  const loadAccounts = useCallback((signal: AbortSignal) => clientApi.listAccounts(clientId, { signal }), [clientId])
   const goals = useClientResource<PageResult<GoalRecord>>(loadGoals)
   const interactions = useClientResource<PageResult<InteractionRecord>>(loadInteractions)
   const tasks = useClientResource<PageResult<TaskRecord>>(loadTasks)
@@ -339,7 +431,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
     try {
       await interactionApi.updateClientTaskStatus(task.taskId, { status })
       setDetail(null)
-      setRevision(current => current + 1)
+      refresh(...REFRESH_AFTER.taskStatus)
     } catch (error) {
       setTaskUpdateError(error instanceof Error ? error.message : 'The task could not be updated. Try again.')
     } finally {
@@ -354,7 +446,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
     try {
       await interactionApi.updateClientComplaintStatus(clientId, complaintChange.interactionId, complaintChange.nextStatus)
       setComplaintChange(null)
-      setRevision(current => current + 1)
+      refresh(...REFRESH_AFTER.complaintStatus)
     } catch (error) {
       setComplaintChange(null)
       setComplaintUpdateError(error instanceof Error ? error.message : 'The complaint stage could not be updated. Try again.')
@@ -401,7 +493,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
         await interactionApi.createClientTask(clientId, taskDraft, { key: keys.current.task })
       }
       setForm(null)
-      setRevision(current => current + 1)
+      refresh(...REFRESH_AFTER[form])
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'The record could not be saved. Try again.')
     } finally {
@@ -425,7 +517,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
 
   return <>
     <Panel title="Goals" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-violet">{goalItems.length}</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('goal')}>+ Add</Button>}</div>}>
-      <WorkspaceList loading={goals.loading} error={goals.error} empty="No goals recorded." onRetry={() => setRevision(value => value + 1)}>
+      <WorkspaceList loading={goals.loading} error={goals.error} empty="No goals recorded." onRetry={() => refresh('goals')}>
         {goalItems.map(goal => <button key={goal.goalId} type="button" onClick={() => setDetail({ kind: 'goal', id: goal.goalId })} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet last:border-0">
           <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{goal.goalName}</strong><Badge tone={goal.status === 'Active' ? 'signal' : 'neutral'}>{goal.status}</Badge></div>
           <div className="mt-1 font-mono text-[10px] text-fg-faint">{goal.goalType} · {formatMoney(goal.currentAmount, 'SGD')} / {formatMoney(goal.targetAmount, 'SGD')} · by {dateText(goal.targetDate)}</div>
@@ -435,7 +527,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
     </Panel>
     <Panel title="Interactions" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-cyan">{interactions.data?.items.length ?? 0}</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('interaction')}>+ Add</Button>}</div>}>
       {interactions.loading ? <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
-        : interactions.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{interactions.error}</p><Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>
+        : interactions.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{interactions.error}</p><Button size="sm" onClick={() => refresh('interactions')}>Retry</Button></div>
         : <div className="flex flex-col h-96">
           <div className="flex-1 overflow-y-auto p-4">
             {(interactions.data?.items ?? []).length === 0
@@ -454,7 +546,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
     </Panel>
     <Panel title="Tasks" right={<div className="flex items-center gap-2"><span className="font-mono text-[10px] text-amber">{tasks.data?.items.filter(task => task.status !== 'Done').length ?? 0} open</span>{canCreate && <Button size="sm" variant="ghost" onClick={() => openForm('task')}>+ Add</Button>}</div>}>
       {tasks.loading ? <p role="status" className="p-4 text-xs text-fg-dim">Loading…</p>
-        : tasks.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{tasks.error}</p><Button size="sm" onClick={() => setRevision(value => value + 1)}>Retry</Button></div>
+        : tasks.error ? <div className="p-4 space-y-2"><p role="alert" className="text-xs text-danger">{tasks.error}</p><Button size="sm" onClick={() => refresh('tasks')}>Retry</Button></div>
         : (() => {
           const ongoing = sortOngoingTasks((tasks.data?.items ?? []).filter(task => task.status !== 'Done'), ongoingTaskSort)
           const hasDone = (tasks.data?.items ?? []).some(t => t.status === 'Done')
@@ -592,7 +684,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
       </Modal>
     })()}
     {completingChurn && <ChurnTaskCompleteModal task={{ taskId: completingChurn.taskId, clientId, notes: completingChurn.notes }} clientName={clientName}
-      onClose={() => setCompletingChurn(null)} onDone={() => { setCompletingChurn(null); setRevision(current => current + 1) }} />}
+      onClose={() => setCompletingChurn(null)} onDone={() => { setCompletingChurn(null); refresh(...REFRESH_AFTER.interaction) }} />}
     {complaintChange && <ConfirmDialog
       title={`${complaintChange.resume ? 'Resume Investigation' : complaintChange.nextStatus === 'Closed' ? 'Close Complaint' : complaintChange.nextStatus === 'Resolved' ? 'Mark Complaint Resolved' : 'Start Investigation'}`}
       message={complaintChange.resume
@@ -672,15 +764,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
 }
 
 function ComplaintStageFlow({ status, compact = false }: { status: string; compact?: boolean }) {
-  const tone = status === 'Open' ? 'danger' : status === 'Investigating' ? 'amber' : status === 'Resolved' ? 'signal' : 'neutral'
-  const activeIndex = COMPLAINT_STATUSES.indexOf(status)
-  return <div aria-label={`Complaint stage: ${status}`} className={`flex flex-wrap items-center gap-1.5 font-mono ${compact ? 'text-[9px]' : 'text-[10px]'} uppercase tracking-[0.08em]`}>
-    <span className="text-fg-faint">Complaint stage</span>
-    {COMPLAINT_STATUSES.map((stage, index) => <span key={stage} className="flex items-center gap-1.5">
-      {index > 0 && <span aria-hidden="true" className="text-fg-faint">›</span>}
-      {stage === status ? <Badge tone={tone} dot>{stage}</Badge> : <span className={index < activeIndex ? 'text-fg-dim' : 'text-fg-faint'}>{stage}</span>}
-    </span>)}
-  </div>
+  return <SharedComplaintStageFlow status={status} compact={compact} />
 }
 
 function ComplaintLifecycleControls({ interaction, canUpdate, busy, error, onRequest }: {
@@ -690,17 +774,7 @@ function ComplaintLifecycleControls({ interaction, canUpdate, busy, error, onReq
   error: string
   onRequest: (change: ComplaintChange) => void
 }) {
-  const status = interaction.complaintStatus ?? 'Open'
-  const nextStatus = nextComplaintStatus(status)
-  const nextAction = status === 'Open' ? 'Start Investigation' : status === 'Investigating' ? 'Mark as Resolved' : status === 'Resolved' ? 'Mark as Closed' : null
-  return <section className="space-y-3 border border-line-soft px-4 py-3">
-    <ComplaintStageFlow status={status} />
-    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-    {canUpdate && (nextStatus || status === 'Resolved') && <div className="flex justify-end gap-2">
-      {status === 'Resolved' && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRequest({ interactionId: interaction.interactionId, nextStatus: 'Investigating', resume: true })}>Resume Investigation</Button>}
-      {nextStatus && nextAction && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRequest({ interactionId: interaction.interactionId, nextStatus, resume: false })}>{nextAction} →</Button>}
-    </div>}
-  </section>
+  return <SharedComplaintLifecycleControls interaction={interaction} canUpdate={canUpdate} busy={busy} error={error} onRequest={onRequest} />
 }
 
 function WorkspaceList({ loading, error, empty, onRetry, children }: { loading: boolean; error: string; empty: string; onRetry: () => void; children: React.ReactNode }) {
@@ -772,30 +846,36 @@ function fmtTxnDate(d: string) {
   return new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
-function SnapshotTransactionsCard({ clientId }: { clientId: string }) {
-  const [preview, setPreview] = useState<any[] | null>(null)
+function SnapshotTransactionsCard({ clientId, snapshotApi = getSnapshot }: { clientId: string; snapshotApi?: typeof getSnapshot }) {
+  const [state, setState] = useState<any>(RECENT_LOADING)
   const [showAll, setShowAll] = useState(false)
+  const [revision, setRevision] = useState(0)
   useEffect(() => {
-    setPreview(null)
+    setState(RECENT_LOADING)
     const controller = new AbortController()
-    getSnapshot(clientId, { signal: controller.signal })
-      .then((res: any) => {
-        const items = res?.recentTransactions?.items
-        setPreview(Array.isArray(items) ? items : [])
-      })
-      .catch(() => { setPreview([]) })
+    loadRecentTransactions(snapshotApi, clientId, { signal: controller.signal }).then(next => { if (next) setState(next) })
     return () => controller.abort()
-  }, [clientId])
+  }, [clientId, snapshotApi, revision])
+  const view = recentTransactionsView(state)
+  const viewAll = <button onClick={() => setShowAll(true)} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer mt-1">View All Transactions →</button>
   return (
     <>
       <DashCard title="Transactions">
-        {preview === null ? (
+        {view.loading ? (
           <div className="font-mono text-[11px] text-fg-faint">Loading…</div>
-        ) : preview.length === 0 ? (
+        ) : view.error ? (
+          <div className="space-y-2">
+            <div role="alert" className="font-mono text-[11px] text-danger">{state.message}</div>
+            <div className="flex items-center gap-4">
+              <button onClick={() => setRevision(r => r + 1)} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
+              {viewAll}
+            </div>
+          </div>
+        ) : view.empty ? (
           <div className="font-mono text-[11px] text-fg-faint">No transactions</div>
         ) : (
           <div className="space-y-3">
-            {preview.map((t: any) => (
+            {state.items.map((t: any) => (
               <div key={t.transactionId} className="flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="font-mono text-[12px] text-fg">{t.transactionType}</div>
@@ -804,7 +884,7 @@ function SnapshotTransactionsCard({ clientId }: { clientId: string }) {
                 <span className={`tnum font-mono text-[12px] shrink-0 ${t.transactionType === 'Deposit' ? 'text-signal' : 'text-danger'}`}>{t.transactionType === 'Deposit' ? '+' : '-'}{Number(t.amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
             ))}
-            <button onClick={() => setShowAll(true)} className="font-mono text-[11px] uppercase tracking-[0.12em] text-fg-dim hover:text-fg cursor-pointer mt-1">View All Transactions →</button>
+            {viewAll}
           </div>
         )}
       </DashCard>
@@ -821,32 +901,55 @@ type CaseSummaryState =
   | { phase: 'loading' }
   | { phase: 'queued' }
   | { phase: 'ready'; insightId: string; summary: string[]; generatedAt: string; modelVersion: string }
+  | { phase: 'failed' }
+  | { phase: 'slow' }
   | { phase: 'error' }
+
+// While a summary is being generated the card asks again this often, and gives up waiting after the limit.
+const SUMMARY_POLL_MS = 5000
+const SUMMARY_WAIT_MS = 120000
 
 function CaseSummaryCard({ clientId }: { clientId: string }) {
   const [state, setState] = useState<CaseSummaryState>({ phase: 'loading' })
   const [showModal, setShowModal] = useState(false)
   const [revision, setRevision] = useState(0)
+  // Set by Retry for the next load only, so a later Refresh does not queue another summary.
+  const retryNext = useRef(false)
 
   useEffect(() => {
     setState({ phase: 'loading' })
     const controller = new AbortController()
-    interactionApi.getCaseSummary(clientId, { signal: controller.signal })
-      .then((res: any) => {
-        if (res?.status === 'queued') {
-          setState({ phase: 'queued' })
-        } else {
-          setState({
-            phase: 'ready',
-            insightId: res.insightId,
-            summary: (res.summary as string).split('\n').filter(Boolean),
-            generatedAt: res.generatedAt,
-            modelVersion: res.modelVersion,
-          })
-        }
-      })
-      .catch(() => setState({ phase: 'error' }))
-    return () => controller.abort()
+    const startedAt = Date.now()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = (retry: boolean) => {
+      interactionApi.getCaseSummary(clientId, { signal: controller.signal, retry })
+        .then((res: any) => {
+          if (controller.signal.aborted) return
+          if (res?.status === 'failed') {
+            setState({ phase: 'failed' })
+          } else if (res?.status === 'queued') {
+            if (Date.now() - startedAt >= SUMMARY_WAIT_MS) {
+              setState({ phase: 'slow' })
+              return
+            }
+            setState({ phase: 'queued' })
+            timer = setTimeout(() => load(false), SUMMARY_POLL_MS)
+          } else {
+            setState({
+              phase: 'ready',
+              insightId: res.insightId,
+              summary: (res.summary as string).split('\n').filter(Boolean),
+              generatedAt: res.generatedAt,
+              modelVersion: res.modelVersion,
+            })
+          }
+        })
+        .catch(() => { if (!controller.signal.aborted) setState({ phase: 'error' }) })
+    }
+    const retry = retryNext.current
+    retryNext.current = false
+    load(retry)
+    return () => { controller.abort(); clearTimeout(timer) }
   }, [clientId, revision])
 
   const fmtTime = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Singapore' })
@@ -858,13 +961,24 @@ function CaseSummaryCard({ clientId }: { clientId: string }) {
         {state.phase === 'queued' && (
           <div className="space-y-2">
             <div className="flex items-center gap-2 font-mono text-[11px] text-violet"><span className="inline-block h-1.5 w-1.5 animate-pulse bg-violet" /> Generating AI case summary…</div>
+          </div>
+        )}
+        {state.phase === 'slow' && (
+          <div className="space-y-2">
+            <div className="font-mono text-[11px] text-fg-dim">Taking longer than expected.</div>
             <button onClick={() => setRevision(r => r + 1)} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Refresh →</button>
+          </div>
+        )}
+        {state.phase === 'failed' && (
+          <div className="space-y-2">
+            <div className="font-mono text-[11px] text-danger">The summary could not be generated.</div>
+            <button onClick={() => { retryNext.current = true; setRevision(r => r + 1) }} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
           </div>
         )}
         {state.phase === 'error' && (
           <div className="space-y-2">
             <div className="font-mono text-[11px] text-danger">Unable to load summary.</div>
-            <button onClick={() => setRevision(r => r + 1)} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
+            <button onClick={() => { retryNext.current = true; setRevision(r => r + 1) }} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
           </div>
         )}
         {state.phase === 'ready' && (
@@ -909,7 +1023,7 @@ function dateText(value: string) {
   return new Date(value).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
 }
 
-function Profile({ clientId, agent, api, onBack, onRetry, backLabel, onViewChurnDetails }: { clientId: string; agent: Agent; api: typeof clientApi; onBack: () => void; onRetry: () => void; backLabel: string; onViewChurnDetails?: (clientId: string) => void }) {
+function Profile({ clientId, agent, api, snapshotApi, onBack, onRetry, backLabel, onViewChurnDetails }: { clientId: string; agent: Agent; api: typeof clientApi; snapshotApi?: typeof getSnapshot; onBack: () => void; onRetry: () => void; backLabel: string; onViewChurnDetails?: (clientId: string) => void }) {
   const load = useCallback((signal: AbortSignal) => api.getClient(clientId, { signal }), [api, clientId])
   const { data: client, error, loading } = useClientResource<ClientProfile>(load)
   // IDT-78: this client's churn risk from scoring-service (Agents for their own clients, Admins any).
@@ -974,7 +1088,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel, onViewChurn
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
         <ClientWorkspace clientId={client.clientId} clientName={client.fullName} canCreate={isAgent && client.status === 'Active'} />
         <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
-        <SnapshotTransactionsCard clientId={client.clientId} />
+        <SnapshotTransactionsCard clientId={client.clientId} snapshotApi={snapshotApi} />
         <CaseSummaryCard clientId={client.clientId} />
       </div>
       {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
