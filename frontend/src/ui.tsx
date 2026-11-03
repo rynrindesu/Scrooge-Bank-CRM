@@ -43,12 +43,18 @@ export function Button({
 export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <div className="flex items-baseline justify-between mb-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim">{label}</span>
-        {hint && <span className="font-mono text-[10px] text-fg-faint">{hint}</span>}
-      </div>
+      <FieldHeading label={label} hint={hint} />
       {children}
     </label>
+  )
+}
+
+export function FieldHeading({ label, hint }: { label: string; hint?: string }) {
+  return (
+    <div className="flex items-baseline justify-between mb-1.5">
+      <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-dim">{label}</span>
+      {hint && <span className="font-mono text-[10px] text-fg-faint">{hint}</span>}
+    </div>
   )
 }
 
