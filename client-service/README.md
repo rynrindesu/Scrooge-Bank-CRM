@@ -112,6 +112,8 @@ its endpoint and additional audit metadata remain to be implemented.
 
 Assignment uses `assigned_agent_id`; `created_by` is historical. A missing or inaccessible profile returns the same 404. Profile responses include identity and income fields; the list only includes summary fields. Responses use `Cache-Control: no-store`.
 
+User-status checks use the shared authentication middleware's default 30-second cache, matching the other downstream services. This reduces repeated calls to user-service. Disabling an account or revoking a session can take up to 30 seconds to affect a cached authorization result. This is separate from caching client data; responses continue to use `Cache-Control: no-store`.
+
 ## Local configuration
 
 From the repository root, run `npm install` to register the workspace. Copy `client-service/.env.example` to `client-service/.env` and replace placeholders locally.
