@@ -188,13 +188,14 @@ class Deployment:
         service = outputs['ServiceName']
         command(self.cli + ['ecs', 'wait', 'services-stable', '--cluster', cluster, '--services', service])
         ids = self.aws('ecs', 'list-tasks', '--cluster', cluster, '--service-name', service)['taskArns']
-        require(len(ids) == 2, f'Expected two service tasks, found {len(ids)}.')
+        # Auto scaling may run more than the minimum of two tasks.
+        require(len(ids) >= 2, f'Expected at least two service tasks, found {len(ids)}.')
         tasks = self.aws('ecs', 'describe-tasks', '--cluster', cluster, '--tasks', *ids)['tasks']
         require(all(t['lastStatus'] == 'RUNNING' for t in tasks), 'Not all tasks are RUNNING.')
         require(all(t['taskDefinitionArn'] == outputs['TaskDefinitionArn'] for t in tasks),
                 'Tasks must run the task definition exported by the current stack.')
         hosts = {t['containerInstanceArn'] for t in tasks}
-        require(len(hosts) == 2, 'Tasks must run on distinct hosts.')
+        require(len(hosts) == len(tasks), 'Tasks must run on distinct hosts.')
         target_group = self.export('crm-compute-UserServiceTargetGroupArn')
         instances = self.aws('ecs', 'describe-container-instances', '--cluster', cluster,
                              '--container-instances', *sorted(hosts))['containerInstances']
@@ -204,7 +205,7 @@ class Deployment:
                     for b in c['networkBindings'] if b['containerPort'] == 3000}
         targets = self.aws('elbv2', 'describe-target-health', '--target-group-arn', target_group)['TargetHealthDescriptions']
         healthy = {(t['Target']['Id'], t['Target']['Port']) for t in targets if t['TargetHealth']['State'] == 'healthy'}
-        require(len(expected) == 2 and expected <= healthy, 'Both current task targets must be healthy.')
+        require(len(expected) == len(tasks) and expected <= healthy, 'All current task targets must be healthy.')
         url = self.export('crm-compute-ApiUrl') + '/api/users'
         try:
             response = urllib.request.urlopen(url, timeout=15)
@@ -227,7 +228,7 @@ class Deployment:
                     pass
             require(any(isinstance(e, dict) and e.get('service') == 'user-service' for e in entries),
                     f'No recent JSON application logs in {stream}.')
-        print('PASS: two running tasks on different hosts, both current targets healthy, anonymous users request is 401, JSON logs from both tasks.')
+        print(f'PASS: {len(tasks)} running tasks on different hosts, all current targets healthy, anonymous users request is 401, JSON logs from every task.')
         print('PASS: active CloudTrail trail, API/hosted-login event rule, shared maintenance schedule and current queue configuration.')
         print('Still required: live Cognito event delivery, duplicate/retry and daily catch-up acceptance; see user-service/AURORA-AUTO-PAUSE.md.')
         print('Still required: run the team /tests/auth-suite against ' + self.export('crm-compute-ApiUrl') + '. This script does not replace it.')

@@ -24,6 +24,18 @@ Parameters:
     Type: String
     Default: crm-frontend
     Description: Its <name>-AppUrl (app domain) and -DistributionDomainName (CloudFront domain) exports are the browser origins allowed by CORS.
+  MaxTasks:
+    Type: Number
+    Default: 3
+    MinValue: 2
+    MaxValue: 3
+    Description: Most tasks auto scaling may run. One task per host, so this cannot exceed the crm-compute MaxHosts.
+  CpuTargetPercent:
+    Type: Number
+    Default: 70
+    MinValue: 10
+    MaxValue: 90
+    Description: Average CPU, as a percentage of each task's 256 reserved units, that auto scaling holds the service at.
 
 Resources:
   LogGroup:
@@ -99,6 +111,7 @@ Resources:
           Image: !Sub
             - '${RepositoryUri}:${ImageTag}'
             - RepositoryUri: !ImportValue crm-compute-ScoringServiceRepositoryUri
+          Cpu: 256
           Memory: 512
           MemoryReservation: 256
           StopTimeout: 30
@@ -186,6 +199,34 @@ Resources:
           ContainerPort: 3000
       Tags:
         - { Key: project, Value: crm }
+
+  # Scales tasks on CPU, against the 256 units reserved above. CPU keeps reporting at
+  # zero traffic, unlike ALB request counts, so idle services still scale back in.
+  # distinctInstance allows one task per host, so a third task needs the third host.
+  ScalableTarget:
+    Type: AWS::ApplicationAutoScaling::ScalableTarget
+    Properties:
+      ServiceNamespace: ecs
+      ScalableDimension: ecs:service:DesiredCount
+      ResourceId: !Sub
+        - 'service/${ClusterName}/${ServiceName}'
+        - ClusterName: !ImportValue crm-compute-ClusterName
+          ServiceName: !GetAtt Service.Name
+      MinCapacity: 2
+      MaxCapacity: !Ref MaxTasks
+
+  CpuScalingPolicy:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: cpu-target-tracking
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref ScalableTarget
+      TargetTrackingScalingPolicyConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ECSServiceAverageCPUUtilization
+        TargetValue: !Ref CpuTargetPercent
+        ScaleOutCooldown: 60
+        ScaleInCooldown: 300
 
 Outputs:
   ServiceName:
