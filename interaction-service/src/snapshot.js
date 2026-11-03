@@ -59,6 +59,17 @@ function filterRecentTransactions(data, limit = 5) {
   return { ...data, items: sorted.slice(0, limit) };
 }
 
+// parallel is the normal behaviour. sequential is only the baseline for the load-test comparison.
+async function settleAll(tasks) {
+  if (process.env.SNAPSHOT_FETCH_MODE !== 'sequential') return Promise.allSettled(tasks.map((task) => task()));
+  const results = [];
+  for (const task of tasks) {
+    const [result] = await Promise.allSettled([task()]);
+    results.push(result);
+  }
+  return results;
+}
+
 function createSnapshotHandler(deps = {}) {
   const callService = deps.callService || shared.callService;
   const getPool = deps.getPool || shared.getPool;
@@ -79,20 +90,20 @@ function createSnapshotHandler(deps = {}) {
 
     const pool = await getPool();
 
-    const [accountsResult, transactionsResult, interactionsResult, goalsResult] = await Promise.allSettled([
-      callService(
+    const [accountsResult, transactionsResult, interactionsResult, goalsResult] = await settleAll([
+      () => callService(
         `${process.env.CLIENT_SERVICE_URL}/api/clients/${clientId}/accounts`,
         { timeoutMs: 3000, retries: 1 },
       ),
-      callService(
+      () => callService(
         `${process.env.TRANSACTION_SERVICE_URL}/api/clients/${clientId}/transactions?page=1&pageSize=5`,
         { timeoutMs: 3000, retries: 1 },
       ),
-      pool.query(
+      () => pool.query(
         'SELECT * FROM interaction WHERE client_id = $1 ORDER BY created_at DESC LIMIT 10',
         [clientId],
       ),
-      pool.query(
+      () => pool.query(
         'SELECT * FROM client_goal WHERE client_id = $1 ORDER BY created_at DESC',
         [clientId],
       ),
