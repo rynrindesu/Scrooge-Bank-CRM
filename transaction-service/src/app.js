@@ -55,6 +55,7 @@ function createApp({ db = shared, verifier, checkActive, clientAccess, accountCu
   app.get('/api/clients/:clientId/transactions/summary', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.summary));
   app.get('/api/accounts/:accountId/transactions', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.accountList));
   app.post('/api/transactions/signals', shared.requireService(), shared.asyncHandler(signals.signals));
+  app.get('/api/transactions/ingest/status', shared.requireRole('Admin'), shared.asyncHandler(batches.runStatus));
   app.get('/api/transactions/:transactionId', shared.requireRole('Agent', 'Admin'), shared.asyncHandler(transactions.detail));
   app.post('/api/transactions/ingest', shared.requireRole('Admin'), shared.asyncHandler(ingestion.trigger));
   app.post('/api/transactions/account-summaries', shared.requireService(), shared.asyncHandler(accountSummaries.summarise));

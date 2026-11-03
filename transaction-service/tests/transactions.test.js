@@ -361,13 +361,13 @@ test('an Agent who is not assigned is FORBIDDEN, with no query and nothing logge
   assert.deepEqual(db.audits, []);
 });
 
-test('a service caller is not asked the assignment check, and the read is logged under its client id', async () => {
+test('a service caller is not asked the assignment check, and the read is not audited here', async () => {
   const db = fakeDb();
   let asked = 0;
   const body = await runClientList(db, allow(() => (asked += 1, false)), { caller: SERVICE });
   assert.equal(asked, 0);
   assert.equal(body.items.length, 1);
-  assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: SERVICE.clientId, afterValue: { resource: 'client-transactions' } }]);
+  assert.deepEqual(db.audits, []);
 });
 
 test('a malformed client id is VALIDATION_FAILED before the check or the database', async () => {

@@ -6,7 +6,7 @@
  *
  * Checks what the unit tests can only fake: that the aggregate SQL runs, that the windows, the
  * Completed-only net flow, the failed count and the last transaction date are right, that an account
- * paired with the wrong client adds nothing, and that the read leaves one audit entry.
+ * paired with the wrong client adds nothing, and that the read leaves no audit entry.
  *
  * THE audit_log TABLE BELOW IS A TEST-ONLY STAND-IN for the database team's table.
  *
@@ -166,11 +166,10 @@ test('signals pool a client\'s accounts, with Completed-only net flow and the fa
   });
 });
 
-test('the read leaves one audit entry under the service', async () => {
+test('the read leaves no audit entry', async () => {
   const before = (await shared.query("SELECT count(*)::int AS n FROM audit_log WHERE entity_id = 'transactions:signals'")).rows[0].n;
   assert.equal((await post({ windowDays: 7, clients: [{ clientId: C1, accountIds: [A1] }] })).status, 200);
   const { rows } = await shared.query(
     "SELECT crud_action, agent_id FROM audit_log WHERE entity_id = 'transactions:signals' ORDER BY date_time DESC");
-  assert.equal(rows.length, before + 1);
-  assert.deepEqual(rows[0], { crud_action: 'Read', agent_id: 'internal' });
+  assert.equal(rows.length, before);
 });
