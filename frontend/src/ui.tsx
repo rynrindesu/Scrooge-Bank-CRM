@@ -1,5 +1,6 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
+import { DateInput } from './DateInput'
 
 /* Terminal-grade UI primitives — dense, hairline-bordered, mono-labelled */
 
@@ -54,6 +55,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 const inputCls = 'w-full bg-ink border border-line px-3 h-9 text-[13px] text-fg placeholder:text-fg-faint focus:border-signal transition-colors'
 
 export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  if (props.type === 'date') return <DateInput {...props} className={`${inputCls} ${props.className ?? ''}`} />
   return <input {...props} className={`${inputCls} ${props.className ?? ''}`} />
 }
 
