@@ -55,4 +55,16 @@ Requires `CLIENT_SERVICE_URL` and `TRANSACTION_SERVICE_URL`. Calls client-servic
 
 ### Case summary
 
-Requires `CLIENT_SERVICE_URL` and `CASE_SUMMARY_QUEUE_URL`. Serves the cached `client_insight` row if it is under 24 hours old and no newer interaction exists. Otherwise queues a generation request to SQS (FIFO, deduplication keyed on `clientId` + latest interaction timestamp) and returns `202 { "status": "queued" }`. Agents are restricted to their own assigned clients. Writes one `Read` audit row in both the cache-hit and queued paths.
+Requires `CLIENT_SERVICE_URL` and `CASE_SUMMARY_QUEUE_URL`. Serves the cached `client_insight` row if it is `Ready`, under 24 hours old and no newer interaction exists. Otherwise it saves a `Queued` row, sends a request to SQS (FIFO, deduplication keyed on the row's `insightId`) and returns `202 { "status": "queued" }`. Agents are restricted to their own assigned clients. Writes one `Read` audit row on every path.
+
+A request has a `status` on its `client_insight` row: `Queued`, `Ready` or `Failed` (with a `failure_reason`). Every change of status is audited.
+
+| Situation | Response |
+|---|---|
+| Fresh `Ready` row | `200` with the summary |
+| `Queued` for under 10 minutes | `202 { "status": "queued" }`, nothing is sent again |
+| `Queued` for over 10 minutes | Marked `Failed` (the Lambda died without recording it), then as below |
+| `Failed`, no newer interaction | `200 { "status": "failed", "message": "..." }`; nothing is queued |
+| `Failed` and `?retry=true`, or a newer interaction | A new `Queued` row and message, `202` |
+
+At most one `Queued` row exists per client (unique index), so two quick requests share one job. The Lambda marks a request `Failed` at once for errors a retry cannot fix (access denied, validation, an unreadable Bedrock reply), and on its last attempt for temporary ones. It never writes a summary when the client or transaction lookup fails. The queue's `maxReceiveCount` (2) must match `MAX_ATTEMPTS` in the Lambda handler and stay below the 10-minute limit (`STALE_QUEUED_MS`).

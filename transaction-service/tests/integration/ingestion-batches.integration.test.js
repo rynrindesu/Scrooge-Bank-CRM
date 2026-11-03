@@ -11,7 +11,8 @@
  * Checks what the unit tests can only fake: that the SQL runs, the newest-first order, the
  * paging and the filters return the right rows, that jsonb comes back as an array, that
  * an attempt to inject SQL through a filter is refused, and that each successful read leaves a
- * "Read" entry in the audit log (and a refused one leaves none).
+ * "Read" entry in the audit log (and a refused one leaves none). The run status route (following a run) is the exception:
+ * it returns only recent Admin batches, and leaves no entry.
  *
  * THE audit_log TABLE BELOW IS A TEST-ONLY STAND-IN for the database team's table, which
  * infrastructure/sql/setup-schemas.sql creates (a service migration must not). It has the
@@ -279,6 +280,38 @@ test('each successful read is audited: who looked, at what', async () => {
   ]);
 });
 
+test('the run status returns only recent Admin batches since the time, leaves no audit entry, and refuses old times', async () => {
+  const mine = ['dddddddd-0000-4000-8000-0000000000a1', 'dddddddd-0000-4000-8000-0000000000a2', 'dddddddd-0000-4000-8000-0000000000a3'];
+  const insert = (batchId, startOffsetSeconds, trigger) => shared.query(
+    `INSERT INTO ingestion_batch (batch_id, start_time, end_time, status, records_processed, records_accepted,
+       records_rejected, rejection_details, triggered_by)
+     VALUES ($1, now() - make_interval(secs => $2), now() - make_interval(secs => $2), 'Successful', 5, 5, 0, '[]', $3)`,
+    [batchId, startOffsetSeconds, trigger]);
+  try {
+    await insert(mine[0], 20, 'Admin'); // started 20 seconds ago, by an Admin
+    await insert(mine[1], 5, 'Admin'); // newer
+    await insert(mine[2], 10, 'EventDriven'); // not an Admin run
+    const since = encodeURIComponent(new Date(Date.now() - 60000).toISOString());
+    const before = (await auditRows()).length;
+    const res = await call(`/api/transactions/ingest/status?since=${since}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(ids(res), [mine[1], mine[0]], 'newest first, Admin batches only, none of the old October ones');
+    assert.equal(res.body.items[0].triggeredBy, 'Admin');
+    assert.equal((await auditRows()).length, before, 'checking on a run is not audited');
+    // A time later than the first batch leaves it out.
+    const later = encodeURIComponent(new Date(Date.now() - 10000).toISOString());
+    assert.deepEqual(ids(await call(`/api/transactions/ingest/status?since=${later}`)), [mine[1]]);
+    // The history cannot be read through it: an old or missing time, an Agent and a service token are refused.
+    assert.equal((await call('/api/transactions/ingest/status?since=1970-01-01T00:00:00Z')).status, 400);
+    assert.equal((await call('/api/transactions/ingest/status')).status, 400);
+    assert.equal((await call(`/api/transactions/ingest/status?since=${since}`, 'agent')).status, 403);
+    assert.equal((await call(`/api/transactions/ingest/status?since=${since}`, 'service')).status, 403);
+    assert.equal((await auditRows()).length, before, 'refusals are not audited either');
+  } finally {
+    await shared.query('DELETE FROM ingestion_batch WHERE batch_id = ANY($1)', [mine]);
+  }
+});
+
 test('a refused or failed read leaves no audit entry', async () => {
   const before = (await auditRows()).length;
   await call(`${LIST}?status=Done`); // 400
@@ -389,6 +422,7 @@ test('all transactions: every client, newest first, ties broken by id, with the 
     date: '2026-10-04T09:00:00.000Z',
     status: 'Failed',
     batchId: id(2),
+    currency: null, // from client-service, which this test has none of, so the page is still returned with no currency
   });
   assert.equal(res.body.items.find((i) => i.transactionId === tid(5)).batchId, id(3));
 });
@@ -540,11 +574,14 @@ test('transaction detail: every transaction has a batch, because the column is N
   );
 });
 
-test('transaction detail: access follows the assignment, and Admins are refused', async () => {
+test('transaction detail: an Agent needs the assignment, an Admin may open any, and a service token is refused', async () => {
   await seedTransactions();
   assert.equal((await call(`${ONE}/${tid(1)}`, 'agent')).status, 200); // CLIENT_A, assigned
   assert.equal((await call(`${ONE}/${tid(3)}`, 'agent')).status, 403); // CLIENT_B, someone else's
-  assert.equal((await call(`${ONE}/${tid(1)}`, 'admin')).status, 403); // Admins have no per-client access
+  const before = (await auditRows()).length;
+  assert.equal((await call(`${ONE}/${tid(3)}`, 'admin')).status, 200); // an Admin reads any client's transaction
+  assert.deepEqual((await auditRows()).slice(before), [{ crud_action: 'Read', entity_id: tid(3), agent_id: payloads.admin.sub }]);
+  assert.equal((await call(`${ONE}/${tid(1)}`, 'service')).status, 403);
 });
 
 test('transaction detail: unknown is 404 and malformed is 400', async () => {
@@ -595,21 +632,22 @@ test('client transactions: the path client cannot be overridden from the query s
   assert.equal((await call(`${clientTxns(CLIENT_A)}?clientId=${CLIENT_B}`, 'agent')).status, 400);
 });
 
-test('client transactions: another Agent\'s client is 403, an Admin is 403, a bad id is 400', async () => {
+test('client transactions: another Agent\'s client is 403, an Admin may read any client, a bad id is 400', async () => {
   await seedTransactions();
   assert.equal((await call(clientTxns(CLIENT_B), 'agent')).status, 403);
-  assert.equal((await call(clientTxns(CLIENT_A), 'admin')).status, 403);
+  const before = (await auditRows()).length;
+  assert.equal((await call(`${clientTxns(CLIENT_B)}?${SEEDED}`, 'admin')).status, 200);
+  assert.deepEqual((await auditRows()).slice(before), [{ crud_action: 'Read', entity_id: CLIENT_B, agent_id: payloads.admin.sub }]);
   assert.equal((await call(clientTxns('nope'), 'agent')).status, 400);
 });
 
-test('client transactions: a service token reads any client, and is audited under its client id', async () => {
+test('client transactions: a service token reads any client, and the read is not audited here', async () => {
   await seedTransactions();
   const before = (await auditRows()).length;
   const b = await call(`${clientTxns(CLIENT_B)}?${SEEDED}`, 'service');
   assert.equal(b.status, 200);
   assert.deepEqual(txIds(b), [tid(6), tid(4), tid(3)]);
-  const added = (await auditRows()).slice(before);
-  assert.deepEqual(added, [{ crud_action: 'Read', entity_id: CLIENT_B, agent_id: 'internal' }]);
+  assert.deepEqual((await auditRows()).slice(before), [], 'the calling service audits the person');
 });
 
 test('client transactions: a service token is still refused on the other transaction routes', async () => {
@@ -652,10 +690,12 @@ test('account transactions: paging and filters, with an upper-case account id', 
   assert.deepEqual(txIds(await call(`${acctTxns(ACCOUNT_A1)}?from=2026-10-04&${SEEDED}`, 'agent')), [tid(5)]);
 });
 
-test('account transactions: another Agent\'s account, an Admin and a service token are 403', async () => {
+test('account transactions: another Agent\'s account is 403, an Admin may read any account, a service token is 403', async () => {
   await seedTransactions();
   assert.equal((await call(acctTxns(ACCOUNT_B1), 'agent')).status, 403);
-  assert.equal((await call(acctTxns(ACCOUNT_A1), 'admin')).status, 403);
+  const before = (await auditRows()).length;
+  assert.equal((await call(`${acctTxns(ACCOUNT_B1)}?${SEEDED}`, 'admin')).status, 200);
+  assert.deepEqual((await auditRows()).slice(before), [{ crud_action: 'Read', entity_id: ACCOUNT_B1, agent_id: payloads.admin.sub }]);
   assert.equal((await call(acctTxns(ACCOUNT_A1), 'service')).status, 403);
 });
 

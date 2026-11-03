@@ -1,18 +1,16 @@
 'use strict';
 
-const { createHash } = require('node:crypto');
 const { SQSClient, SendMessageCommand } = require('@aws-sdk/client-sqs');
 const shared = require('@crm/shared');
 
-function caseSummaryDeduplicationId(clientId, latestInteractionAt) {
-  const sourceVersion = latestInteractionAt instanceof Date
-    ? latestInteractionAt.toISOString()
-    : String(latestInteractionAt || 'no-interactions');
-
-  return createHash('sha256')
-    .update(`${clientId}:${sourceVersion}`)
-    .digest('hex');
-}
+// A request still Queued after this long is treated as lost (the Lambda died without recording a failure).
+// Keep it longer than the queue's retries: maxReceiveCount x visibility timeout in infrastructure/case-summary.yaml.
+const STALE_QUEUED_MS = 10 * 60 * 1000;
+const FAILED_MESSAGE = 'The summary could not be generated. Try again.';
+const AUDIT_FAILED_REASON = {
+  timeout: 'The summary took too long to generate',
+  queue: 'The request could not be queued',
+};
 
 // Functions to map snake_case database JSON to camelCase API response object
 function mapInteraction(row) {
@@ -133,6 +131,9 @@ function createCaseSummaryHandler(deps = {}) {
   const getPool = deps.getPool || shared.getPool;
   const writeAudit = deps.writeAudit || shared.writeAudit;
   const AppError = deps.AppError || shared.AppError;
+  const withTransaction = deps.withTransaction || shared.withTransaction;
+  const auditChanges = deps.auditChanges || shared.auditChanges;
+  const isUniqueViolation = deps.isUniqueViolation || shared.isUniqueViolation;
   const getSQSClient = deps.getSQSClient || (() => new SQSClient({ region: process.env.AWS_REGION || 'ap-southeast-1' }));
 
   return async function getCaseSummary(req, res) {
@@ -152,6 +153,7 @@ function createCaseSummaryHandler(deps = {}) {
       `SELECT ci.*
        FROM client_insight ci
        WHERE ci.client_id = $1
+         AND ci.status = 'Ready'
          AND ci.generated_at > now() - INTERVAL '24 hours'
          AND NOT EXISTS (
            SELECT 1 FROM interaction i
@@ -182,28 +184,89 @@ function createCaseSummaryHandler(deps = {}) {
       });
     }
 
-    const latestInteractionResult = await pool.query(
-      `SELECT max(created_at) AS latest_interaction_at
-       FROM interaction
-       WHERE client_id = $1`,
+    const markFailed = (insightId, reason) => withTransaction(async (tx) => {
+      const result = await tx.query(
+        `UPDATE client_insight
+            SET status = 'Failed', failure_reason = $2, updated_at = now()
+          WHERE insight_id = $1 AND status = 'Queued'
+          RETURNING insight_id`,
+        [insightId, reason],
+      );
+      if (!result.rows[0]) return;
+      await auditChanges(tx, {
+        entityId: insightId,
+        agentId: req.user.userId,
+        before: { status: 'Queued' },
+        after: { status: 'Failed' },
+        fields: ['status'],
+      });
+    });
+    const queued = async () => {
+      await auditRead('queued');
+      return res.status(202).json({ status: 'queued' });
+    };
+
+    // The request to act on: a Queued one if any exists (the unique index allows one, and an old worker can leave it
+    // behind a newer Ready row), otherwise the newest. Also whether an interaction has been logged since.
+    const { rows: [latest] } = await pool.query(
+      `SELECT ci.insight_id, ci.status, ci.created_at,
+              EXISTS (SELECT 1 FROM interaction i
+                      WHERE i.client_id = $1 AND i.created_at > ci.created_at) AS has_newer_interaction
+       FROM client_insight ci
+       WHERE ci.client_id = $1
+       ORDER BY (ci.status = 'Queued') DESC, ci.created_at DESC
+       LIMIT 1`,
       [clientId],
     );
-    const latestInteractionAt = latestInteractionResult.rows[0].latest_interaction_at;
-    const sourceVersion = latestInteractionAt instanceof Date
-      ? latestInteractionAt.toISOString()
-      : 'no-interactions';
 
-    const sqs = getSQSClient();
-    await sqs.send(new SendMessageCommand({
-      QueueUrl: process.env.CASE_SUMMARY_QUEUE_URL,
-      MessageGroupId: clientId,
-      MessageDeduplicationId: caseSummaryDeduplicationId(clientId, sourceVersion),
-      MessageBody: JSON.stringify({ clientId, requestId: req.id, sourceVersion }),
-    }));
+    let status = latest?.status;
+    if (status === 'Queued') {
+      if (Date.now() - latest.created_at.getTime() < STALE_QUEUED_MS) return queued();
+      await markFailed(latest.insight_id, AUDIT_FAILED_REASON.timeout);
+      status = 'Failed';
+    }
+    // A failure is shown until the agent retries, unless a new interaction makes a new summary worthwhile.
+    if (status === 'Failed' && req.query.retry !== 'true' && !latest.has_newer_interaction) {
+      await auditRead('failed');
+      return res.json({ status: 'failed', message: FAILED_MESSAGE });
+    }
 
-    await auditRead('queued');
-    res.status(202).json({ status: 'queued' });
+    let insight;
+    try {
+      insight = await withTransaction(async (tx) => {
+        const result = await tx.query(
+          `INSERT INTO client_insight (client_id, status) VALUES ($1, 'Queued') RETURNING *`,
+          [clientId],
+        );
+        await writeAudit(tx, {
+          crudAction: 'Create',
+          entityId: result.rows[0].insight_id,
+          afterValue: { status: 'Queued' },
+          agentId: req.user.userId,
+        });
+        return result.rows[0];
+      });
+    } catch (err) {
+      // Another request queued this client first: there is already a job to wait for.
+      if (isUniqueViolation(err)) return queued();
+      throw err;
+    }
+
+    try {
+      await getSQSClient().send(new SendMessageCommand({
+        QueueUrl: process.env.CASE_SUMMARY_QUEUE_URL,
+        MessageGroupId: clientId,
+        // One id per request, so a retry is never dropped as a duplicate of the failed one.
+        MessageDeduplicationId: insight.insight_id,
+        MessageBody: JSON.stringify({ clientId, insightId: insight.insight_id, requestId: req.id }),
+      }));
+    } catch (err) {
+      await markFailed(insight.insight_id, AUDIT_FAILED_REASON.queue);
+      throw err;
+    }
+
+    return queued();
   };
 }
 
-module.exports = { caseSummaryDeduplicationId, createSnapshotHandler, createCaseSummaryHandler };
+module.exports = { createSnapshotHandler, createCaseSummaryHandler };

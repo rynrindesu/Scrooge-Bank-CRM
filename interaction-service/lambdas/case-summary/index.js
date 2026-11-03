@@ -1,6 +1,6 @@
 'use strict';
 
 const { createHandler } = require('./src/handler');
-const { processSummary } = require('./src/summary');
+const { processSummary, markFailed, isPermanent } = require('./src/summary');
 
-exports.handler = createHandler({ processSummary });
+exports.handler = createHandler({ processSummary, markFailed, isPermanent });

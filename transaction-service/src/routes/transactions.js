@@ -37,7 +37,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
   /**
    * Runs one list query. `uuids` are the filters the caller may send; `fixed` pins a filter that
    * came from the path (the client), so it can never be overridden from the query string.
-   * Records one Read audit entry for the whole read in the same snapshot.
+   * Records one Read audit entry for the whole read in the same snapshot, unless `audit` is null.
    */
   async function runList(req, res, { uuids, fixed = {}, audit, withCurrency = false }) {
     const { page, pageSize, offset, filters: supplied, from, to } = parseListQuery(req.query, {
@@ -72,12 +72,14 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, pageSize, offset],
       );
-      await db.writeAudit(tx, {
-        crudAction: 'Read',
-        entityId: audit.entityId,
-        agentId: audit.agentId,
-        ...(audit.resource && { afterValue: { resource: audit.resource } }),
-      });
+      if (audit) {
+        await db.writeAudit(tx, {
+          crudAction: 'Read',
+          entityId: audit.entityId,
+          agentId: audit.agentId,
+          ...(audit.resource && { afterValue: { resource: audit.resource } }),
+        });
+      }
       return { total: count.rows[0].count, rows: pageRows.rows };
     });
 
@@ -104,7 +106,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
    * One client's transactions across all their accounts.
    * - An Agent must be the client's assigned Agent (checked with client-service before any read).
    * - An internal service (the interaction-service snapshot) has already checked that, so the
-   *   check is skipped, and the read is audited under the service's client ID.
+   *   check is skipped.
    * - An Admin may read any client; the read is audited under their own user ID.
    * The role gate is applied where the route is registered (Agent, Admin or service).
    */
@@ -125,7 +127,7 @@ function createTransactionRoutes({ db, clientAccess = createClientAccess(), acco
     await runList(req, res, {
       uuids: ['accountId'],
       fixed: { clientId: id },
-      audit: { entityId: id, agentId: req.user ? req.user.userId : req.caller.clientId, resource: 'client-transactions' },
+      audit: req.user ? { entityId: id, agentId: req.user.userId, resource: 'client-transactions' } : null,
     });
   }
 
