@@ -147,7 +147,7 @@ done
    ```sh
    lambda @crm/ingestion ingestion crm-ingestion AccountLookupMode=api ClientServiceUrl=$API $API_ACCESS
    ```
-2. Build and upload the frontend. Put the API URL in `frontend/.env.production` as `VITE_API_URL`, `VITE_CLIENT_API_URL`, `VITE_TRANSACTION_API_URL`, `VITE_DOCUMENTS_API_URL`, `VITE_INTERACTION_API_URL` and `VITE_SCORING_API_URL`, then run `bash frontend/scripts/deploy.sh`.
+2. Build and upload the frontend. Put the API URL in `frontend/.env.production` as `VITE_API_URL`, `VITE_CLIENT_API_URL`, `VITE_TRANSACTION_API_URL`, `VITE_DOCUMENTS_API_URL`, `VITE_INTERACTION_API_URL`, `VITE_INTERACTION_SERVICE_URL` and `VITE_SCORING_API_URL`, then run `bash frontend/scripts/deploy.sh`.
 3. **MANUAL:** create the default accounts, `admin@crm.com` and `agent1@crm.com`, through the application. The first Root Admin comes from `user-service/scripts/bootstrap-root.js`; see `infrastructure/users-aurora-setup.md`.
 4. Set up [automatic deployment](#automatic-deployment).
 5. Schedules start `DISABLED`. To turn them on, deploy `crm-ingestion` or `crm-scoring` with `ScheduleState=ENABLED`.
