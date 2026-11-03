@@ -1,6 +1,7 @@
 # Mock IDs for onboarding tests
 
-Made by `scripts/make-test-ids.py`. Specimens only: no real person's details.
+Made by `scripts/make-test-ids.py`. Specimens only. Cards 11-22 borrow public figures'
+names as test labels; every other detail on them is made up.
 
 NRICs in `ic/` extract as ExtractionReady. Passports in `passport/` extract every field
 correctly but currently land in Manual Review: the parser scores passport fields by the
@@ -23,6 +24,17 @@ Each NRIC in `ic/` has its back (address side) in `ic-back/`, e.g. `ic-01.png` w
 | ic/ic-09.png | S8309081B | KAVITHA D/O RAMASAMY, born 1983-08-16 in Singapore |
 | ic/ic-10.png | S9810021J | NGUYEN VAN MINH, born 1998-02-11 in Vietnam |
 | ic/ic-11.png | S9211062A | CHARLIE KIRK, born 1992-06-21 in Singapore |
+| ic/ic-12.png | S8112041B | GEORGE FLOYD, born 1981-04-12 in Singapore |
+| ic/ic-13.png | S7613090F | BENJAMIN NETANYAHU, born 1976-09-03 in Malaysia |
+| ic/ic-14.png | S8914022F | BEN SHAPIRO, born 1989-02-26 in Singapore |
+| ic/ic-15.png | S9615071G | KILLIAN MBAPPE, born 1996-07-19 in Singapore |
+| ic/ic-16.png | S7816110H | PAUL MILLER, born 1978-11-08 in Philippines |
+| ic/ic-17.png | S6917032C | MAO ZEDONG, born 1969-03-22 in Singapore |
+| ic/ic-18.png | S7418083C | XI JINPING, born 1974-08-30 in Malaysia |
+| ic/ic-19.png | S8219051A | DONALD TRUMP, born 1982-05-16 in Singapore |
+| ic/ic-20.png | S9020120D | KIM JONG UN, born 1990-12-01 in Singapore |
+| ic/ic-21.png | S7721102J | JOSEPH STALIN, born 1977-10-27 in Singapore |
+| ic/ic-22.png | S8422060D | ADOLF HITLER, born 1984-06-09 in Singapore |
 | ic-back/ic-01-back.png | S8801031J | BLK 101 SAMPLE AVENUE 1, #03-12, SINGAPORE 560101 |
 | ic-back/ic-02-back.png | S9502070D | BLK 22 MODEL ROAD, #11-205, SINGAPORE 310022 |
 | ic-back/ic-03-back.png | S7903112G | 15 EXAMPLE GARDENS, SINGAPORE 289015 |
@@ -34,6 +46,17 @@ Each NRIC in `ic/` has its back (address side) in `ic-back/`, e.g. `ic-01.png` w
 | ic-back/ic-09-back.png | S8309081B | BLK 333 SAMPLE RISE, #05-56, SINGAPORE 680333 |
 | ic-back/ic-10-back.png | S9810021J | 9 PROTOTYPE PARK VIEW, UNIT 12, SINGAPORE 598009 |
 | ic-back/ic-11-back.png | S9211062A | BLK 77 SAMPLE CLOSE, #06-19, SINGAPORE 530077 |
+| ic-back/ic-12-back.png | S8112041B | BLK 12 MODEL CRESCENT, #04-31, SINGAPORE 510012 |
+| ic-back/ic-13-back.png | S7613090F | 27 EXAMPLE TERRACE, SINGAPORE 467027 |
+| ic-back/ic-14-back.png | S8914022F | BLK 305 MOCK AVENUE 6, #10-142, SINGAPORE 460305 |
+| ic-back/ic-15-back.png | S9615071G | BLK 64 TESTING DRIVE, #08-09, SINGAPORE 650064 |
+| ic-back/ic-16-back.png | S7816110H | BLK 518 DEMO STREET 2, #12-77, SINGAPORE 730518 |
+| ic-back/ic-17-back.png | S6917032C | 51 PLACEHOLDER WALK, SINGAPORE 279051 |
+| ic-back/ic-18-back.png | S7418083C | BLK 149 FICTION ROAD, #03-226, SINGAPORE 380149 |
+| ic-back/ic-19-back.png | S8219051A | BLK 90 SAMPLE PARK, #14-05, SINGAPORE 570090 |
+| ic-back/ic-20-back.png | S9020120D | BLK 233 PROTOTYPE LINK, #06-48, SINGAPORE 750233 |
+| ic-back/ic-21-back.png | S7721102J | BLK 41 EXAMPLE RISE, #09-63, SINGAPORE 540041 |
+| ic-back/ic-22-back.png | S8422060D | BLK 176 MOCK WALK, #05-110, SINGAPORE 610176 |
 | passport/passport-01.png | K7311611A | AHMAD FAIZAL HASSAN, MYS, expires 2031-06-20 |
 | passport/passport-02.png | E7312982C | BUDI SANTOSO, IDN, expires 2030-10-02 |
 | passport/passport-03.png | P7314353E | ANGELICA MAE REYES, PHL, expires 2032-03-27 |
@@ -44,6 +67,18 @@ Each NRIC in `ic/` has its back (address side) in `ic-back/`, e.g. `ic-01.png` w
 | passport/passport-08.png | N7321208Q | THOMAS NGUYEN, AUS, expires 2031-10-31 |
 | passport/passport-09.png | R7322579S | YUKI MARIKO TAKAHASHI, JPN, expires 2034-09-13 |
 | passport/passport-10.png | B7323950V | LENA MUELLER, D, expires 2033-04-06 |
+| passport/passport-11.png | K7332176A | CHARLIE KIRK, AUS, expires 2032-06-20 |
+| passport/passport-12.png | E7333547C | GEORGE FLOYD, D, expires 2031-04-11 |
+| passport/passport-13.png | P7334918E | BENJAMIN NETANYAHU, JPN, expires 2033-09-02 |
+| passport/passport-14.png | T7336289G | BEN SHAPIRO, PHL, expires 2030-02-25 |
+| passport/passport-15.png | X7337660J | KILLIAN MBAPPE, IDN, expires 2034-07-18 |
+| passport/passport-16.png | A7339031L | PAUL MILLER, MYS, expires 2031-11-07 |
+| passport/passport-17.png | M7340402N | ZEDONG MAO, GBR, expires 2030-03-21 |
+| passport/passport-18.png | N7341773Q | JINPING XI, IND, expires 2032-08-29 |
+| passport/passport-19.png | R7343144S | DONALD TRUMP, AUS, expires 2035-05-15 |
+| passport/passport-20.png | B7344515V | JONG UN KIM, GBR, expires 2033-11-30 |
+| passport/passport-21.png | H7345886X | JOSEPH STALIN, IDN, expires 2031-10-26 |
+| passport/passport-22.png | W7347257Y | ADOLF HITLER, PHL, expires 2032-06-08 |
 | fail/ic/ic-glare-over-number-and-name.png | | Manual Review: glare hides the NRIC number and name |
 | fail/ic/ic-blurred.png | | Manual Review: too blurred to read reliably |
 | fail/ic/ic-cropped-bottom.png | | Manual Review: date of birth, sex and country of birth are cut off |
