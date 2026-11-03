@@ -124,11 +124,11 @@ function createClientsController(service) {
             invalid("query", "Query parameters are not accepted.");
         const clientId = clientIdParameter(req.params.clientId).toLowerCase();
         // Admins and internal services read any client's accounts (read-only); Agents only their own
-        // clients'. A service has no req.user, so no assigned Agent to check, and its read is audited
-        // under its client id.
+        // clients'. A service has no req.user, so no assigned Agent to check.
+        // Internal reads use service credentials and do not create a user audit entry.
         if (!req.user) {
             return res.json(
-                await service.listAccounts({ clientId, actorId: req.caller.clientId }),
+                await service.listAccounts({ clientId, auditRead: false }),
             );
         }
         res.json(

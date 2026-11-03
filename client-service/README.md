@@ -94,7 +94,7 @@ frontend; existing client GET responses are unchanged.
 - `src/app.js`: wires global middleware, authentication, the client router and error handlers, with injectable database, authentication and storage dependencies for tests.
 - `src/clients/routes.js`: maps client and account endpoints to controllers and attaches the Agent role check and upload middleware.
 - `src/clients/controller.js`: reads HTTP inputs, validates requests, calls service operations and sends responses. Account requests keep query, content-type and client-ID validation before the submission-key check.
-- `src/clients/service.js`: implements client reads, manual creation and account operations. User list and profile reads hold row share locks while their Read audits commit; audit/commit failure prevents returning client data. Internal service-token profile reads and the service-only active-accounts read create no audit entry. Account creation checks assignment and verification under a row lock, then commits the account, audit and retry result together. Account listing is also audited.
+- `src/clients/service.js`: implements client reads, manual creation and account operations. User list and profile reads hold row share locks while their Read audits commit; audit/commit failure prevents returning client data. Internal service-token profile and account reads, and the service-only active-accounts read, create no audit entry. Account creation checks assignment and verification under a row lock, then commits the account, audit and retry result together. Account listing by an Agent or Admin is also audited.
 - `src/clients/validation.js`: validates and normalizes client and account fields.
 - `src/validation/params.js`: validates client IDs and pagination, and provides the common field-validation error helper.
 - `src/middleware/idempotency.js`: validates submission UUIDs from the `Idempotency-Key` header. Client creation uses its middleware before processing the upload; account creation uses its helper after checking the request format and client ID.
@@ -371,7 +371,7 @@ Five routes accept a service token (they are listed in `serviceRoutes` in `src/a
 | --- | --- |
 | `GET /api/clients/:clientId` | transaction-service's assignment check, and interaction-service's snapshot and case summary |
 | `GET /api/clients/active-accounts` | the scoring Lambda, to page through Active clients and their Active account IDs; service tokens only, with no audit entry |
-| `GET /api/clients/:clientId/accounts` | interaction-service's snapshot, to read a client's accounts; this read remains audited under the service's client ID |
+| `GET /api/clients/:clientId/accounts` | interaction-service's snapshot, to read a client's accounts; with no audit entry |
 | `POST /api/clients` | documents-service, to create a client when an Agent confirms an onboarding job (Path 2, see above) |
 | `POST /api/accounts/lookup` | the transaction-ingestion Lambda, to check that each CSV row's `clientId` owns its `accountId` |
 

@@ -804,7 +804,8 @@ function createClients(
 
     // Agents list their assigned clients' accounts; Admins (no agentId) any client's,
     // read-only. The read is audited under whoever made it.
-    async function listAccounts({ clientId, agentId, actorId = agentId }) {
+    // Only the service-token controller path opts out of the Read audit.
+    async function listAccounts({ clientId, agentId, actorId = agentId, auditRead = true }) {
         const items = await db.withTransaction(async (tx) => {
             if (agentId) {
                 await assignedClient(tx, clientId, agentId);
@@ -821,12 +822,14 @@ function createClients(
         WHERE client_id=$1 ORDER BY opened_at DESC, account_id DESC`,
                 [clientId],
             );
-            await shared.writeAudit(tx, {
-                crudAction: "Read",
-                entityId: clientId,
-                agentId: actorId,
-                afterValue: { entityType: "AccountList" },
-            });
+            if (auditRead) {
+                await shared.writeAudit(tx, {
+                    crudAction: "Read",
+                    entityId: clientId,
+                    agentId: actorId,
+                    afterValue: { entityType: "AccountList" },
+                });
+            }
             return rows;
         });
         // Balances are fetched after the read commits, in one call for all accounts.
