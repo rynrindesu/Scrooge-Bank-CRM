@@ -1,0 +1,55 @@
+# OWASP ZAP automation plan for the CRM API. Signs in as one agent through ZAP_AUTH_HEADER_VALUE.
+# The listed requests are all GET, but some scan rules also send POST requests, including to create
+# routes. In a local test they sent no PUT, PATCH or DELETE. These POSTs have invalid bodies and no
+# Idempotency-Key, so they should be rejected: check for stray records after the scan.
+# The scan also writes normal Read audit rows, which can't be deleted, so keep it to the test window.
+env:
+  contexts:
+    - name: crm-api
+      urls:
+        - ${TARGET_URL}
+      includePaths:
+        - ${TARGET_URL}/api/.*
+  parameters:
+    failOnError: false
+    failOnWarning: false
+    progressToStdout: true
+  vars: {}
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 20
+      scanOnlyInScope: true
+  - type: requestor
+    parameters:
+      user: ""
+    requests:
+      - { url: "${TARGET_URL}/api/clients?page=1&pageSize=20", method: GET }
+      - { url: "${TARGET_URL}/api/clients/${CLIENT_ID}", method: GET }
+      - { url: "${TARGET_URL}/api/clients/${CLIENT_ID}/accounts", method: GET }
+      - { url: "${TARGET_URL}/api/clients/${CLIENT_ID}/snapshot", method: GET }
+      - { url: "${TARGET_URL}/api/clients/${CLIENT_ID}/transactions?page=1&pageSize=20", method: GET }
+      - { url: "${TARGET_URL}/api/clients/${CLIENT_ID}/interactions?page=1&pageSize=20", method: GET }
+      - { url: "${TARGET_URL}/api/clients/${CLIENT_ID}/goals", method: GET }
+      - { url: "${TARGET_URL}/api/clients/${CLIENT_ID}/churn-score", method: GET }
+      - { url: "${TARGET_URL}/api/agents/${AGENT_ID}/tasks?page=1&pageSize=20", method: GET }
+      - { url: "${TARGET_URL}/api/users/me", method: GET }
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  - type: activeScan
+    parameters:
+      context: crm-api
+      # Access tokens last 15 minutes, so stop before this one expires.
+      maxScanDurationInMins: 12
+      threadPerHost: 2
+      delayInMs: 50
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: /zap/wrk/reports
+      reportFile: ${REPORT_NAME}
+      reportTitle: CRM API ZAP scan (${REPORT_NAME})

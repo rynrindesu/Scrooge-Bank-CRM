@@ -58,6 +58,11 @@ sftp-data/
 logs/
 *.log
 
+# ---------- Load and security test output (tokens, passwords, scan reports) ----------
+tests/load/.local/
+tests/load/results/
+tests/security/zap/reports/
+
 # ---------- OS & editor files ----------
 .DS_Store
 Thumbs.db
