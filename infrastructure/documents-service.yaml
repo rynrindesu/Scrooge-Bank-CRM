@@ -114,6 +114,13 @@ Resources:
                   - '${BucketArn}/onboarding/*'
                   - BucketArn:
                       Fn::ImportValue: !Sub '${ExtractionStackName}-ClientDocumentsBucketArn'
+              # Without this, S3 answers HEAD on a missing object with 403, not the 404 that
+              # retry-extraction needs to tell a job that never finished uploading.
+              - Sid: TellMissingDocumentsApart
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource:
+                  Fn::ImportValue: !Sub '${ExtractionStackName}-ClientDocumentsBucketArn'
               - Sid: DecryptOnboardingUploads
                 Effect: Allow
                 Action: kms:Decrypt
