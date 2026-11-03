@@ -1,6 +1,6 @@
 # Mock IDs for onboarding tests
 
-Made by `scripts/make-test-ids.py`. Specimens only. Cards 11-22 borrow public figures'
+Made by `scripts/make-test-ids.py`. Specimens only. Cards 11-26 borrow public figures'
 names as test labels; every other detail on them is made up.
 
 NRICs in `ic/` extract as ExtractionReady. Passports in `passport/` extract every field
@@ -35,6 +35,10 @@ Each NRIC in `ic/` has its back (address side) in `ic-back/`, e.g. `ic-01.png` w
 | ic/ic-20.png | S9020120D | KIM JONG UN, born 1990-12-01 in Singapore |
 | ic/ic-21.png | S7721102J | JOSEPH STALIN, born 1977-10-27 in Singapore |
 | ic/ic-22.png | S8422060D | ADOLF HITLER, born 1984-06-09 in Singapore |
+| ic/ic-23.png | S8623051H | ZHANG XUEFENG, born 1986-05-14 in Singapore |
+| ic/ic-24.png | S9424011E | SASAKI MAIKA, born 1994-01-17 in Malaysia |
+| ic/ic-25.png | S9125080B | MAX VERSTAPPEN, born 1991-08-05 in Singapore |
+| ic/ic-26.png | S8826121F | CHARLES LECLERC, born 1988-12-13 in Philippines |
 | ic-back/ic-01-back.png | S8801031J | BLK 101 SAMPLE AVENUE 1, #03-12, SINGAPORE 560101 |
 | ic-back/ic-02-back.png | S9502070D | BLK 22 MODEL ROAD, #11-205, SINGAPORE 310022 |
 | ic-back/ic-03-back.png | S7903112G | 15 EXAMPLE GARDENS, SINGAPORE 289015 |
@@ -57,6 +61,10 @@ Each NRIC in `ic/` has its back (address side) in `ic-back/`, e.g. `ic-01.png` w
 | ic-back/ic-20-back.png | S9020120D | BLK 233 PROTOTYPE LINK, #06-48, SINGAPORE 750233 |
 | ic-back/ic-21-back.png | S7721102J | BLK 41 EXAMPLE RISE, #09-63, SINGAPORE 540041 |
 | ic-back/ic-22-back.png | S8422060D | BLK 176 MOCK WALK, #05-110, SINGAPORE 610176 |
+| ic-back/ic-23-back.png | S8623051H | BLK 268 SAMPLE LINK, #07-34, SINGAPORE 550268 |
+| ic-back/ic-24-back.png | S9424011E | BLK 83 MODEL WALK, #13-120, SINGAPORE 520083 |
+| ic-back/ic-25-back.png | S9125080B | 62 EXAMPLE PARK, SINGAPORE 488062 |
+| ic-back/ic-26-back.png | S8826121F | BLK 427 DEMO ROAD, #02-58, SINGAPORE 680427 |
 | passport/passport-01.png | K7311611A | AHMAD FAIZAL HASSAN, MYS, expires 2031-06-20 |
 | passport/passport-02.png | E7312982C | BUDI SANTOSO, IDN, expires 2030-10-02 |
 | passport/passport-03.png | P7314353E | ANGELICA MAE REYES, PHL, expires 2032-03-27 |
@@ -79,6 +87,10 @@ Each NRIC in `ic/` has its back (address side) in `ic-back/`, e.g. `ic-01.png` w
 | passport/passport-20.png | B7344515V | JONG UN KIM, GBR, expires 2033-11-30 |
 | passport/passport-21.png | H7345886X | JOSEPH STALIN, IDN, expires 2031-10-26 |
 | passport/passport-22.png | W7347257Y | ADOLF HITLER, PHL, expires 2032-06-08 |
+| passport/passport-23.png | C7348628D | XUEFENG ZHANG, IDN, expires 2031-05-13 |
+| passport/passport-24.png | U7349999F | MAIKA SASAKI, D, expires 2033-01-16 |
+| passport/passport-25.png | Z7351370H | MAX VERSTAPPEN, PHL, expires 2032-08-04 |
+| passport/passport-26.png | K7352741A | CHARLES LECLERC, IND, expires 2034-12-12 |
 | fail/ic/ic-glare-over-number-and-name.png | | Manual Review: glare hides the NRIC number and name |
 | fail/ic/ic-blurred.png | | Manual Review: too blurred to read reliably |
 | fail/ic/ic-cropped-bottom.png | | Manual Review: date of birth, sex and country of birth are cut off |

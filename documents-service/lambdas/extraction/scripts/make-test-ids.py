@@ -3,9 +3,9 @@
 Each card is a different made-up person with its own identity number, so the same
 local database can onboard all of them without deleting clients in between.
 
-  fixtures/test-ids/ic/           22 NRICs that should extract cleanly (ExtractionReady)
+  fixtures/test-ids/ic/           26 NRICs that should extract cleanly (ExtractionReady)
   fixtures/test-ids/ic-back/      the back (address side) of each of those NRICs
-  fixtures/test-ids/passport/     22 passports that should extract cleanly
+  fixtures/test-ids/passport/     26 passports that should extract cleanly
   fixtures/test-ids/fail/ic/      NRICs that should go to Manual Review or be rejected on confirm
   fixtures/test-ids/fail/passport/ the same for passports
 The file name of each fail case says what should happen; README.md lists them all.
@@ -13,7 +13,7 @@ The file name of each fail case says what should happen; README.md lists them al
 NRIC numbers carry a valid check letter and passports a valid MRZ (check digits
 included), so extraction reads them like real documents. Passport nationalities
 are real ICAO codes (including Germany's "D") to exercise the country list.
-Every card says SPECIMEN. Cards 11-22 borrow public figures' names as test labels; every
+Every card says SPECIMEN. Cards 11-26 borrow public figures' names as test labels; every
 other detail on them, including nationality and date of birth, is made up.
 
 Run (needs Python 3 + Pillow) from this Lambda's folder, then save their Textract
@@ -56,6 +56,10 @@ NRICS = [
     ("KIM JONG UN", "M", "1990-12-01", "SINGAPORE"),
     ("JOSEPH STALIN", "M", "1977-10-27", "SINGAPORE"),
     ("ADOLF HITLER", "M", "1984-06-09", "SINGAPORE"),
+    ("ZHANG XUEFENG", "M", "1986-05-14", "SINGAPORE"),
+    ("SASAKI MAIKA", "F", "1994-01-17", "MALAYSIA"),
+    ("MAX VERSTAPPEN", "M", "1991-08-05", "SINGAPORE"),
+    ("CHARLES LECLERC", "M", "1988-12-13", "PHILIPPINES"),
 ]
 
 # Back of each NRIC above, in the same order: made-up address lines, postal code, date of issue.
@@ -83,6 +87,10 @@ NRIC_BACKS = [
     (["BLK 233 PROTOTYPE LINK", "#06-48"], "750233", "2012-04-13"),
     (["BLK 41 EXAMPLE RISE", "#09-63"], "540041", "2007-08-19"),
     (["BLK 176 MOCK WALK", "#05-110"], "610176", "2011-03-08"),
+    (["BLK 268 SAMPLE LINK", "#07-34"], "550268", "2006-09-12"),
+    (["BLK 83 MODEL WALK", "#13-120"], "520083", "2014-02-20"),
+    (["62 EXAMPLE PARK"], "488062", "2009-05-06"),
+    (["BLK 427 DEMO ROAD", "#02-58"], "680427", "2008-01-15"),
 ]
 
 # ICAO code, state name, nationality word, surname, given names, sex, date of birth, expiry.
@@ -111,6 +119,10 @@ PASSPORTS = [
     ("GBR", "UNITED KINGDOM", "BRITISH CITIZEN", "KIM", "JONG UN", "M", "1990-12-01", "2033-11-30"),
     ("IDN", "INDONESIA", "INDONESIAN", "STALIN", "JOSEPH", "M", "1977-10-27", "2031-10-26"),
     ("PHL", "PHILIPPINES", "FILIPINO", "HITLER", "ADOLF", "M", "1984-06-09", "2032-06-08"),
+    ("IDN", "INDONESIA", "INDONESIAN", "ZHANG", "XUEFENG", "M", "1986-05-14", "2031-05-13"),
+    ("D", "GERMANY", "DEUTSCH", "SASAKI", "MAIKA", "F", "1994-01-17", "2033-01-16"),
+    ("PHL", "PHILIPPINES", "FILIPINO", "VERSTAPPEN", "MAX", "M", "1991-08-05", "2032-08-04"),
+    ("IND", "INDIA", "INDIAN", "LECLERC", "CHARLES", "M", "1988-12-13", "2034-12-12"),
 ]
 
 
@@ -291,7 +303,7 @@ if __name__ == "__main__":
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
     readme = ["# Mock IDs for onboarding tests", "",
-              "Made by `scripts/make-test-ids.py`. Specimens only. Cards 11-22 borrow public figures'",
+              "Made by `scripts/make-test-ids.py`. Specimens only. Cards 11-26 borrow public figures'",
               "names as test labels; every other detail on them is made up.", "",
               "NRICs in `ic/` extract as ExtractionReady. Passports in `passport/` extract every field",
               "correctly but currently land in Manual Review: the parser scores passport fields by the",
