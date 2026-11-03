@@ -90,14 +90,16 @@ function createUsers(db, { notifyJob = async () => {} } = {}) {
       if (filters.status && !['Active','Disabled'].includes(filters.status)) v.invalid('status','must be Active or Disabled');
       return db.withTransaction(async tx => {
         await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-        const scope = actor.isRootAdmin && filters.role !== 'Agent' ? "role='Admin' AND NOT is_root_admin" : "role='Agent'";
+        const directoryRole = actor.isRootAdmin && filters.role !== 'Agent' ? 'Admin' : 'Agent';
+        const scope = directoryRole === 'Admin' ? "role='Admin' AND NOT is_root_admin" : "role='Agent'";
         const params = [];
         let where = scope;
         for (const name of ['role','status']) if (filters[name]) { params.push(filters[name]); where += ` AND ${name}=$${params.length}`; }
         const total = await tx.query(`SELECT count(*)::integer AS count FROM "user" WHERE ${where}`,params);
         const result = await tx.query(`SELECT * FROM "user" WHERE ${where} ORDER BY created_at,user_id LIMIT $${params.length+1} OFFSET $${params.length+2}`,
           [...params,pageSize,(page-1)*pageSize]);
-        await db.writeAudit(tx,{crudAction:'Read',entityId:'users:list',agentId:actor.userId});
+        await db.writeAudit(tx,{crudAction:'Read',entityId:'users:list',agentId:actor.userId,
+          afterValue:{resource:'users-directory',role:directoryRole,status:filters.status || null,page,pageSize}});
         return { items: result.rows.map(publicUser), page, pageSize, totalItems:total.rows[0].count };
       });
     },
