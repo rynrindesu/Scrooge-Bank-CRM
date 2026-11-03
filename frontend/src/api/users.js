@@ -10,12 +10,16 @@ let expiresAt = 0;
 let callbackPromise = null;
 let refreshPromise = null;
 let sessionVersion = 0;
+// Share only concurrent profile/directory reads, including StrictMode's repeated
+// effects. Settled responses are not cached: a later visit must be audited again.
+const pendingUserReads = new Map();
 export function clearSession() {
     sessionVersion += 1;
     accessToken = null;
     refreshToken = null;
     expiresAt = 0;
     callbackPromise = null;
+    pendingUserReads.clear();
     transactionsCache.clear(); // cached transaction data belongs to the session that read it
 }
 function saveSession(result) {
@@ -110,7 +114,25 @@ async function request(
         throw error;
     }
 
+    if (method !== 'GET' && path.startsWith('/api/users')) pendingUserReads.clear();
     return result;
+}
+
+function readUserResource(path) {
+    const existing = pendingUserReads.get(path);
+    if (existing) return existing;
+    const version = sessionVersion;
+    const pending = request(path).then(result => {
+        if (version !== sessionVersion) {
+            throw Object.assign(new Error('Your session has ended. Sign in again.'), { status: 401 });
+        }
+        return result;
+    }).finally(() => {
+        // A cleared session or completed write may already have started a new read.
+        if (pendingUserReads.get(path) === pending) pendingUserReads.delete(path);
+    });
+    pendingUserReads.set(path, pending);
+    return pending;
 }
 
 export async function authenticatedGet(
@@ -278,10 +300,10 @@ export async function logout() {
     clearSession();
     location.assign(result.logoutUrl);
 }
-export const me = () => request('/api/users/me');
+export const me = () => readUserResource('/api/users/me');
 export const updateMe = input => request('/api/users/me', 'PUT', input);
 export const listAudit = (query = '') => request(`/api/users/audit-logs${query ? `?${query}` : ''}`);
-export const listUsers = (query = '') => request(`/api/users${query ? `?${query}` : ''}`);
+export const listUsers = (query = '') => readUserResource(`/api/users${query ? `?${query}` : ''}`);
 export const createUser = (input, key) => request('/api/users', 'POST', input, { 'Idempotency-Key': key }); // reuse key for retries of the same form submission
 export const operation = (jobId) => request(`/api/users/operations/${encodeURIComponent(jobId)}`);
 export const updateUser = (id, input) => request(`/api/users/${encodeURIComponent(id)}`, 'PUT', input);

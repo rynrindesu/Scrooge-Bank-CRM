@@ -9,7 +9,9 @@
     "mock-core-banking"
   ],
   "scripts": {
-    "test": "npm test --workspaces --if-present"
+    "test": "npm test --workspaces --if-present",
+    "env:down": "node infrastructure/scripts/environment.js down",
+    "env:up": "node infrastructure/scripts/environment.js up"
   },
   "engines": {
     "node": ">=20"

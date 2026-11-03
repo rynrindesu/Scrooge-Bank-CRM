@@ -8,7 +8,7 @@ process.env.DB_SCHEMA = 'clients';
  *   - Active clients only, each with its Active account IDs (a closed account is never listed)
  *   - a client with no Active accounts comes back with accountIds: [] (scored as Unscored)
  *   - ?clientId= narrows to one client, for single-client recalculation
- *   - the route is matched before /:clientId, and the read is audited under the service's client id
+ *   - the route is matched before /:clientId; this internal read creates no audit entry
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,8 +16,6 @@ const { randomUUID } = require('node:crypto');
 const { createApp } = require('../src/app');
 const { auth, serve, AGENT_A } = require('./helpers');
 const { fakeDb } = require('./fake-db');
-
-const SERVICE_ID = 'test-internal';
 
 function rowsFor(clients) {
   return (sql, params) => {
@@ -31,7 +29,7 @@ function rowsFor(clients) {
   };
 }
 
-test('a service gets Active clients with their Active account IDs, paged and audited', async t => {
+test('a service gets Active clients with their Active account IDs, paged without an audit entry', async t => {
   const clients = [
     { clientId: randomUUID(), assignedAgentId: AGENT_A, accountIds: [randomUUID(), randomUUID()] },
     { clientId: randomUUID(), assignedAgentId: AGENT_A, accountIds: [] }
@@ -48,11 +46,7 @@ test('a service gets Active clients with their Active account IDs, paged and aud
   assert.match(list.sql, /a\.status = 'Active'/, 'closed accounts are never pooled');
   assert.match(list.sql, /LEFT JOIN clients\.account/, 'a client with no active accounts is still listed');
   assert.deepEqual(list.params, [100, 0]);
-  assert.equal(state.audits.length, 1);
-  const [audit] = state.audits;
-  assert.equal(audit.crudAction, 'Read');
-  assert.equal(audit.entityId, 'clients:active-accounts');
-  assert.equal(audit.agentId, SERVICE_ID);
+  assert.deepEqual(state.audits, []);
 });
 
 test('each client comes with when its newest Active account opened, as a UTC timestamp', async t => {
@@ -72,7 +66,7 @@ test('each client comes with when its newest Active account opened, as a UTC tim
   assert.match(list.sql, /MAX\(a\.opened_at\) AS "newestAccountOpenedAt"/);
 });
 
-test('?clientId= returns just that client, audited under its id', async t => {
+test('?clientId= returns just that client without an audit entry', async t => {
   const target = { clientId: randomUUID(), assignedAgentId: AGENT_A, accountIds: [randomUUID()] };
   const state = fakeDb(rowsFor([target, { clientId: randomUUID(), assignedAgentId: AGENT_A, accountIds: [] }]));
   const call = await serve(t, createApp({ ...auth, db: state.db }));
@@ -83,7 +77,7 @@ test('?clientId= returns just that client, audited under its id', async t => {
   assert.equal(result.body.pageSize, 20);
   const list = state.queries.find(q => /array_agg/.test(q.sql));
   assert.equal(list.params[0], target.clientId, 'the id is lowercased before the query');
-  assert.equal(state.audits[0].entityId, target.clientId);
+  assert.deepEqual(state.audits, []);
 });
 
 test('bad paging or clientId is 400 before the database is touched', async t => {

@@ -2,25 +2,21 @@
 process.env.COGNITO_SERVICE_CLIENT_IDS = 'test-internal';
 process.env.DB_SCHEMA = 'clients';
 /**
- * An internal service (a service token) may read a client's profile and accounts, and nothing else:
- *   - the transaction-service access check calls GET /api/clients/:clientId to learn which Agent the client is assigned to
+ * Internal service-token profile and account reads:
  *   - a service has no assigned Agent to check, so it reads any client, like an Admin
- *   - its read is audited under its own client id
- *   - the same goes for GET /api/clients/:clientId/accounts, which the interaction-service snapshot reads
- *   - every other route, and every other method on those paths, still refuses a service token
+ *   - profile and account reads create no audit entry; direct Agent/Admin reads remain audited
+ *   - routes not explicitly allowed, and other methods on these paths, refuse a service token
  *     before any data is touched
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { createApp } = require('../src/app');
-const { auth, serve, AGENT_B } = require('./helpers');
+const { auth, serve, AGENT_A, AGENT_B } = require('./helpers');
 const { fakeDb } = require('./fake-db');
 const { storedClient } = require('./client-fixtures');
 
-const SERVICE_ID = 'test-internal';
-
-test('a service reads any client\'s profile, including the assigned Agent, audited under its client id', async t => {
+test('a service reads any client\'s profile, including the assigned Agent, without an audit entry', async t => {
   const other = storedClient({ assignedAgentId: AGENT_B });
   const state = fakeDb((sql, params) => {
     assert.doesNotMatch(sql, /assigned_agent_id = \$2/, 'a service has no Agent to filter by');
@@ -32,13 +28,26 @@ test('a service reads any client\'s profile, including the assigned Agent, audit
   assert.equal(result.status, 200);
   assert.equal(result.body.clientId, other.clientId);
   assert.equal(result.body.assignedAgentId, AGENT_B, 'the reply carries the assigned Agent, which is what the access check compares');
-  assert.deepEqual(state.audits.map(a => [a.crudAction, a.entityId, a.agentId]), [['Read', other.clientId, SERVICE_ID]]);
+  assert.deepEqual(state.audits, []);
 
   assert.equal((await call(`/api/clients/${randomUUID()}`, 'service')).status, 404);
-  assert.equal(state.audits.length, 1, 'an unknown client leaves no audit entry');
+  assert.equal(state.audits.length, 0, 'an unknown client leaves no audit entry');
 });
 
-test('a service reads any client\'s accounts without an assigned Agent, audited under its client id', async t => {
+test('Agent and Admin profile reads remain audited and cannot opt out through a query parameter', async t => {
+  const client = storedClient();
+  const state = fakeDb((sql, params) => ({ rows: params[0] === client.clientId ? [client] : [] }));
+  const call = await serve(t, createApp({ ...auth, db: state.db }));
+  for (const token of ['agentA', 'admin']) {
+    const before = state.audits.length;
+    const result = await call(`/api/clients/${client.clientId}?auditRead=false`, token);
+    assert.equal(result.status, 200);
+    assert.deepEqual(state.audits.slice(before).map(a => [a.crudAction, a.entityId, a.agentId]),
+      [['Read', client.clientId, AGENT_A]]);
+  }
+});
+
+test('a service reads any client\'s accounts without an assigned Agent or an audit entry', async t => {
   const other = storedClient({ assignedAgentId: AGENT_B });
   const state = fakeDb((sql, params) => {
     assert.doesNotMatch(sql, /assigned_agent_id/, 'a service has no Agent to filter by');
@@ -49,10 +58,26 @@ test('a service reads any client\'s accounts without an assigned Agent, audited 
 
   const result = await call(`/api/clients/${other.clientId}/accounts`, 'service');
   assert.equal(result.status, 200);
-  assert.deepEqual(state.audits.map(a => [a.crudAction, a.entityId, a.agentId]), [['Read', other.clientId, SERVICE_ID]]);
+  assert.deepEqual(state.audits, []);
 
   assert.equal((await call(`/api/clients/${randomUUID()}/accounts`, 'service')).status, 404);
-  assert.equal(state.audits.length, 1, 'an unknown client leaves no audit entry');
+  assert.deepEqual(state.audits, [], 'an unknown client leaves no audit entry');
+});
+
+test('Agent and Admin account reads remain audited and cannot opt out through the request', async t => {
+  const client = storedClient({ assignedAgentId: AGENT_A });
+  const state = fakeDb(sql => (sql.includes('FROM clients.client')
+    ? { rows: [{ ...client, client_id: client.clientId }], rowCount: 1 }
+    : { rows: [] }));
+  const call = await serve(t, createApp({ ...auth, db: state.db }));
+  for (const token of ['agentA', 'admin']) {
+    const before = state.audits.length;
+    const result = await call(`/api/clients/${client.clientId}/accounts`, token);
+    assert.equal(result.status, 200);
+    assert.deepEqual(state.audits.slice(before).map(a => [a.crudAction, a.entityId, a.agentId, a.afterValue]),
+      [['Read', client.clientId, AGENT_A, JSON.stringify({ entityType: 'AccountList' })]]);
+  }
+  assert.equal((await call(`/api/clients/${client.clientId}/accounts?auditRead=false`, 'agentA')).status, 400);
 });
 
 test('a malformed client id is 400 for a service, before the database is touched', async t => {

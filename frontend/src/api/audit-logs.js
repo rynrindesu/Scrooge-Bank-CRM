@@ -2,7 +2,7 @@
 // listAuditLogs() handler, with the same query parameters and response everywhere,
 // so the browser combines them; there is no central audit service.
 import { authenticatedGet } from './users.js';
-import { auditQuery, serviceHasMore } from './audit-view.js';
+import { AUDIT_PAGE_SIZE, auditQuery, serviceHasMore, mergeAuditRows } from './audit-view.js';
 
 const env = import.meta.env ?? {};
 const url = (...candidates) => (candidates.find(Boolean) || '').replace(/\/+$/, '');
@@ -53,13 +53,10 @@ export async function listServiceAudit(serviceId, filters, page = 1, { signal, g
     return { ...data, items: await resolveAuditActors(data.items, { signal, get }) };
 }
 
-/**
- * All services at once, in parallel. Without `previous` it loads page 1 everywhere;
- * with it ("Load more") it fetches the next page only from services that have more and
- * keeps what was already loaded. A failed service is marked `failed` and the others still
- * return. Returns { services: { [id]: { page, pageSize, totalItems, items, failed, error } } }.
- */
-export async function listAllAudit(filters, { previous, signal, get = authenticatedGet } = {}) {
+// Fetch another service page into the buffer. These service page numbers are
+// independent of the visible page in the combined chronological list.
+async function fetchAuditBatch(filters, { previous, signal, get }) {
+    signal?.throwIfAborted();
     const targets = previous
         ? AUDIT_SERVICES.filter(service => serviceHasMore(previous.services[service.id]))
         : AUDIT_SERVICES;
@@ -67,23 +64,46 @@ export async function listAllAudit(filters, { previous, signal, get = authentica
         const page = previous ? previous.services[service.id].page + 1 : 1;
         return fetchServiceAudit(service.id, filters, page, { signal, get });
     }));
-    const loaded = results.flatMap(result => result.status === 'fulfilled' ? result.value.items : []);
-    const resolved = await resolveAuditActors(loaded, { signal, get });
-    let offset = 0;
+    signal?.throwIfAborted();
     const services = { ...previous?.services };
     targets.forEach((service, index) => {
         const result = results[index];
         const before = previous?.services[service.id];
-        const items = result.status === 'fulfilled' ? resolved.slice(offset, offset + result.value.items.length) : [];
-        offset += items.length;
+        const items = result.status === 'fulfilled' ? result.value.items : [];
         services[service.id] = result.status === 'fulfilled'
             ? { page: result.value.page, pageSize: result.value.pageSize, totalItems: result.value.totalItems,
-                items: [...(before?.items ?? []), ...items], failed: false }
+                items: [...new Map([...(before?.items ?? []), ...items].map(item => [item.logId, item])).values()], failed: false }
             // Rows already loaded stay; the service is marked unavailable until Refresh.
-            : { page: before?.page ?? 0, pageSize: before?.pageSize ?? 20, totalItems: before?.totalItems ?? 0,
+            : { page: before?.page ?? 0, pageSize: before?.pageSize ?? AUDIT_PAGE_SIZE, totalItems: before?.totalItems ?? 0,
                 items: before?.items ?? [], failed: true, error: result.reason };
     });
     return { services };
 }
 
-export const anyHasMore = state => Object.values(state.services).some(serviceHasMore);
+/**
+ * Return one 25-row page of the merged audit trail. Fetch enough underlying
+ * pages to establish its chronological order, rather than combining page N
+ * from each service. Pass the last result as `previous` to reuse loaded rows.
+ * Only the visible page needs actor-name resolution.
+ */
+export async function listAllAudit(filters, page = 1, { previous, signal, get = authenticatedGet } = {}) {
+    if (!Number.isSafeInteger(page) || page < 1) throw new RangeError('Audit page must be a positive integer');
+    signal?.throwIfAborted();
+    const queryKey = auditQuery(filters);
+    let state = previous?.queryKey === queryKey ? previous : await fetchAuditBatch(filters, { signal, get });
+    for (;;) {
+        signal?.throwIfAborted();
+        const services = Object.values(state.services);
+        // When a service fails, count only its retained rows. Its unseen history
+        // cannot be paged until Refresh; the UI labels these results as partial.
+        const totalItems = services.reduce((sum, service) => sum + (service.failed ? service.items.length : service.totalItems), 0);
+        const currentPage = Math.min(page, Math.max(1, Math.ceil(totalItems / AUDIT_PAGE_SIZE)));
+        const rows = mergeAuditRows(state);
+        if (rows.length >= Math.min(currentPage * AUDIT_PAGE_SIZE, totalItems) || !services.some(serviceHasMore)) {
+            const items = rows.slice((currentPage - 1) * AUDIT_PAGE_SIZE, currentPage * AUDIT_PAGE_SIZE);
+            return { ...state, queryKey, page: currentPage, pageSize: AUDIT_PAGE_SIZE, totalItems,
+                items: await resolveAuditActors(items, { signal, get }) };
+        }
+        state = await fetchAuditBatch(filters, { previous: state, signal, get });
+    }
+}

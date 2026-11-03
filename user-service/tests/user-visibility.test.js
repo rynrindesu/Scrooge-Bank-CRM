@@ -44,6 +44,19 @@ test('Agent listing and count share the broad visibility scope and preserve filt
         }
         assert.deepEqual(reads[0].args, ['Agent', 'Active']);
         assert.deepEqual(reads[1].args, ['Agent', 'Active', 1, 1]);
+        assert.deepEqual(f.audits[0].afterValue, {
+            resource: 'users-directory', role: 'Agent', status: 'Active', page: 2, pageSize: 1,
+        });
     }
     await assert.rejects(fixture().users.list({ role: 'Agent' }, {}), { code: 'FORBIDDEN' });
+});
+
+test('directory audit records use the actual role scope when the role filter is omitted', async () => {
+    for (const [actor, role] of [[root, 'Admin'], [admin, 'Agent']]) {
+        const f = fixture();
+        await f.users.list(actor, {});
+        assert.deepEqual(f.audits[0].afterValue, {
+            resource: 'users-directory', role, status: null, page: 1, pageSize: 20,
+        });
+    }
 });
