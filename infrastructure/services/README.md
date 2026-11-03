@@ -5,8 +5,9 @@ ECS service, encrypted identity/audit/maintenance queues and dead-letter queues,
 a filtering Lambda, an active regional CloudTrail trail with private S3 logs,
 and one shared daily EventBridge maintenance rule. It
 imports the existing compute, database and security resources.
-Bridge networking uses port 3000 in the container and a dynamic host port. Two tasks
-run on distinct hosts with 512 MiB limits and 384 MiB reservations. The cluster's
+Bridge networking uses port 3000 in the container and a dynamic host port. Two to
+three tasks, auto-scaled on CPU, run on distinct hosts with 512 MiB limits, 384 MiB
+reservations and 256 CPU units. The cluster's
 default capacity provider is inherited. The shared host security group already
 allows the ALB dynamic ports and database access; do not add task networking or a
 second database ingress rule.
@@ -162,7 +163,7 @@ download it, rather than depending on a developer's untracked file.
 python3 infrastructure/services/user-service-deploy.py verify --profile cs301
 ```
 
-This waits for service stability and checks exactly two RUNNING tasks on different
+This waits for service stability and checks at least two RUNNING tasks on different
 container instances, healthy target registrations for those **current task ports**,
 anonymous `GET /api/users` returning `401 UNAUTHENTICATED`, and recent JSON logs in
 both current task streams under `/ecs/user-service`. It also checks the active
