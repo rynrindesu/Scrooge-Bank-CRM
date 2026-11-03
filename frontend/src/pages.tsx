@@ -5,10 +5,11 @@ import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, Co
 import { ReasonDialog } from './ReasonDialog'
 import { DISCARD_MESSAGE, ONBOARDING_STATUS_LABEL as JOB_STATUS_LABEL, onboardingTone as jobTone, pendingJobName, usePendingOnboardingJobs } from './AutomatedOnboarding'
 import * as onboardingApi from './api/onboarding.js'
-import { getSnapshot, listAgentTasks, updateClientTaskStatus, createClientInteraction } from './api/interactions.js'
+import { getSnapshot, listAgentTasks, updateClientTaskStatus, updateClientComplaintStatus, createClientInteraction } from './api/interactions.js'
 import { listClients, listAdminClients } from './api/clients.js'
 import { listUsers } from './api/users.js'
-import { taskDisplayTitle } from './interaction-rules.js'
+import { canCompleteTask, isComplaintTask, taskDisplayTitle } from './interaction-rules.js'
+import { ComplaintLifecycleControls, ComplaintStageFlow, type ComplaintChange } from './ComplaintLifecycle'
 import { formatDateOnly } from './date-utils.js'
 
 /* Scope helper: Agent visibility follows original creation, not reassignment. */
@@ -1964,6 +1965,9 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
   const [dueFilter, setDueFilter] = useState<'all' | 'overdue' | 'today' | 'week' | 'by'>('all')
   const [dueBy, setDueBy] = useState(() => new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10))
   const [toast, setToast] = useState('')
+  const [complaintChange, setComplaintChange] = useState<(ComplaintChange & { clientId: string }) | null>(null)
+  const [complaintUpdating, setComplaintUpdating] = useState(false)
+  const [complaintUpdateError, setComplaintUpdateError] = useState('')
   useEffect(() => { if (initialSource) onInitialSourceConsumed?.() }, [])
 
   // Live data from API — seed store IDs ('USR-00xx', 'TSK-00xx') never match real Cognito UUIDs
@@ -2024,6 +2028,7 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
   const sourceInteraction = (t: Task) => (t.source === 'agent' && t.interactionId ? state.interactions.find((i) => i.id === t.interactionId) ?? null : null)
 
   const doComplete = async (t: any, interaction?: any) => {
+    if (!canCompleteTask(t)) return
     try {
       if (interaction) await createClientInteraction(t.clientId, interaction)
       await updateClientTaskStatus(t.taskId, { status: 'Done' })
@@ -2034,8 +2039,25 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
     }
   }
   const startComplete = (t: any) => {
+    if (!canCompleteTask(t)) { setDetailTaskId(t.id); return }
     if (t.interactionId === null) setCompleting(t)
     else void doComplete(t)
+  }
+
+  async function updateComplaintStatus() {
+    if (!complaintChange || complaintUpdating) return
+    setComplaintUpdating(true)
+    setComplaintUpdateError('')
+    try {
+      await updateClientComplaintStatus(complaintChange.clientId, complaintChange.interactionId, complaintChange.nextStatus)
+      setComplaintChange(null)
+      setTasksRevision((revision) => revision + 1)
+    } catch (error) {
+      setComplaintChange(null)
+      setComplaintUpdateError(error instanceof Error ? error.message : 'The complaint stage could not be updated. Try again.')
+    } finally {
+      setComplaintUpdating(false)
+    }
   }
 
   return (
@@ -2102,10 +2124,11 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
               {tasks.length === 0 && <tr><td colSpan={6}><Empty label={filtersActive ? 'No tasks match these filters' : filter === 'open' ? 'No open tasks' : filter === 'completed' ? 'No completed tasks' : 'No tasks'} /></td></tr>}
               {tasks.map((t) => {
                 const done = t.status === 'Done'
+                const complaintTask = isComplaintTask(t)
                 const overdue = !done && new Date(t.dueDate) < new Date()
                 const c = clientOf(t.clientId)
                 return (
-                  <tr key={t.id} onClick={() => setDetailTaskId(t.id)} className={`border-b border-line-soft last:border-0 align-top cursor-pointer hover:bg-panel-2 ${done ? 'opacity-50' : ''}`}>
+                  <tr key={t.id} onClick={() => { setComplaintUpdateError(''); setDetailTaskId(t.id) }} className={`border-b border-line-soft last:border-0 align-top cursor-pointer hover:bg-panel-2 ${done ? 'opacity-50' : ''}`}>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-[11px] text-fg-dim">{t.id}</span>
@@ -2130,9 +2153,7 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                               Generated from interaction {sourceInteraction(t)!.id}
                             </div>
                           )}
-                          {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
-                          {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
-                          {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} /></div>}
+                          {complaintTask && <div className="mt-2"><ComplaintStageFlow status={t.complaintStatus ?? 'Open'} compact /></div>}
                         </>
                       )}
                     </td>
@@ -2152,7 +2173,7 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                           <div className="font-mono text-[10px] text-fg-faint">{t.interactionId ? <>Linked <span className="text-fg-dim">{t.interactionId}</span></> : 'No interaction'}</div>
                         </div>
                       ) : (
-                        <Button size="sm" onClick={(e) => { e.stopPropagation(); startComplete(t) }}>Complete Task</Button>
+                        <Button size="sm" onClick={(e) => { e.stopPropagation(); if (complaintTask) { setComplaintUpdateError(''); setDetailTaskId(t.id) } else startComplete(t) }}>Complete Task</Button>
                       )}
                     </td>
                   </tr>
@@ -2170,8 +2191,22 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
           onComplete={() => { setDetailTaskId(null); startComplete(detailTask) }}
           onViewInteraction={onViewInteraction}
           onViewChurnRisk={onViewChurnRisk}
+          canUpdateComplaint={isAgent && clientOf(detailTask.clientId)?.status === 'Active'}
+          complaintUpdating={complaintUpdating}
+          complaintUpdateError={complaintUpdateError}
+          onRequestComplaintChange={(change) => { setComplaintUpdateError(''); setComplaintChange({ ...change, clientId: detailTask.clientId }) }}
         />
       )}
+
+      {complaintChange && <ConfirmDialog
+        title={`${complaintChange.resume ? 'Resume Investigation' : complaintChange.nextStatus === 'Closed' ? 'Close Complaint' : complaintChange.nextStatus === 'Resolved' ? 'Mark Complaint Resolved' : 'Start Investigation'}`}
+        message={complaintChange.resume
+          ? <>Resume investigation from <strong>Resolved</strong> to <strong>Investigating</strong>? The interaction outcome will return to Follow-up Required.</>
+          : <>Advance the complaint to <strong>{complaintChange.nextStatus}</strong>?{complaintChange.nextStatus === 'Closed' && ' Its interaction outcome will be Resolved and all linked open tasks will be completed.'}</>}
+        confirmLabel={complaintChange.resume ? 'Resume Investigation' : complaintChange.nextStatus === 'Closed' ? 'Mark as Closed' : complaintChange.nextStatus === 'Resolved' ? 'Mark as Resolved' : 'Start Investigation'}
+        onClose={() => setComplaintChange(null)}
+        onConfirm={() => { void updateComplaintStatus() }}
+      />}
 
       {completing && (
         <CompleteTaskModal
@@ -2189,11 +2224,12 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
   )
 }
 
-function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onViewChurnRisk }: { task: Task; onClose: () => void; onComplete: () => void; onViewInteraction?: (clientId: string, interactionId: string) => void; onViewChurnRisk?: (clientId: string) => void }) {
+function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onViewChurnRisk, canUpdateComplaint, complaintUpdating, complaintUpdateError, onRequestComplaintChange }: { task: Task; onClose: () => void; onComplete: () => void; onViewInteraction?: (clientId: string, interactionId: string) => void; onViewChurnRisk?: (clientId: string) => void; canUpdateComplaint: boolean; complaintUpdating: boolean; complaintUpdateError: string; onRequestComplaintChange: (change: ComplaintChange) => void }) {
   const { state } = useStore()
   const c = state.clients.find((x) => x.id === t.clientId)
   const interaction = t.interactionId ? state.interactions.find((i) => i.id === t.interactionId) ?? null : null
   const done = t.status === 'Done'
+  const complaintTask = isComplaintTask(t)
   const overdue = !done && new Date(t.dueDate) < new Date()
   const isChurn = t.origin === 'churn-risk'
   return (
@@ -2269,15 +2305,19 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
                 <KeyVal k="Outcome" v={<Badge tone={oTone(interaction.outcome)}>{interaction.outcome}</Badge>} />
               </div>
               <KeyVal k="Interaction Notes" v={<span className="whitespace-pre-line leading-relaxed">{interaction.notes}</span>} mono={false} />
-              {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
-              {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
-              {interaction.type === 'Complaint' && <div className="border-t border-line-soft px-4 py-3"><ComplaintTaskLifecycle interactionId={interaction.id} /></div>}
             </div>
           </section>
         )}
+        {complaintTask && t.interactionId && <ComplaintLifecycleControls
+          interaction={{ interactionId: t.interactionId, complaintStatus: t.complaintStatus ?? null }}
+          canUpdate={canUpdateComplaint}
+          busy={complaintUpdating}
+          error={complaintUpdateError}
+          onRequest={onRequestComplaintChange}
+        />}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Close</Button>
-          {!done && <Button variant="primary" onClick={onComplete}>Complete Task</Button>}
+          {!done && canCompleteTask(t) && <Button variant="primary" onClick={onComplete}>Complete Task</Button>}
         </div>
       </div>
     </Modal>
