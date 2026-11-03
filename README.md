@@ -44,9 +44,15 @@ Agents can only see their own clients, and Admins can see all of them.
 
 ## Setting up from scratch
 
-Everything is CloudFormation, in `infrastructure/`, with deploy commands at the bottom of most templates. Stacks that create IAM roles must use the `crm-cfn-deploy` role. You need the AWS CLI, Docker, Node.js 22, Python and `cfn-lint`, and a domain and hosted zone for your own URLs.
+Everything is CloudFormation, in `infrastructure/`, with deploy commands at the bottom of most templates. Stacks that create IAM roles must use the `crm-cfn-deploy` role. You need the AWS CLI, Docker, Node.js 22, Python and `cfn-lint`, and a registered domain for your own URLs. `crm-security` creates its hosted zone.
 
 **Steps that can't be automated are marked MANUAL.**
+
+**In a new AWS account, first:**
+
+- `security.yaml` (the `CognitoDomain` output) has this account's Cognito domain hardcoded. Change it to match your `DomainPrefix`.
+- `crm-iam` gives an IAM group permission to use the deploy role. Create a group called `TeamReadOnly`, or pass your own group as `TeamGroupName`.
+- Replace `itsag3t1.com` with your domain in the commands below.
 
 Set these first (Git Bash or Linux):
 
@@ -68,19 +74,38 @@ npm ci
 | 1 | | | **MANUAL:** create the `crm-deploy-<accountId>` S3 bucket |
 | 2 | `crm-iam` | `iam-deploy-role.yaml` | Needs someone with IAM admin rights. Deploy without `--role-arn` |
 | 3 | `crm-network` | `network.yaml` | VPC, subnets, NAT gateways |
-| 4 | `crm-cognito-dev` | `cognito.yaml` | Needs `DomainPrefix`. See `infrastructure/cognito-deployment.md`. **MANUAL:** create the `crm` resource server with the `internal` scope, which isn't in a template |
-| 5 | `crm-security` | `security.yaml` | Needs the pool and client from step 4. Service client, hosted zone, API certificate |
+| 4 | `crm-cognito-dev` | `cognito.yaml` | Pass `DomainPrefix`, `ProductionFrontendOrigin=https://app.<domain>` and `SignInUrl=https://app.<domain>/`. Without the origin, step 6's `user-service` check fails. See `infrastructure/cognito-deployment.md` |
+| 5 | `crm-security` | `security.yaml` | Needs the pool and client from step 4. Service client, hosted zone, API certificate. **MANUAL:** the stack waits until the certificate validates, so while it runs, copy the new hosted zone's 4 name servers to the domain's registration (Route 53 > Registered domains > Edit name servers) |
 | 6 | `crm-database` | `database.yaml` | Aurora and the database secrets |
 | 7 | `crm-frontend` | `frontend.yaml` | For a custom domain, `CertificateArn` must be a certificate in `us-east-1` |
-| 8 | `crm-mock-core-banking` | `mock-core-banking/template.yaml` | The simulated external bank |
+| 8 | `crm-mock-core-banking` | `mock-core-banking/template.yaml` | The simulated external bank. Upload its files first (below), because the server downloads them when it starts |
+
+Before deploying the mock bank:
+
+```sh
+aws s3 sync mock-core-banking/ "s3://$BUCKET/mock-core-banking/" --exclude "*" \
+  --include "setup/*" --include "generate-transactions/*" --include "fixtures/accounts.json" --exclude "*/__pycache__/*"
+```
 
 ### 2. Database (MANUAL)
 
 Nothing applies these automatically. Aurora is in isolated subnets, so use the RDS Query Editor or Data API.
 
-1. As the admin user, run `infrastructure/sql/setup-schemas.sql` and `setup-users.sql`, then set each role's password to match its secret. See `infrastructure/sql/README.md` and `infrastructure/users-aurora-setup.md`.
-2. Deploy `crm-users-migrations` (`users-migrations.yaml`), then apply the `user-service` migrations with its migration runner.
-3. Apply the other services' migrations, in number order and once each, as that schema's `<schema>_svc` user: `client-service`, `transaction-service`, `scoring-service`, `interaction-service`, `documents-service`.
+1. Deploy `crm-users-migrations` (`users-migrations.yaml`). It creates the `users_migrator` password, which the next step needs.
+2. As the admin user, run `infrastructure/sql/setup-schemas.sql` and `setup-users.sql`, then set each role's password to match its secret, including `users_migrator` from `crm/db/users-migrator`. See `infrastructure/sql/README.md` and `infrastructure/users-aurora-setup.md`.
+3. Apply the `user-service` migrations (below).
+4. Apply the other services' migrations, in number order and once each, as that schema's `<schema>_svc` user: `client-service`, `transaction-service`, `scoring-service`, `interaction-service`, `documents-service`.
+
+**Running the `user-service` migrations.** `user-service/scripts/migrate.js` needs a direct connection to Aurora as `users_migrator`, and there's currently no ready-made way to get one. Aurora is in isolated subnets, the temporary tunnel used for the first setup has been removed, and the running service must never receive the migration secret. Use one of these:
+
+- **Temporary private access:** add a stack that gives you a private path into the VPC, then run this with the Aurora writer as `DB_HOST`, keeping TLS verification on, and delete the stack afterwards:
+  ```sh
+  DB_SCHEMA=users DB_SSL=true DB_SSL_CA=certs/global-bundle.pem MIGRATION_DB_SECRET_ARN=$(export_of crm-users-migrations-MigrationDbSecretArn) \
+    node user-service/scripts/migrate.js
+  ```
+- **RDS Data API:** using the `crm/db/users-migrator` secret, run the same steps as `migrate.js` in one transaction: `SET LOCAL ROLE users_owner`, `SET LOCAL search_path = users`, create `schema_migration`, then apply each file one statement at a time and record its name.
+
+Neither has been run from this guide. The first setup used the tunnel.
 
 ### 3. Lambdas that services depend on
 
@@ -88,12 +113,13 @@ Always use `build:release`. It adds the RDS CA file that each stack's `DB_SSL_CA
 
 ```sh
 lambda() { # lambda <workspace> <template> <stack> [parameter overrides...]
-  npm run build:release --workspace "$1"
-  aws cloudformation package --template-file "infrastructure/$2.yaml" --s3-bucket $BUCKET --output-template-file packaged.yaml
+  npm run build:release --workspace "$1" || return 1
+  aws cloudformation package --template-file "infrastructure/$2.yaml" --s3-bucket $BUCKET --output-template-file packaged.yaml || return 1
   deploy --template-file packaged.yaml --stack-name "$3" ${4:+--parameter-overrides "${@:4}"}
 }
 lambda crm-extraction extraction crm-extraction
-lambda @crm/ingestion ingestion crm-ingestion
+# A new mock bank gets a new Elastic IP, and the Lambda may only open SFTP connections to that address.
+lambda @crm/ingestion ingestion crm-ingestion SftpEgressCidr=$(export_of crm-mock-core-banking-PublicIp)/32
 ```
 
 ### 4. Compute
@@ -148,9 +174,17 @@ done
    lambda @crm/ingestion ingestion crm-ingestion AccountLookupMode=api ClientServiceUrl=$API $API_ACCESS
    ```
 2. Build and upload the frontend. Put the API URL in `frontend/.env.production` as `VITE_API_URL`, `VITE_CLIENT_API_URL`, `VITE_TRANSACTION_API_URL`, `VITE_DOCUMENTS_API_URL`, `VITE_INTERACTION_API_URL`, `VITE_INTERACTION_SERVICE_URL` and `VITE_SCORING_API_URL`, then run `bash frontend/scripts/deploy.sh`.
-3. **MANUAL:** create the default accounts, `admin@crm.com` and `agent1@crm.com`, through the application. The first Root Admin comes from `user-service/scripts/bootstrap-root.js`; see `infrastructure/users-aurora-setup.md`.
-4. Set up [automatic deployment](#automatic-deployment).
-5. Schedules start `DISABLED`. To turn them on, deploy `crm-ingestion` or `crm-scoring` with `ScheduleState=ENABLED`.
+3. **MANUAL:** create the first Root Admin. The script is in the `user-service` image, and the task definition has what it needs, so run it as a one-off task inside the VPC. It emails an invitation to the address you give:
+   ```sh
+   TASK_DEF=$(aws cloudformation describe-stacks --region $REGION --stack-name crm-user-service \
+     --query "Stacks[0].Outputs[?OutputKey=='TaskDefinitionArn'].OutputValue" --output text)
+   aws ecs run-task --region $REGION --cluster $(export_of crm-compute-ClusterName) --task-definition "$TASK_DEF" \
+     --overrides '{"containerOverrides":[{"name":"user-service","command":["node","user-service/scripts/bootstrap-root.js","<email>","<first name>","<last name>"]}]}'
+   ```
+   Check `/ecs/user-service` for `Root Admin ready`. This hasn't been run from this guide; the first setup ran the script over the tunnel.
+4. **MANUAL:** signed in as the Root Admin, create the default accounts, `admin@crm.com` and `agent1@crm.com`, through the application.
+5. Set up [automatic deployment](#automatic-deployment).
+6. Schedules start `DISABLED`. To turn them on, deploy `crm-ingestion` or `crm-scoring` with `ScheduleState=ENABLED`.
 
 ### Check it works
 
@@ -158,9 +192,26 @@ done
 - `curl -i https://api.itsag3t1.com/api/users` returns `401`.
 - Sign in and work through [each feature](#testing-the-current-setup).
 
+### Pausing between sessions
+
+Once everything has been deployed, these take the system down and bring it back with one command each. Add `-- --dry-run` to see what would change without changing anything.
+
+```sh
+npm run env:down   # delete the service stacks and crm-compute, remove their images and logs, then stop Aurora
+npm run env:up     # start Aurora, then redeploy crm-compute and all six services from the current commit
+```
+
+- **Kept:** Aurora's data, Cognito users, the frontend, the Lambda stacks, `crm-cicd`, the network and the mock bank, so nothing needs seeding or migrating again. Nothing here can delete the database.
+- **`env:down`** asks you to type a confirmation. It deletes CloudWatch logs and ECR images, so save any reports first.
+- **`env:up`** needs Docker, Python and `cfn-lint`, and a clean commit, because image tags are the commit SHA. Run it from an up-to-date `main`. It takes about an hour. For load tests, add `-- --test-client-cidr <your-ip>/32`.
+- **AWS restarts a stopped Aurora cluster after 7 days,** so run `env:down` again if a gap lasts longer.
+- **Still billing while down:** the NAT gateways, plus a little for Aurora storage.
+
 ### Tearing it down
 
-Delete the service stacks, then `crm-compute`, to stop most of the hourly cost. Aurora data, Cognito and the frontend stay. To remove everything at the end of the project, also delete the remaining stacks. Stacks with data, such as `crm-database`, keep some resources on purpose, so check for leftover databases, snapshots, buckets and KMS keys, and for the NAT gateways, which bill all the time.
+`npm run env:down` stops most of the hourly cost. To remove everything at the end of the project, also start Aurora if it's stopped, then delete the remaining stacks. Stacks with data, such as `crm-database`, keep some resources on purpose, so check for leftover databases, snapshots, buckets and KMS keys, and for the NAT gateways, which bill all the time.
+
+**If you delete `crm-compute` by hand instead of using `env:down`,** delete the 6 ECR repositories (`user-service`, `client-service`, `transaction-service`, `scoring-service`, `interaction-service`, `documents-service`). The stack keeps them when it's deleted, and because their names are fixed, the next deploy fails with "already exists". Deleting them also deletes their images, so rebuild and push before deploying the service stacks. The services' `/ecs/<service>` log groups and `/aws/lambda/crm-user-service-auth-audit` are also kept and have fixed names, so delete those too. The `user-service` audit bucket is kept as an archive, and a redeploy creates a new one.
 
 ## Automatic deployment
 
