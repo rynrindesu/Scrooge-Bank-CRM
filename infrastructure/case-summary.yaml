@@ -39,8 +39,11 @@ Parameters:
       (an output of cognito-service-client.yaml). When set, the Lambda may read it.
   BedrockModelId:
     Type: String
-    Default: amazon.nova-pro-v1:0
-    Description: Bedrock foundation model ID used to generate case summaries.
+    Default: apac.amazon.nova-pro-v1:0
+    AllowedPattern: '^apac\.[a-z0-9.:-]+$'
+    Description: >
+      Bedrock APAC inference profile for the summaries. Amazon Nova is only offered in
+      ap-southeast-1 through this profile, so a request may be processed in another Asia-Pacific region.
   AlarmTopicArn:
     Type: String
     Default: ''
@@ -169,10 +172,30 @@ Resources:
                 Action: kms:Decrypt
                 Resource:
                   Fn::ImportValue: !Sub '${DatabaseStackName}-KmsKeyArn'
-              - Sid: InvokeCaseSummaryModel
+              # One model, through its APAC inference profile only. The profile routes to the
+              # model in the APAC regions it covers.
+              - Sid: InvokeCaseSummaryProfile
                 Effect: Allow
                 Action: bedrock:InvokeModel
-                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}'
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
+              - Sid: InvokeCaseSummaryModelViaProfile
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                # The regions the profile routes to, listed so that a change is a deliberate one.
+                Resource: !Split
+                  - ' '
+                  - !Sub
+                    - >-
+                      arn:${AWS::Partition}:bedrock:ap-southeast-1::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-southeast-2::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-northeast-1::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-northeast-2::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-northeast-3::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-south-1::foundation-model/${BaseModelId}
+                    - BaseModelId: !Select [1, !Split ['apac.', !Ref BedrockModelId]]
+                Condition:
+                  StringEquals:
+                    'bedrock:InferenceProfileArn': !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
               - Sid: ConsumeCaseSummaryQueue
                 Effect: Allow
                 Action:
