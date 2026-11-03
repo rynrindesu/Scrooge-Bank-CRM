@@ -58,6 +58,15 @@ test('explicit false keeps the default exclusion without hiding all Read actions
   assertSameFiltering(queries);
 });
 
+test('list-read filtering is independent of audit reads and applied before pagination and counting', () => {
+  const filtered = build({ includeListReads: 'false', includeAuditReads: 'true', page: '2', pageSize: '3' });
+  assert.match(filtered.list.text, /NOT \(crud_action = 'Read'/);
+  assert.match(filtered.list.text, /CASE current_schema\(\)/);
+  assertSameFiltering(filtered);
+  assert.deepEqual(filtered.list.values, [3, '3']);
+  assert.doesNotMatch(build({ includeListReads: 'true' }).list.text, /current_schema|pg_input_is_valid/);
+});
+
 for (const [field, value, condition] of [
   ['entityId', 'customer-1', 'entity_id = $2'],
   ['agentId', 'system:ingestion', 'agent_id = $2'],
@@ -136,6 +145,7 @@ test('every combination of optional conditions keeps count and list filtering id
     ['entityId', 'customer-1'], ['agentId', 'agent-1'], ['crudAction', 'Read'],
     ['attributeName', 'email'], ['from', '2026-10-16T00:00:00Z'],
     ['to', '2026-10-17T00:00:00Z'],
+    ['includeListReads', 'false'],
   ];
   for (const includeAuditReads of ['false', 'true']) {
     for (let mask = 0; mask < 2 ** optional.length; mask += 1) {

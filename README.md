@@ -1,5 +1,265 @@
 # project-2026-27T1-g3-t1
 
+Scrooge Global Bank CRM (CS301 Solution Architecture, G3 T1). Six Node.js services on ECS, four Lambdas and a static frontend on AWS in `ap-southeast-1`.
+
+- [Testing the current setup](#testing-the-current-setup)
+- [Setting up from scratch](#setting-up-from-scratch)
+- [Automatic deployment](#automatic-deployment)
+- [Load and security tests](tests/load/README.md)
+- [CI](#ci)
+- [Local development](#setup-guide)
+
+## Testing the current setup
+
+| | |
+|---|---|
+| Application | https://app.itsag3t1.com |
+| API | https://api.itsag3t1.com |
+| Admin login | `admin@crm.com` |
+| Agent login | `agent1@crm.com` |
+
+Passwords and MFA details are in the final report only. The application requires MFA, so have an authenticator app ready.
+
+To keep costs down, the API may be offline between demonstrations. If `https://api.itsag3t1.com` does not respond, contact the team.
+
+**Quick check that the API is up.** With no token, this should return `401 UNAUTHENTICATED`:
+
+```sh
+curl -i https://api.itsag3t1.com/api/users
+```
+
+**Try each feature:**
+
+| Feature | Sign in as | What to do |
+|---|---|---|
+| 1. Users | Admin | Create an Agent, then disable them |
+| 2. Clients and accounts | Agent | Create a client with an identity document, then open an account. Use [`tests/load/fixtures/specimen.pdf`](tests/load/fixtures/specimen.pdf), never a real ID |
+| 3. Transactions | Agent or Admin | View a client's transactions. Admins can also review ingestion runs |
+| 4. Churn scoring | Admin, then Agent | Start a recalculation (returns `202 queued`), then view the scores |
+| 5. Interactions and case summaries | Agent | Log an interaction, open a client's snapshot, and request a case summary |
+| 6. Document onboarding | Agent | Upload a specimen document, review the extracted fields, then confirm |
+| Audit trail | Admin | Open the Audit page to see each action above |
+
+Agents can only see their own clients, and Admins can see all of them.
+
+## Setting up from scratch
+
+Everything is CloudFormation, in `infrastructure/`, with deploy commands at the bottom of most templates. Stacks that create IAM roles must use the `crm-cfn-deploy` role. You need the AWS CLI, Docker, Node.js 22, Python and `cfn-lint`, and a registered domain for your own URLs. `crm-security` creates its hosted zone.
+
+**Steps that can't be automated are marked MANUAL.**
+
+**In a new AWS account, first:**
+
+- `security.yaml` (the `CognitoDomain` output) has this account's Cognito domain hardcoded. Change it to match your `DomainPrefix`.
+- `crm-iam` gives an IAM group permission to use the deploy role. Create a group called `TeamReadOnly`, or pass your own group as `TeamGroupName`.
+- Replace `itsag3t1.com` with your domain in the commands below.
+
+Set these first (Git Bash or Linux):
+
+```sh
+REGION=ap-southeast-1
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+ROLE=arn:aws:iam::$ACCOUNT:role/crm-cfn-deploy
+BUCKET=crm-deploy-$ACCOUNT
+API=https://api.itsag3t1.com
+export_of() { aws cloudformation list-exports --region $REGION --query "Exports[?Name=='$1'].Value" --output text; }
+deploy() { aws cloudformation deploy --region $REGION --capabilities CAPABILITY_NAMED_IAM --role-arn $ROLE "$@"; }
+npm ci
+```
+
+### 1. Foundations
+
+| Order | Stack | Template | Notes |
+|---|---|---|---|
+| 1 | | | **MANUAL:** create the `crm-deploy-<accountId>` S3 bucket |
+| 2 | `crm-iam` | `iam-deploy-role.yaml` | Needs someone with IAM admin rights. Deploy without `--role-arn` |
+| 3 | `crm-network` | `network.yaml` | VPC, subnets, NAT gateways |
+| 4 | `crm-cognito-dev` | `cognito.yaml` | Pass `DomainPrefix`, `ProductionFrontendOrigin=https://app.<domain>` and `SignInUrl=https://app.<domain>/`. Without the origin, step 6's `user-service` check fails. See `infrastructure/cognito-deployment.md` |
+| 5 | `crm-security` | `security.yaml` | Needs the pool and client from step 4. Service client, hosted zone, API certificate. **MANUAL:** the stack waits until the certificate validates, so while it runs, copy the new hosted zone's 4 name servers to the domain's registration (Route 53 > Registered domains > Edit name servers) |
+| 6 | `crm-database` | `database.yaml` | Aurora and the database secrets |
+| 7 | `crm-frontend` | `frontend.yaml` | For a custom domain, `CertificateArn` must be a certificate in `us-east-1` |
+| 8 | `crm-mock-core-banking` | `mock-core-banking/template.yaml` | The simulated external bank. Upload its files first (below), because the server downloads them when it starts |
+
+Before deploying the mock bank:
+
+```sh
+aws s3 sync mock-core-banking/ "s3://$BUCKET/mock-core-banking/" --exclude "*" \
+  --include "setup/*" --include "generate-transactions/*" --include "fixtures/accounts.json" --exclude "*/__pycache__/*"
+```
+
+### 2. Database (MANUAL)
+
+Nothing applies these automatically. Aurora is in isolated subnets, so use the RDS Query Editor or Data API.
+
+1. Deploy `crm-users-migrations` (`users-migrations.yaml`). It creates the `users_migrator` password, which the next step needs.
+2. As the admin user, run `infrastructure/sql/setup-schemas.sql` and `setup-users.sql`, then set each role's password to match its secret, including `users_migrator` from `crm/db/users-migrator`. See `infrastructure/sql/README.md` and `infrastructure/users-aurora-setup.md`.
+3. Apply the `user-service` migrations (below).
+4. Apply the other services' migrations, in number order and once each, as that schema's `<schema>_svc` user: `client-service`, `transaction-service`, `scoring-service`, `interaction-service`, `documents-service`.
+
+**Running the `user-service` migrations.** `user-service/scripts/migrate.js` needs a direct connection to Aurora as `users_migrator`, and there's currently no ready-made way to get one. Aurora is in isolated subnets, the temporary tunnel used for the first setup has been removed, and the running service must never receive the migration secret. Use one of these:
+
+- **Temporary private access:** add a stack that gives you a private path into the VPC, then run this with the Aurora writer as `DB_HOST`, keeping TLS verification on, and delete the stack afterwards:
+  ```sh
+  DB_SCHEMA=users DB_SSL=true DB_SSL_CA=certs/global-bundle.pem MIGRATION_DB_SECRET_ARN=$(export_of crm-users-migrations-MigrationDbSecretArn) \
+    node user-service/scripts/migrate.js
+  ```
+- **RDS Data API:** using the `crm/db/users-migrator` secret, run the same steps as `migrate.js` in one transaction: `SET LOCAL ROLE users_owner`, `SET LOCAL search_path = users`, create `schema_migration`, then apply each file one statement at a time and record its name.
+
+Neither has been run from this guide. The first setup used the tunnel.
+
+### 3. Lambdas that services depend on
+
+Always use `build:release`. It adds the RDS CA file that each stack's `DB_SSL_CA` points at, and a Lambda from a plain `build` fails when it connects to Aurora.
+
+```sh
+lambda() { # lambda <workspace> <template> <stack> [parameter overrides...]
+  npm run build:release --workspace "$1" || return 1
+  aws cloudformation package --template-file "infrastructure/$2.yaml" --s3-bucket $BUCKET --output-template-file packaged.yaml || return 1
+  deploy --template-file packaged.yaml --stack-name "$3" ${4:+--parameter-overrides "${@:4}"}
+}
+lambda crm-extraction extraction crm-extraction
+# A new mock bank gets a new Elastic IP, and the Lambda may only open SFTP connections to that address.
+lambda @crm/ingestion ingestion crm-ingestion SftpEgressCidr=$(export_of crm-mock-core-banking-PublicIp)/32
+```
+
+### 4. Compute
+
+```sh
+deploy --template-file infrastructure/compute.yaml --stack-name crm-compute
+```
+
+This creates the ECS cluster, hosts, ALB, WAF, ECR repositories and the API's DNS record.
+
+### 5. Remaining Lambdas
+
+```sh
+TOKEN_URL=$(export_of crm-security-CognitoDomain)/oauth2/token
+SECRET=$(export_of crm-security-ServiceClientSecretArn)
+API_ACCESS="CognitoTokenUrl=$TOKEN_URL ServiceClientSecretArn=$SECRET"
+lambda crm-scoring scoring crm-scoring SignalsSource=api ComplaintSource=api TaskMode=api \
+  ClientServiceUrl=$API TransactionServiceUrl=$API InteractionServiceUrl=$API $API_ACCESS
+lambda @crm/case-summary case-summary crm-case-summary \
+  ClientServiceUrl=$API TransactionServiceUrl=$API $API_ACCESS
+```
+
+### 6. Services
+
+`user-service` has its own helper, which also works out its required proxy settings:
+
+```sh
+python infrastructure/services/user-service-deploy.py check --profile default --frontend-origin https://app.itsag3t1.com
+python infrastructure/services/user-service-deploy.py deploy --profile default --frontend-origin https://app.itsag3t1.com
+python infrastructure/services/user-service-deploy.py verify --profile default
+```
+
+The other five build and deploy the same way, from a clean commit, because the image tag is the commit SHA:
+
+```sh
+SHA=$(git rev-parse HEAD)
+curl -fsSo certs/global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+for pair in client:Client transaction:Transaction scoring:Scoring interaction:Interaction documents:Documents; do
+  name=${pair%%:*}; title=${pair##*:}
+  REPO=$(export_of crm-compute-${title}ServiceRepositoryUri)
+  aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin "${REPO%%/*}"
+  docker build --platform linux/amd64 -f $name-service/Dockerfile -t "$REPO:$SHA" .
+  docker push "$REPO:$SHA"
+  deploy --template-file infrastructure/$name-service.yaml --stack-name crm-$name-service --parameter-overrides ImageTag=$SHA
+done
+```
+
+### 7. Finish
+
+1. Point ingestion at the real services:
+   ```sh
+   lambda @crm/ingestion ingestion crm-ingestion AccountLookupMode=api ClientServiceUrl=$API $API_ACCESS
+   ```
+2. Build and upload the frontend. Put the API URL in `frontend/.env.production` as `VITE_API_URL`, `VITE_CLIENT_API_URL`, `VITE_TRANSACTION_API_URL`, `VITE_DOCUMENTS_API_URL`, `VITE_INTERACTION_API_URL`, `VITE_INTERACTION_SERVICE_URL` and `VITE_SCORING_API_URL`, then run `bash frontend/scripts/deploy.sh`.
+3. **MANUAL:** create the first Root Admin. The script is in the `user-service` image, and the task definition has what it needs, so run it as a one-off task inside the VPC. It emails an invitation to the address you give:
+   ```sh
+   TASK_DEF=$(aws cloudformation describe-stacks --region $REGION --stack-name crm-user-service \
+     --query "Stacks[0].Outputs[?OutputKey=='TaskDefinitionArn'].OutputValue" --output text)
+   aws ecs run-task --region $REGION --cluster $(export_of crm-compute-ClusterName) --task-definition "$TASK_DEF" \
+     --overrides '{"containerOverrides":[{"name":"user-service","command":["node","user-service/scripts/bootstrap-root.js","<email>","<first name>","<last name>"]}]}'
+   ```
+   Check `/ecs/user-service` for `Root Admin ready`. This hasn't been run from this guide; the first setup ran the script over the tunnel.
+4. **MANUAL:** signed in as the Root Admin, create the default accounts, `admin@crm.com` and `agent1@crm.com`, through the application.
+5. Set up [automatic deployment](#automatic-deployment).
+6. Schedules start `DISABLED`. To turn them on, deploy `crm-ingestion` or `crm-scoring` with `ScheduleState=ENABLED`.
+
+### Check it works
+
+- In ECS, each service has 2 running tasks and healthy targets.
+- `curl -i https://api.itsag3t1.com/api/users` returns `401`.
+- Sign in and work through [each feature](#testing-the-current-setup).
+
+### Pausing between sessions
+
+Once everything has been deployed, these take the system down and bring it back with one command each. Add `-- --dry-run` to see what would change without changing anything.
+
+```sh
+npm run env:down   # delete the service stacks and crm-compute, remove their images and logs, then stop Aurora
+npm run env:up     # start Aurora, then redeploy crm-compute and all six services from the current commit
+```
+
+- **Kept:** Aurora's data, Cognito users, the frontend, the Lambda stacks, `crm-cicd`, the network and the mock bank, so nothing needs seeding or migrating again. Nothing here can delete the database.
+- **`env:down`** asks you to type a confirmation. It deletes CloudWatch logs and ECR images, so save any reports first.
+- **`env:up`** needs Docker, Python and `cfn-lint`, and a clean commit, because image tags are the commit SHA. Run it from an up-to-date `main`. It takes about an hour. For load tests, add `-- --test-client-cidr <your-ip>/32`.
+- **AWS restarts a stopped Aurora cluster after 7 days,** so run `env:down` again if a gap lasts longer.
+- **Still billing while down:** the NAT gateways, plus a little for Aurora storage.
+
+**If changes were merged while paused,** `env:up` deploys the services itself, from the commit you're on, so update first. Pipelines don't catch up on their own.
+
+```sh
+git switch main
+git pull
+npm run env:up
+```
+
+| Component | While paused | After `env:up` |
+|---|---|---|
+| Six services | The pipeline fails at its stack check, as expected, and doesn't retry | Up to date, because `env:up` builds them from your commit |
+| Four Lambdas | The pipeline still deploys, because it doesn't need compute | Already up to date |
+| Frontend | The pipeline still deploys, so the site updates, but it can't reach the API | Already up to date |
+
+Afterwards, check the CodePipeline console. Failed service pipelines from the pause are expected, but a failed Lambda or frontend pipeline is a real failure. To retry one, use **Release change**. Once the system is back up, pushes to `main` deploy automatically again.
+
+**If a merged change added a migration,** apply it before deploying the code that needs it. `env:up` doesn't apply migrations, so start Aurora first:
+
+```sh
+aws rds start-db-cluster --db-cluster-identifier crm-aurora --region ap-southeast-1
+aws rds wait db-cluster-available --db-cluster-identifier crm-aurora --region ap-southeast-1
+# apply the new migration, then:
+npm run env:up
+```
+
+A Lambda that needs the new table may already have deployed during the pause, and it will fail if it runs before the migration is applied.
+
+**If a merged change edited a shared stack's template,** `env:up` deploys the current `compute.yaml`, but the others, such as `frontend.yaml`, need a manual deploy.
+
+### Tearing it down
+
+`npm run env:down` stops most of the hourly cost. To remove everything at the end of the project, also start Aurora if it's stopped, then delete the remaining stacks. Stacks with data, such as `crm-database`, keep some resources on purpose, so check for leftover databases, snapshots, buckets and KMS keys, and for the NAT gateways, which bill all the time.
+
+**If you delete `crm-compute` by hand instead of using `env:down`,** delete the 6 ECR repositories (`user-service`, `client-service`, `transaction-service`, `scoring-service`, `interaction-service`, `documents-service`). The stack keeps them when it's deleted, and because their names are fixed, the next deploy fails with "already exists". Deleting them also deletes their images, so rebuild and push before deploying the service stacks. The services' `/ecs/<service>` log groups and `/aws/lambda/crm-user-service-auth-audit` are also kept and have fixed names, so delete those too. The `user-service` audit bucket is kept as an archive, and a redeploy creates a new one.
+
+## Automatic deployment
+
+`crm-cicd` (`infrastructure/cicd.yaml`) has one pipeline per service and Lambda, and one for the frontend. A push to `main` runs the pipeline of each component whose files changed: tests first, then build and deploy. Stack parameters keep their current values.
+
+**To set it up**, after the stacks above exist:
+
+```sh
+deploy --template-file infrastructure/cicd.yaml --stack-name crm-cicd
+```
+
+**MANUAL:** approve the `crm-github` connection once, under Developer Tools > Settings > Connections. It needs someone allowed to install a GitHub App on the organisation. Then use **Release change** on each pipeline.
+
+**Not automated:**
+
+- **Database migrations.** Apply a new migration by hand before merging the code that needs it.
+- **Shared stacks:** `crm-network`, `crm-database`, `crm-compute`, `crm-security`, `crm-iam`, `crm-frontend` and `crm-mock-core-banking`. Changes to their templates need a manual deploy.
+- **First deploys.** Pipelines only update stacks that exist.
+
 ## CI
 
 GitHub Actions runs CI on pull requests targeting `main` and pushes to `main`. It installs all npm workspaces, runs their tests, validates the CloudFormation templates, and builds the frontend. Changes to `shared/` run every package's
@@ -96,7 +356,7 @@ These are for **fresh feature database** whose service tables have not been crea
     -v ON_ERROR_STOP=1 --single-transaction \
     -f interaction-service/migrations/001_interaction_tables.sql \
     -f interaction-service/migrations/002_interaction_types_and_channels.sql \
-    -f interaction-service/migrations/003_client_insight.sql
+    -f interaction-service/migrations/003_client_insight.sql \
     -f interaction-service/migrations/004_client_insight_status.sql
 
   # Scoring Service — fresh database only

@@ -72,8 +72,42 @@ function transactionRead(entry) {
 }
 export const transactionReadTarget = entry => transactionRead(entry)?.target ?? null;
 
-// Documents-service rows (onboarding jobs), labelled the same way as the transaction reads above.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Exact service/resource matches: old or unknown reads must not be guessed.
+const DIRECTORY_READS = new Map([
+    ['users:id:users:list', ['Viewed user directory', 'User directory']],
+    ['clients:id:clients:list', ['Viewed client directory', 'Client directory']],
+    ['clients:id:clients:active-accounts', ['Viewed active client accounts', 'Active account list']],
+    ['clients:entityType:AccountList', ["Viewed a client's accounts", 'Account list']],
+    ['scoring:id:churn-scores:list', ['Viewed churn score list', 'Churn score list']],
+    ['interactions:id:admin-interactions', ['Viewed interaction directory', 'Interaction directory']],
+    ['interactions:resource:client_goal', ["Viewed a client's goals", 'Goal list']],
+    ['interactions:resource:interaction', ["Viewed a client's interactions", 'Interaction list']],
+    ['interactions:resource:task', ["Viewed a client's tasks", 'Task list']],
+]);
+export function readDescription(entry) {
+    if (entry.crudAction !== 'Read') return null;
+    const service = entry.service || 'users';
+    const value = parsedValue(entry.afterValue);
+    if (value?.resource === 'audit_log') return null;
+    const keys = [`${service}:id:${entry.entityId}`, `${service}:resource:${value?.resource}`,
+        `${service}:entityType:${value?.entityType}`];
+    const directory = keys.map(key => DIRECTORY_READS.get(key)).find(Boolean);
+    if (directory) {
+        if (service === 'users' && ['Admin', 'Agent'].includes(value?.role)) {
+            return { summary: `Viewed ${value.role} directory`, target: `${value.role} directory` };
+        }
+        return { summary: directory[0], target: directory[1] };
+    }
+    if (service === 'users' && UUID.test(entry.entityId)) {
+        return { summary: 'Viewed user profile', target: 'User profile' };
+    }
+    if (service === 'clients' && value?.resource === 'client-profile') {
+        return { summary: 'Viewed client profile', target: 'Client profile' };
+    }
+    return null;
+}
+// Documents-service rows (onboarding jobs), labelled the same way as the transaction reads above.
 const fieldName = field => field.replace(/_/g, ' ').replace(/([A-Z])/g, ' $1').toLowerCase().trim();
 const JOB_STATUSES = new Map([
     ['ExtractionPending', 'Extraction started'], ['ManualReview', 'Sent to manual review'],
@@ -119,6 +153,8 @@ function ingestionSummary({ request, batch }) {
 }
 export function auditSummary(entry) {
     const value = parsedValue(entry.afterValue);
+    const description = readDescription(entry);
+    if (description) return description.summary;
     const ingestion = ingestionRow(entry);
     if (ingestion) return ingestionSummary(ingestion);
     const read = transactionRead(entry);
@@ -145,12 +181,16 @@ export function auditOutcome(entry) {
     if (['Success', 'Failure', 'Accepted'].includes(value?.result)) return value.result;
     return null;
 }
+export const AUDIT_PAGE_SIZE = 25;
+
 export function auditQuery(filters, page = 1) {
-    const query = new URLSearchParams({ page: String(page), pageSize: '20' });
+    const query = new URLSearchParams({ page: String(page), pageSize: String(AUDIT_PAGE_SIZE) });
     for (const field of ['crudAction', 'agentId', 'entityId', 'attributeName']) {
         if (filters[field] !== undefined && filters[field] !== '') query.set(field, filters[field]);
     }
     if (filters.includeAuditReads) query.set('includeAuditReads', 'true');
+    // Send false explicitly so older API consumers can keep their existing defaults.
+    query.set('includeListReads', String(filters.includeListReads === true));
     // Date inputs describe local calendar days. The API receives an explicit UTC
     // interval with an inclusive end at the final PostgreSQL microsecond of the
     // selected day. Advance by a calendar day to respect timezone/DST changes.
@@ -168,6 +208,8 @@ export function auditQuery(filters, page = 1) {
 export function compareAuditRows(a, b) {
     if (a.dateTime !== b.dateTime) return a.dateTime > b.dateTime ? -1 : 1;
     if (a.logId !== b.logId) return a.logId > b.logId ? -1 : 1;
+    // IDs are unique within a service, but two services can contain the same ID.
+    if (a.service !== b.service) return (a.service ?? '') > (b.service ?? '') ? -1 : 1;
     return 0;
 }
 
@@ -179,7 +221,7 @@ export function serviceHasMore(state) {
 /**
  * The rows loaded from every service, merged newest first. A service with more pages may
  * still hold rows newer than other services' older rows, so rows older than the oldest
- * row loaded from any such service are held back until "Load more" fetches the gap.
+ * row loaded from any such service are held back until the requested page fetches the gap.
  */
 export function mergeAuditRows(state) {
     const services = Object.values(state.services);

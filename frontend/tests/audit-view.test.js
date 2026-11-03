@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {auditQuery,auditSummary,auditOutcome,ingestionTarget,ingestionDetails,transactionReadTarget,parsedValue,displayValue} from '../src/api/audit-view.js';
+import {auditQuery,auditSummary,auditOutcome,ingestionTarget,ingestionDetails,transactionReadTarget,parsedValue,displayValue,readDescription} from '../src/api/audit-view.js';
 test('authentication outcomes remain distinct from CRUD Create and unknown outcomes',()=>{
     const entry={crudAction:'Create',afterValue:JSON.stringify({event:'COGNITO_AUTH_EVENT',operation:'Mfa_POST',result:'Observed'})};
     assert.equal(auditSummary(entry),'Mfa_POST');assert.equal(auditOutcome(entry),'Outcome unconfirmed');
@@ -20,12 +20,47 @@ test('authentication event names and outcomes are shown for user-service rows on
 test('filters use the shared names, preserve exact text, and encode page numbers',()=>{
     const q=new URLSearchParams(auditQuery({crudAction:'Update',agentId:' actor&test ',entityId:'target-1',attributeName:'email',includeAuditReads:true},2));
     assert.deepEqual(Object.fromEntries(q),{
-        page:'2',pageSize:'20',crudAction:'Update',agentId:' actor&test ',entityId:'target-1',attributeName:'email',includeAuditReads:'true',
+        page:'2',pageSize:'25',crudAction:'Update',agentId:' actor&test ',entityId:'target-1',attributeName:'email',includeAuditReads:'true',includeListReads:'false',
     });
 });
 test('omitted filters start at page one and use the server audit-read exclusion default',()=>{
-    assert.deepEqual(Object.fromEntries(new URLSearchParams(auditQuery({}))),{page:'1',pageSize:'20'});
-    assert.deepEqual(Object.fromEntries(new URLSearchParams(auditQuery({crudAction:'',agentId:'',entityId:'',attributeName:'',includeAuditReads:false}))),{page:'1',pageSize:'20'});
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(auditQuery({}))),{page:'1',pageSize:'25',includeListReads:'false'});
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(auditQuery({crudAction:'',agentId:'',entityId:'',attributeName:'',includeAuditReads:false}))),{page:'1',pageSize:'25',includeListReads:'false'});
+});
+test('list reads can be included independently of audit trail reads',()=>{
+    const query=new URLSearchParams(auditQuery({includeListReads:true,includeAuditReads:false}));
+    assert.equal(query.get('includeListReads'),'true');
+    assert.equal(query.has('includeAuditReads'),false);
+});
+
+test('directory descriptions identify what was read without guessing historical user roles',()=>{
+    const row=(service,entityId,details)=>({service,entityId,crudAction:'Read',afterValue:JSON.stringify(details)});
+    const cases=[
+        [row('users','users:list',null),'Viewed user directory','User directory'],
+        [row('users','users:list',{role:'Admin'}),'Viewed Admin directory','Admin directory'],
+        [row('users','users:list',{role:'Agent'}),'Viewed Agent directory','Agent directory'],
+        [row('clients','clients:list',null),'Viewed client directory','Client directory'],
+        [row('clients','client-id',{entityType:'AccountList'}),"Viewed a client's accounts",'Account list'],
+        [row('scoring','churn-scores:list',null),'Viewed churn score list','Churn score list'],
+        [row('interactions','admin-interactions',null),'Viewed interaction directory','Interaction directory'],
+        [row('interactions','client-id',{resource:'task'}),"Viewed a client's tasks",'Task list'],
+        [row('interactions','client-id',{resource:'interaction'}),"Viewed a client's interactions",'Interaction list'],
+        [row('interactions','client-id',{resource:'client_goal'}),"Viewed a client's goals",'Goal list'],
+        [row('clients','client-id',{resource:'client-profile'}),'Viewed client profile','Client profile'],
+        [row('users','b60c8380-f51e-462b-9d7f-cf87f88cfaca',null),'Viewed user profile','User profile'],
+    ];
+    for(const [entry,summary,target] of cases){
+        assert.equal(auditSummary(entry),summary);assert.equal(readDescription(entry)?.target,target);
+        assert.equal(readDescription({...entry,crudAction:'Create'}),null,'mutations cannot become list reads');
+    }
+    assert.equal(readDescription(row('users','users:list',{role:'Other'}))?.summary,'Viewed user directory');
+    assert.equal(readDescription(row('clients','client-id',null)),null,'legacy account replays and profile reads are indistinguishable');
+    assert.equal(readDescription(row('users','client-id',{resource:'task'})),null,'resource tags belong to their own service');
+    for(const value of [null,'{broken','false','[]','"hello"']){
+        assert.equal(readDescription({service:'clients',crudAction:'Read',entityId:'unknown',afterValue:value}),null);
+    }
+    assert.equal(readDescription(row('users','b60c8380-f51e-462b-9d7f-cf87f88cfaca',{resource:'audit_log'})),null);
+    assert.equal(auditSummary(row('users','users:list',{resource:'audit_log'})),'Audit records viewed');
 });
 test('date filtering includes the whole final local day using inclusive microsecond bounds',t=>{
     const original=process.env.TZ;

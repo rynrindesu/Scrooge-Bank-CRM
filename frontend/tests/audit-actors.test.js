@@ -66,26 +66,32 @@ test('missing profiles and failed lookups preserve records; cancellation propaga
     } }), { name: 'AbortError' });
 });
 
-test('single-service, combined and Load more results resolve the actor without changing pagination', async () => {
+test('single-service and combined pages resolve only their visible actors', async () => {
     let lookups = 0;
     const get = async (base, path) => {
         if (path.startsWith('/api/users/audit-actors?')) { lookups++; return { items: [actor] }; }
         const service = AUDIT_SERVICES.find(service => path.startsWith(`${service.path}?`));
-        const page = Number(new URLSearchParams(path.split('?')[1]).get('page'));
-        return { items: [{ logId: `${service.id}-${page}`, agentId: id }], page, pageSize: 20, totalItems: 21 };
+        const query = new URLSearchParams(path.split('?')[1]);
+        const page = Number(query.get('page'));
+        const pageSize = Number(query.get('pageSize'));
+        const rows = service.id === 'users' ? Array.from({ length: 32 }, (_, i) => ({
+            logId: `user-${i}`, agentId: id, dateTime: new Date(Date.UTC(2026, 9, 25, 12) - i * 1000).toISOString(),
+        })) : [];
+        return { items: rows.slice((page - 1) * pageSize, page * pageSize), page, pageSize, totalItems: rows.length };
     };
-    const single = await listServiceAudit('clients', {}, 2, { get });
-    assert.equal(actorLabel(single.items[0]), 'Pecky Tan');
+    const single = await listServiceAudit('users', {}, 2, { get });
+    assert.equal(single.items.length, 7);
+    assert.ok(single.items.every(item => actorLabel(item) === 'Pecky Tan'));
     assert.equal(single.page, 2);
     assert.equal(lookups, 1);
-    const first = await listAllAudit({}, { get });
-    assert.equal(lookups, 2, 'one lookup for all six services');
-    const next = await listAllAudit({}, { get, previous: first });
+    const first = await listAllAudit({}, 1, { get });
+    assert.equal(first.items.length, 25);
+    assert.equal(lookups, 2, 'one lookup for the combined visible page');
+    const next = await listAllAudit({}, 2, { get, previous: first });
     assert.equal(lookups, 3);
-    for (const service of AUDIT_SERVICES) {
-        const result = next.services[service.id];
-        assert.equal(result.page, 2);
-        assert.deepEqual(result.items.map(item => item.logId), [`${service.id}-1`, `${service.id}-2`]);
-        assert.ok(result.items.every(item => actorLabel(item) === 'Pecky Tan'));
-    }
+    assert.equal(next.page, 2);
+    assert.equal(next.items.length, 7);
+    assert.ok(next.items.every(item => actorLabel(item) === 'Pecky Tan'));
+    assert.deepEqual([...first.items, ...next.items].map(item => item.logId),
+        Array.from({ length: 32 }, (_, i) => `user-${i}`));
 });
