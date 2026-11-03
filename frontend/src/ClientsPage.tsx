@@ -20,8 +20,8 @@ import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboardin
 import { NewClientChoice } from './NewClientChoice'
 import { getSnapshot } from './api/interactions.js'
 import { ClientTransactions } from './ClientTransactions'
-import { useClientRisk, ClientRiskSummary, ClientRiskCard, useRiskLevels, RiskBadge, ChurnTaskCompleteModal } from './ChurnRisk'
-import { isChurnTask, clientsAtRisk } from './churn-view.js'
+import { useClientRisk, ClientRiskSummary, useRiskLevels, RiskBadge, ChurnTaskCompleteModal } from './ChurnRisk'
+import { isChurnTask, clientsAtRisk, CHURN_TASK_TITLE, churnTaskSummary } from './churn-view.js'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -273,6 +273,22 @@ function sortOngoingTasks(tasks: TaskRecord[], sort: OngoingTaskSort) {
   })
 }
 
+// A churn (System) task shows a short title and description; its full notes are in Task Details.
+function TaskCardTitle({ task }: { task: TaskRecord }) {
+  if (!isChurnTask(task)) return <strong className="min-w-0 text-[13px] font-medium text-fg break-words">{taskDisplayTitle(task)}</strong>
+  return <div className="min-w-0">
+    <strong className="text-[13px] font-medium text-fg">{CHURN_TASK_TITLE}</strong>
+    <p className="mt-0.5 text-xs text-fg-dim">{churnTaskSummary(task.notes)}</p>
+  </div>
+}
+
+// Fixed width and top-aligned, so the status label does not stretch with a long title.
+function TaskStatusBadge({ task }: { task: TaskRecord }) {
+  return <span className="shrink-0 self-start w-24 flex justify-end">
+    <Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge>
+  </span>
+}
+
 function sortCompletedTasks(tasks: TaskRecord[]) {
   return [...tasks].sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
 }
@@ -448,7 +464,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
                 ? <p className="text-xs text-fg-faint">No tasks recorded.</p>
                 : ongoing.slice(0, 5).map(task => (
                   <button key={task.taskId} type="button" onClick={() => { setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
-                    <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{taskDisplayTitle(task)}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
+                    <div className="flex items-start justify-between gap-2"><TaskCardTitle task={task} /><TaskStatusBadge task={task} /></div>
                     <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {formatDateOnly(task.dueDate)} · Created {dateText(task.createdAt)} · {priorityLabel(task.priority)} priority</div>
                     {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
                     <div className="mt-1 text-right font-mono text-[9px] text-fg-faint">ID {task.taskId}</div>
@@ -502,7 +518,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
       const done = sortCompletedTasks((tasks.data?.items ?? []).filter(task => task.status === 'Done'))
       const renderTask = (task: TaskRecord) => (
         <button key={task.taskId} type="button" onClick={() => { setShowAllTasks(false); setTaskUpdateError(''); setComplaintUpdateError(''); setDetail({ kind: 'task', id: task.taskId }) }} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber last:border-0">
-          <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{taskDisplayTitle(task)}</strong><Badge tone={task.status === 'Done' ? 'signal' : task.priority === 'High' ? 'danger' : 'neutral'}>{task.status}</Badge></div>
+          <div className="flex items-start justify-between gap-2"><TaskCardTitle task={task} /><TaskStatusBadge task={task} /></div>
           <div className="mt-1 font-mono text-[10px] text-fg-faint">Due {formatDateOnly(task.dueDate)} · Created {dateText(task.createdAt)} · {priorityLabel(task.priority)} priority</div>
           {task.interactionType === 'Complaint' && <div className="mt-2"><ComplaintStageFlow status={task.complaintStatus ?? 'Open'} compact /></div>}
           <div className="mt-1 text-right font-mono text-[9px] text-fg-faint">ID {task.taskId}</div>
@@ -897,7 +913,7 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel, onViewChurn
   const load = useCallback((signal: AbortSignal) => api.getClient(clientId, { signal }), [api, clientId])
   const { data: client, error, loading } = useClientResource<ClientProfile>(load)
   // IDT-78: this client's churn risk from scoring-service (Agents for their own clients, Admins any).
-  const { state: risk, reload: reloadRisk } = useClientRisk(clientId)
+  const { state: risk } = useClientRisk(clientId)
   const [showDetails, setShowDetails] = useState(false)
   const [editing, setEditing] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
@@ -960,7 +976,6 @@ function Profile({ clientId, agent, api, onBack, onRetry, backLabel, onViewChurn
         <ClientAccounts key={`${agent.id}:${client.clientId}`} client={client} agent={agent} api={api} />
         <SnapshotTransactionsCard clientId={client.clientId} />
         <CaseSummaryCard clientId={client.clientId} />
-        <ClientRiskCard state={risk} onRetry={reloadRisk} />
       </div>
       {deactivating && <ReasonDialog title="Deactivate client" confirmLabel="Deactivate client"
         explanation={<>{client.fullName} will be removed from your active client list. The profile, accounts and history are kept for records; nothing is deleted.</>}

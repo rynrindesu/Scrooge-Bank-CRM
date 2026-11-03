@@ -116,6 +116,10 @@ function createApp({ verifier, checkActive, db = shared, findClient = createClie
     res.json(await actions.flagged(req.user, query));
   });
 
+  // Admin Audit Trail: scoring.audit_log (score reads, recalculations, follow-up tasks, actions taken).
+  // The frontend already lists this alongside the other services' trails.
+  app.get('/api/scoring/audit-logs', shared.requireRole('Admin'), shared.listAuditLogs({ getPool: () => db.getPool() }));
+
   app.use(shared.notFoundHandler());
   app.use(shared.errorHandler());
   return app;

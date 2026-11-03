@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createScoringApi } from '../src/api/scoring.js';
 import {
     riskTone, riskLabel, scoreText, basedOnText, formatSgt, noReasoningText, clientName, agentName, isChurnTask,
-    suggestionsFromNotes, matchedFrom, matchedLabel, actionSummary, taskState, coverage, clientsAtRisk,
+    suggestionsFromNotes, churnTaskSummary, CHURN_TASK_TITLE, matchedFrom, matchedLabel, actionSummary, taskState, coverage, clientsAtRisk,
 } from '../src/churn-view.js';
 
 const clientId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -58,6 +58,14 @@ test('churn tasks are the System tasks, whatever the case', () => {
     assert.equal(isChurnTask({ source: 'system' }), true);
     assert.equal(isChurnTask({ source: 'Agent' }), false);
     assert.equal(isChurnTask(null), false);
+});
+
+test('a churn task shows a short title and description in lists, not its full notes', () => {
+    const notes = 'Churn risk High (99/100).\nReasons: No recent transactions.\nReasoning: Activity stopped.\nSuggested actions:\n- Call the client';
+    assert.equal(CHURN_TASK_TITLE, 'Churn Risk Task');
+    assert.equal(churnTaskSummary(notes), 'Follow up on High churn risk (99/100)');
+    assert.equal(churnTaskSummary('Something else'), 'Follow up on High churn risk');
+    assert.equal(churnTaskSummary(null), 'Follow up on High churn risk');
 });
 
 test('a churn task\'s own suggestions are read from the notes the scoring Lambda writes', () => {

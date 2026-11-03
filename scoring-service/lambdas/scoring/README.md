@@ -31,7 +31,7 @@ Bedrock only gets the score, the reason labels and the rounded signals, never a 
 `npm run run-local --workspace crm-scoring` runs one scoring run with the real Lambda code, scoring each page directly instead of queueing it on SQS, so the Churn Risk page has scores without AWS. With the local services running (root README):
 
 1. Give the mock bank's 20 clients and 33 accounts (`mock-core-banking/fixtures/accounts.json`) to your agent: in `client-service/tests/seed.sql`, replace the placeholder agent id with your userId (shown under your name in the app), then run it against the `clients` schema on port 5432 as `clients_svc`.
-2. In this Lambda's `.env`: `DB_PORT=5432`, `SIGNALS_SOURCE=stub`, `COMPLAINT_SOURCE=stub`, `STUB_ASSIGNED_AGENT_ID=<your userId>` and `REASONING_SOURCE=stub` (no Bedrock). For follow-up tasks, also `TASK_MODE=api`, `INTERACTION_SERVICE_URL=http://localhost:3005` and the service-token settings from `client-service/.env`; otherwise `TASK_MODE=off`.
+2. In this Lambda's `.env`: `DB_PORT=5432`, `SIGNALS_SOURCE=stub`, `COMPLAINT_SOURCE=stub`, `STUB_ASSIGNED_AGENT_ID=<your userId>` and `REASONING_SOURCE=stub` (no Bedrock). For churn tasks, also `TASK_MODE=api` (the default in `.env.example`), `INTERACTION_SERVICE_URL=http://localhost:3005` and the service-token settings (`COGNITO_TOKEN_URL`, `COGNITO_SERVICE_SCOPE`, `SERVICE_CLIENT_SECRET_JSON`) from `scoring-service/.env`; that client id must be in interaction-service's `COGNITO_SERVICE_CLIENT_IDS`. Set `TASK_MODE=off` to score without creating tasks.
 3. Run it, then open Churn Risk (and Tasks) in the app. Each call is a new run; the latest score per client is shown.
 
 The Churn Risk page's Refresh scores button still needs `SCORING_QUEUE_URL`, so it only works in AWS.

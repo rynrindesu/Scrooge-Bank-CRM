@@ -1,7 +1,7 @@
 import { canViewClient } from './client-access.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useHighRiskWatchlist, ChurnTaskCompleteModal, ChurnTaskRiskDetail } from './ChurnRisk'
-import { isChurnTask } from './churn-view.js'
+import { isChurnTask, CHURN_TASK_TITLE, churnTaskSummary } from './churn-view.js'
 import { useStore, type IngestionBatch, fmtMoney, fmtDate, fmtTime, userName, RISK_ANALYSIS_DURATION_MS, COMPLAINT_STATUSES, type ComplaintStatus, type Account, type TaskCompletionResult, type UpdateClientResult, validateClientField, singaporeLocation, GENDER_OPTIONS, type ClientFieldKey, needsFollowUpTask, EXTRACTION_THRESHOLD, type OnboardingJob, type OnboardingJobStatus, goalProgress, type GoalDiscussionInput, type ClientGoal, type InteractionInput, type Client, type RiskLevel, type Task, type Interaction, type Transaction, type User } from './store'
 import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast, DashCard } from './ui'
 import { ReasonDialog } from './ReasonDialog'
@@ -1782,7 +1782,7 @@ function TaskRow({ task: t, readOnly = false, onViewClient }: { task: Task; read
   const overdue = t.status !== 'Done' && new Date(t.dueDate) < new Date()
   const c = state.clients.find((x) => x.id === t.clientId)
   const interaction = t.interactionId ? state.interactions.find((item) => item.id === t.interactionId) : null
-  const title = taskDisplayTitle({
+  const title = t.origin !== 'churn-risk' && isChurnTask(t) ? `${CHURN_TASK_TITLE}: ${churnTaskSummary(t.notes)}` : taskDisplayTitle({
     notes: t.notes,
     interactionType: t.interactionType ?? interaction?.type,
     interactionOutcome: t.interactionOutcome ?? interaction?.outcome,
@@ -2115,7 +2115,13 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                         <Badge tone={isChurnTask(t) ? 'violet' : 'cyan'}>{t.source}</Badge>
                         {newTaskIds.has(t.id) && !done && <Badge tone="signal">New</Badge>}
                       </div>
-                      {t.origin === 'churn-risk' ? (
+                      {t.origin !== 'churn-risk' && isChurnTask(t) ? (
+                        <div className="mt-1">
+                          <div className="text-[13px] text-fg leading-snug">{CHURN_TASK_TITLE}</div>
+                          <div className="text-[13px] text-fg-dim leading-snug mt-0.5">{churnTaskSummary(t.notes)}</div>
+                          <div className="font-mono text-[10px] text-fg-faint mt-1">View risk signals & suggested actions →</div>
+                        </div>
+                      ) : t.origin === 'churn-risk' ? (
                         <div className="mt-1">
                           <div className="text-[13px] text-fg leading-snug">Churn Risk Follow-up · Score {t.churnScore}</div>
                           <div className="text-[13px] text-fg-dim leading-snug mt-0.5">Review high-risk client and take appropriate follow-up action</div>
@@ -2215,7 +2221,7 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
       <div className="space-y-4">
         {liveChurn ? (
           <div className="space-y-0.5">
-            <div className="text-[15px] font-medium text-fg">Churn Risk Follow-up</div>
+            <div className="text-[15px] font-medium text-fg">{CHURN_TASK_TITLE}</div>
             {t.notes && <p className="text-[13px] text-fg-dim leading-relaxed whitespace-pre-line">{t.notes}</p>}
           </div>
         ) : isChurn ? (

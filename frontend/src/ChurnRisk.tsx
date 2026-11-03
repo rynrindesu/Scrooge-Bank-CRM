@@ -1,6 +1,6 @@
 /* ================================================================== *
  * FEATURE 4 — CHURN RISK, everywhere outside the Churn Risk page (RiskPage.tsx)
- *   useClientRisk / ClientRiskSummary / ClientRiskCard   the client profile (IDT-78)
+ *   useClientRisk / ClientRiskSummary   the client profile header (IDT-78)
  *   RiskReasoning           reasons, AI reasoning and suggested actions for a High score (IDT-78)
  *   useHighRiskWatchlist / useRiskLevels / RiskBadge      Dashboard and Clients list (IDT-79)
  *   ChurnTaskRiskDetail / ChurnTaskCompleteModal          acting on a churn follow-up task (IDT-80)
@@ -10,7 +10,7 @@
  * ================================================================== */
 import React, { useEffect, useRef, useState } from 'react'
 import { useStore } from './store'
-import { Button, Badge, DashCard, Modal, Field, Input, Select, Textarea, Checkbox } from './ui'
+import { Button, Badge, Modal, Field, Input, Select, Textarea, Checkbox } from './ui'
 import * as interactionApi from './api/interactions.js'
 import * as scoringApi from './api/scoring.js'
 import * as clientApi from './api/clients.js'
@@ -79,23 +79,6 @@ export function ClientRiskSummary({ state, onViewDetails }: { state: ClientRiskS
       <span className={TEXT[riskTone(score.riskLevel)]}>{riskLabel(score.riskLevel)}{score.riskScore !== null ? ` (${scoreText(score.riskScore)})` : ''}</span>
       {onViewDetails && <button type="button" onClick={onViewDetails} className="text-fg-dim hover:text-fg cursor-pointer normal-case tracking-normal">View details →</button>}
     </span>
-  )
-}
-
-/** Churn Risk card on the client profile: score, level, accounts it is based on, and why when High. */
-export function ClientRiskCard({ state, onRetry }: { state: ClientRiskState; onRetry: () => void }) {
-  return (
-    <DashCard title="Churn Risk" tone={state.phase === 'ready' ? riskTone(state.score.riskLevel) as any : 'neutral'}>
-      {state.phase === 'loading' && <div className="font-mono text-[11px] text-fg-faint">Loading…</div>}
-      {state.phase === 'none' && <div className="font-mono text-[11px] text-fg-faint">Not scored yet. Scores are calculated nightly, or when an Admin recalculates on the Churn Risk page.</div>}
-      {state.phase === 'error' && (
-        <div className="space-y-2">
-          <div className="font-mono text-[11px] text-danger">Churn risk could not be loaded.</div>
-          <button type="button" onClick={onRetry} className="font-mono text-[10px] text-fg-dim hover:text-fg uppercase tracking-[0.12em] cursor-pointer">Retry →</button>
-        </div>
-      )}
-      {state.phase === 'ready' && <ScoreDetail score={state.score} />}
-    </DashCard>
   )
 }
 

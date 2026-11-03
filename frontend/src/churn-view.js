@@ -59,6 +59,19 @@ export function isChurnTask(task) {
     return String(task?.source ?? '').toLowerCase() === 'system';
 }
 
+/** The title of a churn follow-up task in task lists and cards. */
+export const CHURN_TASK_TITLE = 'Churn Risk Task';
+
+/**
+ * The one-line description of a churn task for lists and cards, e.g.
+ * "Follow up on High churn risk (99/100)". The full notes (reasons, reasoning, suggested actions)
+ * stay on the task and are shown in its details.
+ */
+export function churnTaskSummary(notes) {
+    const match = /churn risk high \((\d{1,3})\/100\)/i.exec(String(notes ?? ''));
+    return match ? `Follow up on High churn risk (${match[1]}/100)` : 'Follow up on High churn risk';
+}
+
 /**
  * The suggested actions written into a churn task's notes by the scoring Lambda
  * ("Suggested actions:" then one "- action" per line). These are exactly the suggestions of the
