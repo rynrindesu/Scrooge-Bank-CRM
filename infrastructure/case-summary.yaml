@@ -181,9 +181,18 @@ Resources:
               - Sid: InvokeCaseSummaryModelViaProfile
                 Effect: Allow
                 Action: bedrock:InvokeModel
-                Resource: !Sub
-                  - 'arn:${AWS::Partition}:bedrock:*::foundation-model/${BaseModelId}'
-                  - BaseModelId: !Select [1, !Split ['apac.', !Ref BedrockModelId]]
+                # The regions the profile routes to, listed so that a change is a deliberate one.
+                Resource: !Split
+                  - ' '
+                  - !Sub
+                    - >-
+                      arn:${AWS::Partition}:bedrock:ap-southeast-1::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-southeast-2::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-northeast-1::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-northeast-2::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-northeast-3::foundation-model/${BaseModelId}
+                      arn:${AWS::Partition}:bedrock:ap-south-1::foundation-model/${BaseModelId}
+                    - BaseModelId: !Select [1, !Split ['apac.', !Ref BedrockModelId]]
                 Condition:
                   StringEquals:
                     'bedrock:InferenceProfileArn': !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
