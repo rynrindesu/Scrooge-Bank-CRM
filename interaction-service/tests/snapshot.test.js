@@ -252,11 +252,11 @@ test('8. both parallel calls fail — DB sections still populated', async () => 
   assert.equal(body.goals.length, 2);
 });
 
-test('9. requests the first 10 transactions with required call options', async () => {
+test('9. requests the first 5 transactions with required call options', async () => {
   serviceCalls = [];
   callServiceImpl = buildMock();
   const res = await get(ALICE_ID);
-  await recordTest(9, 'requests the first 10 transactions with required call options', ALICE_ID, 'agent', res);
+  await recordTest(9, 'requests the first 5 transactions with required call options', ALICE_ID, 'agent', res);
   assert.equal(res.status, 200);
   const { recentTransactions } = await res.json();
   assert.equal(recentTransactions.items.length, 5);

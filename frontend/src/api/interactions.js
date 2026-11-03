@@ -9,8 +9,13 @@ export function getSnapshot(clientId, { signal } = {}) {
     return authenticatedGet(base, `/api/clients/${encodeURIComponent(clientId)}/snapshot`, { signal });
 }
 
-export function getCaseSummary(clientId, { signal } = {}) {
-    return authenticatedGet(base, `/api/clients/${encodeURIComponent(clientId)}/case-summary`, { signal });
+// `retry` asks for a new summary after the last one failed; without it a failure is only reported.
+/**
+ * @param {string} clientId
+ * @param {{ signal?: AbortSignal, retry?: boolean }} [options]
+ */
+export function getCaseSummary(clientId, { signal, retry = false } = {}) {
+    return authenticatedGet(base, `/api/clients/${encodeURIComponent(clientId)}/case-summary${retry ? '?retry=true' : ''}`, { signal });
 }
 
 export function listClientGoals(clientId, { signal } = {}) {

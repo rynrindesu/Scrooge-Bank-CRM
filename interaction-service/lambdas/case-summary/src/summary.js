@@ -1,9 +1,28 @@
 'use strict';
 
 const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
-const { writeAudit: defaultWriteAudit } = require('@crm/shared/audit');
+const { writeAudit: defaultWriteAudit, auditChanges: defaultAuditChanges } = require('@crm/shared/audit');
 const { getPool: defaultGetPool, withTransaction: defaultWithTransaction } = require('@crm/shared/db');
 const { callService: defaultCallService } = require('@crm/shared/http-client');
+
+const AUDIT_AGENT = 'system:case-summary';
+
+// Errors a retry cannot fix: the row is marked Failed at once instead of waiting for the retries to run out.
+const PERMANENT_ERRORS = new Set(['AccessDeniedException', 'ValidationException', 'ResourceNotFoundException', 'BadResponseError']);
+const isPermanent = (err) => PERMANENT_ERRORS.has(err?.name);
+
+function parseSummary(response) {
+  let text;
+  try {
+    text = JSON.parse(Buffer.from(response.body).toString()).output.message.content[0].text;
+  } catch {
+    // reported below
+  }
+  if (typeof text !== 'string' || !text.trim()) {
+    throw Object.assign(new Error('Unexpected Bedrock response'), { name: 'BadResponseError' });
+  }
+  return text.trim();
+}
 
 function buildPrompt({ client, interactions, goals, transactions }) {
   const interactionLines = interactions.length
@@ -46,9 +65,12 @@ function createProcessSummary({
   callService = defaultCallService,
   withTransaction = defaultWithTransaction,
   writeAudit = defaultWriteAudit,
+  auditChanges = defaultAuditChanges,
   getBedrockClient = () => new BedrockRuntimeClient({ region: process.env.AWS_REGION || 'ap-southeast-1' }),
 } = {}) {
-  return async function processSummary({ clientId }) {
+  return async function processSummary({ clientId, insightId }) {
+    // Taken before any read, so an interaction logged while Bedrock is working is not covered by this summary.
+    const startedAt = new Date();
     const pool = await getPool();
 
     const [interactionsResult, goalsResult] = await Promise.all([
@@ -69,9 +91,9 @@ function createProcessSummary({
       ),
     ]);
 
-    let client = {};
-    let transactions = [];
-    const [clientResult, txResult] = await Promise.allSettled([
+    // A summary built without the profile or transactions would state that nothing was recorded, so a failure here
+    // fails the job and SQS retries it.
+    const [clientResult, txResult] = await Promise.all([
       callService(
         `${process.env.CLIENT_SERVICE_URL}/api/clients/${clientId}`,
         { timeoutMs: 3000, retries: 1 },
@@ -81,8 +103,8 @@ function createProcessSummary({
         { timeoutMs: 3000, retries: 1 },
       ),
     ]);
-    if (clientResult.status === 'fulfilled') client = clientResult.value.data;
-    if (txResult.status === 'fulfilled') transactions = txResult.value.data?.items ?? [];
+    const client = clientResult.data;
+    const transactions = txResult.data?.items ?? [];
 
     const prompt = buildPrompt({
       client,
@@ -103,24 +125,74 @@ function createProcessSummary({
       }),
     }));
 
-    const responseBody = JSON.parse(Buffer.from(response.body).toString());
-    const summaryText = responseBody.output.message.content[0].text.trim();
+    const summaryText = parseSummary(response);
 
     await withTransaction(async (tx) => {
+      if (!insightId) {
+        // A message queued before requests were tracked has no row to update.
+        const result = await tx.query(
+          `INSERT INTO client_insight (client_id, summary, generated_at, model_version)
+           VALUES ($1, $2, $3, $4)
+           RETURNING *`,
+          [clientId, summaryText, startedAt, modelId],
+        );
+        await writeAudit(tx, {
+          crudAction: 'Create',
+          entityId: result.rows[0].insight_id,
+          afterValue: result.rows[0],
+          agentId: AUDIT_AGENT,
+        });
+        return;
+      }
       const result = await tx.query(
-        `INSERT INTO client_insight (client_id, summary, generated_at, model_version)
-         VALUES ($1, $2, now(), $3)
-         RETURNING *`,
-        [clientId, summaryText, modelId],
+        `UPDATE client_insight
+            SET status = 'Ready', summary = $2, model_version = $3, generated_at = $4, updated_at = now()
+          WHERE insight_id = $1 AND status = 'Queued'
+          RETURNING insight_id`,
+        [insightId, summaryText, modelId, startedAt],
       );
-      await writeAudit(tx, {
-        crudAction: 'Create',
-        entityId: result.rows[0].insight_id,
-        afterValue: result.rows[0],
-        agentId: 'system:case-summary',
+      // No row means the request was already marked Failed (timed out), so this result is dropped.
+      if (!result.rows[0]) return;
+      await auditChanges(tx, {
+        entityId: insightId,
+        agentId: AUDIT_AGENT,
+        before: { status: 'Queued' },
+        after: { status: 'Ready' },
+        fields: ['status'],
       });
     });
   };
 }
 
-module.exports = { createProcessSummary, processSummary: createProcessSummary() };
+function createMarkFailed({
+  withTransaction = defaultWithTransaction,
+  auditChanges = defaultAuditChanges,
+} = {}) {
+  return async function markFailed({ insightId, reason }) {
+    await withTransaction(async (tx) => {
+      const result = await tx.query(
+        `UPDATE client_insight
+            SET status = 'Failed', failure_reason = $2, updated_at = now()
+          WHERE insight_id = $1 AND status = 'Queued'
+          RETURNING insight_id`,
+        [insightId, reason],
+      );
+      if (!result.rows[0]) return;
+      await auditChanges(tx, {
+        entityId: insightId,
+        agentId: AUDIT_AGENT,
+        before: { status: 'Queued' },
+        after: { status: 'Failed' },
+        fields: ['status'],
+      });
+    });
+  };
+}
+
+module.exports = {
+  createProcessSummary,
+  createMarkFailed,
+  isPermanent,
+  processSummary: createProcessSummary(),
+  markFailed: createMarkFailed(),
+};
