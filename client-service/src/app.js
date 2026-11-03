@@ -31,6 +31,7 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
     serviceRoutes: [
       { method: 'GET', path: '/api/clients/active-accounts' },
       { method: 'GET', path: '/api/clients/:clientId' },
+      { method: 'GET', path: '/api/clients/:clientId/accounts' },
       { method: 'POST', path: '/api/clients' },
       { method: 'POST', path: '/api/accounts/lookup' }
     ],

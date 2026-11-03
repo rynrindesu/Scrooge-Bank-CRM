@@ -35,7 +35,7 @@ function createClientsRouter(controller) {
     );
     router.get(
         "/:clientId/accounts",
-        shared.requireRole("Agent", "Admin"),
+        agentAdminOrService,
         controller.listAccounts,
     );
     // Account requests validate query, content type and client ID before the retry key.
