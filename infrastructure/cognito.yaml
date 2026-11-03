@@ -41,11 +41,19 @@ Parameters:
     Default: ''
     Description: Optional additional HTTPS origin, such as the deployed CloudFront URL, without a trailing slash.
     AllowedPattern: '(^$|https://[A-Za-z0-9.-]+(:[0-9]+)?)'
+  EnableLoadTestLogin:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >
+      Temporary. Lets a script with AWS credentials sign in through the admin API, still answering MFA.
+      Needed to seed and sign in load-test users. Set back to false as soon as testing ends.
 Conditions:
   HasProductionFrontend: !Not [!Equals [!Ref ProductionFrontendOrigin, '']]
   HasAdditionalFrontend: !Not [!Equals [!Ref AdditionalFrontendOrigin, '']]
   HasRecoveryAudit: !Not [!Equals [!Ref RecoveryAuditFunctionArn, '']]
   ShouldCreateTaskPolicy: !Equals [!Ref CreateTaskPolicy, 'true']
+  AllowLoadTestLogin: !Equals [!Ref EnableLoadTestLogin, 'true']
 Resources:
   UserPool:
     Type: AWS::Cognito::UserPool
@@ -123,7 +131,9 @@ Resources:
         - !Ref LogoutUrl
         - !If [HasProductionFrontend, !Sub '${ProductionFrontendOrigin}/', !Ref AWS::NoValue]
         - !If [HasAdditionalFrontend, !Sub '${AdditionalFrontendOrigin}/', !Ref AWS::NoValue]
-      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      ExplicitAuthFlows:
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - !If [AllowLoadTestLogin, ALLOW_ADMIN_USER_PASSWORD_AUTH, !Ref 'AWS::NoValue']
       AccessTokenValidity: 15
       IdTokenValidity: 15
       RefreshTokenValidity: 1

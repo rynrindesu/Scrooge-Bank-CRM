@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --env-file=.env --watch src/server.js",
-    "test": "node --test tests/app.test.js tests/validation.test.js tests/case-summary-status.test.js",
+    "test": "node --test tests/app.test.js tests/validation.test.js tests/case-summary-status.test.js tests/snapshot-fetch-mode.test.js",
     "test:integration": "node --env-file=.env --test --test-concurrency=1 tests/admin-interactions.test.js tests/case-summary.test.js tests/snapshot.test.js"
   },
   "dependencies": {
