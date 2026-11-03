@@ -14,6 +14,10 @@ COPY --from=dependencies /app/node_modules ./node_modules
 COPY shared ./shared
 COPY interaction-service/package.json interaction-service/package.json
 COPY interaction-service/src interaction-service/src
+# RDS CA bundle for DB_SSL_CA when connecting to Aurora. Download it into certs/
+# first (see certs/README.md); the build stops here if it is missing.
+COPY certs ./certs
+RUN test -s /app/certs/global-bundle.pem
 USER node
 EXPOSE 3000
 CMD ["node", "interaction-service/src/server.js"]
