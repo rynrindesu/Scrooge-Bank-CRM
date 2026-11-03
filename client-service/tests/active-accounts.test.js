@@ -49,21 +49,21 @@ test('a service gets Active clients with their Active account IDs, paged without
   assert.deepEqual(state.audits, []);
 });
 
-test('each client comes with when its newest Active account opened, as a UTC timestamp', async t => {
+test('each client comes with when its oldest Active account opened, as a UTC timestamp', async t => {
   const opened = '2026-10-20T01:02:03.000Z';
   const clients = [
-    { clientId: randomUUID(), assignedAgentId: AGENT_A, accountIds: [randomUUID()], newestAccountOpenedAt: new Date(opened) },
-    { clientId: randomUUID(), assignedAgentId: AGENT_A, accountIds: [], newestAccountOpenedAt: null }
+    { clientId: randomUUID(), assignedAgentId: AGENT_A, accountIds: [randomUUID()], oldestAccountOpenedAt: new Date(opened) },
+    { clientId: randomUUID(), assignedAgentId: AGENT_A, accountIds: [], oldestAccountOpenedAt: null }
   ];
   const state = fakeDb(rowsFor(clients));
   const call = await serve(t, createApp({ ...auth, db: state.db }));
 
   const result = await call('/api/clients/active-accounts?page=1&pageSize=100', 'service');
   assert.equal(result.status, 200);
-  assert.equal(result.body.items[0].newestAccountOpenedAt, opened);
-  assert.equal(result.body.items[1].newestAccountOpenedAt, null);
+  assert.equal(result.body.items[0].oldestAccountOpenedAt, opened);
+  assert.equal(result.body.items[1].oldestAccountOpenedAt, null);
   const list = state.queries.find(q => /array_agg/.test(q.sql));
-  assert.match(list.sql, /MAX\(a\.opened_at\) AS "newestAccountOpenedAt"/);
+  assert.match(list.sql, /MIN\(a\.opened_at\) AS "oldestAccountOpenedAt"/);
 });
 
 test('?clientId= returns just that client without an audit entry', async t => {

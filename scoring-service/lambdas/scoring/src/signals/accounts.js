@@ -4,10 +4,10 @@
  * Active accounts per client (IDT-73), one page at a time.
  *
  *   getActiveAccounts({ page, pageSize, clientId? })
- *     -> { items: [{ clientId, assignedAgentId, accountIds, newestAccountOpenedAt? }], page, pageSize, totalItems }
+ *     -> { items: [{ clientId, assignedAgentId, accountIds, oldestAccountOpenedAt? }], page, pageSize, totalItems }
  *
  * accountIds: [] means the client has no active accounts, so it is scored Unscored.
- * newestAccountOpenedAt: when the newest active account opened. The stub has no opening dates, and
+ * oldestAccountOpenedAt: when the oldest active account opened. The stub has no opening dates, and
  * a client-service without this field is still accepted: such a client just gets no grace period.
  *
  * - api:  GET {CLIENT_SERVICE_URL}/api/clients/active-accounts?page=&pageSize=&clientId=
@@ -61,15 +61,15 @@ function parseActiveAccountsPage(body) {
     const items = [];
     body.items.forEach((entry, index) => {
         if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return report(index, "(entry)", "must be an object");
-        const { clientId, assignedAgentId, accountIds, newestAccountOpenedAt } = entry;
+        const { clientId, assignedAgentId, accountIds, oldestAccountOpenedAt } = entry;
         if (!(typeof clientId === "string" && UUID.test(clientId))) return report(index, "clientId", "must be a valid UUID");
         if (!(typeof assignedAgentId === "string" && assignedAgentId.trim() !== ""))
             return report(index, "assignedAgentId", "must be a non-empty string");
         if (!Array.isArray(accountIds) || accountIds.some((id) => !(typeof id === "string" && UUID.test(id))))
             return report(index, "accountIds", "must be a list of UUIDs");
-        const hasOpenedAt = newestAccountOpenedAt !== undefined && newestAccountOpenedAt !== null;
-        if (hasOpenedAt && !(typeof newestAccountOpenedAt === "string" && Number.isFinite(Date.parse(newestAccountOpenedAt))))
-            return report(index, "newestAccountOpenedAt", "must be a timestamp or null");
+        const hasOpenedAt = oldestAccountOpenedAt !== undefined && oldestAccountOpenedAt !== null;
+        if (hasOpenedAt && !(typeof oldestAccountOpenedAt === "string" && Number.isFinite(Date.parse(oldestAccountOpenedAt))))
+            return report(index, "oldestAccountOpenedAt", "must be a timestamp or null");
         const id = clientId.toLowerCase();
         if (seen.has(id)) return report(index, "clientId", "appears more than once");
         seen.add(id);
@@ -77,7 +77,7 @@ function parseActiveAccountsPage(body) {
             clientId: id,
             assignedAgentId,
             accountIds: [...new Set(accountIds.map((a) => a.toLowerCase()))],
-            ...(hasOpenedAt ? { newestAccountOpenedAt } : {}),
+            ...(hasOpenedAt ? { oldestAccountOpenedAt } : {}),
         });
     });
     if (problems.length > 0) fail();

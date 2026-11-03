@@ -109,8 +109,8 @@ test("page: one score per client, Unscored without active accounts, and the run'
 
 test("page: a new client with no transactions is Unscored: audited with its reason, no reasoning and no task", async () => {
     const never = { ...quiet(), lastTransactionDate: null };
-    const newClient = { ...client(1), newestAccountOpenedAt: "2026-10-20T00:00:00.000Z" }; // 4 days before the run
-    const oldUnused = { ...client(2), newestAccountOpenedAt: "2026-01-01T00:00:00.000Z" };
+    const newClient = { ...client(1), oldestAccountOpenedAt: "2026-10-20T00:00:00.000Z" }; // 4 days before the run
+    const oldUnused = { ...client(2), oldestAccountOpenedAt: "2026-01-01T00:00:00.000Z" };
     const deps = makeDeps({
         clients: [newClient, oldUnused],
         signals: { [newClient.clientId]: never, [oldUnused.clientId]: never },

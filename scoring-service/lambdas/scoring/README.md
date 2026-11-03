@@ -11,7 +11,7 @@ Admin recalculation    {"type":"run","triggeredBy":"Admin","requestedBy":"<userI
      page: 1. signals (IDT-73): active accounts from client-service, pooled transaction
               signals from transaction-service, complaint counts from interaction-service
            2. riskScore + riskLevel from the churn model (Unscored: no active accounts, or
-              no transactions ever and a newest account under 30 days old)
+              no transactions ever and every account under 30 days old)
            3. High only: reasoning + suggested actions from Bedrock, or reused (IDT-76)
            4. one transaction: client_risk_score rows + audit rows + page done + run totals;
               the last page completes the run and writes its end entry
