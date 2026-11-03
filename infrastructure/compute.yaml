@@ -35,9 +35,17 @@ Parameters:
     Type: Number
     Default: 10
     Description: Images kept per ECR repository; older ones expire.
+  TestClientCidr:
+    Type: String
+    Default: ''
+    AllowedPattern: '(^$|^[0-9]{1,3}(\.[0-9]{1,3}){3}/32$)'
+    Description: >
+      Temporary. One IP (x.x.x.x/32) that skips the WAF, for load tests and direct penetration tests.
+      Leave empty, and redeploy with it empty as soon as testing ends.
 
 Conditions:
   CreateDnsRecord: !Not [!Equals [!Ref HostedZoneExport, '']]
+  HasTestClient: !Not [!Equals [!Ref TestClientCidr, '']]
 
 Resources:
   # ---------------------------------------------------------------- ECR
@@ -337,6 +345,7 @@ Resources:
       Addresses:
         - !Join ['', [!ImportValue crm-network-NatEipA, '/32']]
         - !Join ['', [!ImportValue crm-network-NatEipB, '/32']]
+        - !If [HasTestClient, !Ref TestClientCidr, !Ref 'AWS::NoValue']
 
   WebAcl:
     Type: AWS::WAFv2::WebACL

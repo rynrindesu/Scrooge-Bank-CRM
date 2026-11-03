@@ -24,6 +24,13 @@ Parameters:
     Type: String
     Default: crm-frontend
     Description: Its <name>-AppUrl (app domain) and -DistributionDomainName (CloudFront domain) exports are the browser origins allowed by CORS.
+  SnapshotFetchMode:
+    Type: String
+    Default: parallel
+    AllowedValues: [parallel, sequential]
+    Description: >
+      How the snapshot fetches its sections. sequential exists only to measure the load-test baseline.
+      Keep parallel otherwise.
   MaxTasks:
     Type: Number
     Default: 3
@@ -166,6 +173,7 @@ Resources:
             - { Name: COGNITO_SERVICE_SCOPE, Value: crm/internal }
             - Name: SERVICE_CLIENT_SECRET_ARN
               Value: !ImportValue crm-security-ServiceClientSecretArn
+            - { Name: SNAPSHOT_FETCH_MODE, Value: !Ref SnapshotFetchMode }
             - Name: CASE_SUMMARY_QUEUE_URL
               Value:
                 Fn::ImportValue: !Sub '${CaseSummaryStackName}-QueueUrl'
