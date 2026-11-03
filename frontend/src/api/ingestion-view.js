@@ -96,7 +96,7 @@ export function triggerErrorMessage(error) {
 
 // ---- Following a run the Admin has just asked for ----
 // The browser's clock may be a little ahead of the server's, so a batch that started slightly before the request still counts.
-const CLOCK_TOLERANCE_MS = 30000;
+export const CLOCK_TOLERANCE_MS = 30000;
 // After this long without a batch, the waiting message explains why nothing may show up.
 const SLOW_WAIT_MS = 15000;
 

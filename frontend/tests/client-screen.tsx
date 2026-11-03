@@ -122,19 +122,31 @@ function Fixture() {
     }
   } }, [scenario])
 
+  // The Transactions card's top 5 come from the snapshot. 'snapshot down' fails the request, 'transactions down' answers 200
+  // with recentTransactions null, 'no transactions' answers with an empty list. Anything else returns five synthetic rows.
+  const snapshotApi = useMemo(() => async (clientId: string) => {
+    setCalls(previous => [...previous, `SNAPSHOT ${clientId}`])
+    await delay(scenario === 'slow' ? 1800 : 120)
+    if (scenario === 'snapshot down') throw Object.assign(new Error('fixture snapshot failure'), { status: 503 })
+    if (scenario === 'transactions down') return { recentTransactions: null, unavailable: ['recentTransactions'] }
+    if (scenario === 'no transactions') return { recentTransactions: { items: [], page: 1, pageSize: 5, totalItems: 0 }, unavailable: [] }
+    const items = [1, 2, 3, 4, 5].map(n => ({ transactionId: `11111111-0000-4000-8000-00000000000${n}`, transactionType: n % 2 ? 'Deposit' : 'Withdrawal', amount: `${n}0.00`, date: `2026-10-0${n}T00:00:00.000Z` }))
+    return { recentTransactions: { items, page: 1, pageSize: 5, totalItems: 5 }, unavailable: [] }
+  }, [scenario])
+
   return <div className="min-h-screen bg-ink text-fg">
     <style>{offlineStyles}</style>
     <div className="border-b border-amber p-3 text-xs space-y-2">
       <p>SCREEN TEST · Synthetic fixtures only · No backend or AWS calls</p>
       <label>Scenario <select aria-label="Scenario" value={scenario} className="bg-panel border border-line p-1" onChange={event => { setScenario(event.target.value); setVersion(value => value + 1); setCalls([]) }}>
-        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response', 'duplicate update', 'already deactivated', 'balance down'].map(value => <option key={value}>{value}</option>)}
+        {['normal', 'empty', 'list error', 'profile error', 'reassigned', 'expired', 'slow', 'admin', 'creation error', 'validation error', 'lost create response', 'account error', 'lost account response', 'duplicate update', 'already deactivated', 'balance down', 'snapshot down', 'transactions down', 'no transactions'].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <button className="ml-4 underline" onClick={() => { setVersion(value => value + 1); setCalls([]) }}>Reset screen</button>
       <output className="block" aria-label="Request trace">{calls.join(' | ') || 'No requests'}</output>
     </div>
     <header className="h-14 border-b border-line px-6 flex justify-between items-center font-mono text-xs"><span>▪ SCROOGE CRM</span><span>Example Agent · AGENT</span></header>
     <div className="md:flex"><aside className="hidden md:block w-60 shrink-0 border-r border-line min-h-screen p-5 font-mono text-xs text-fg-dim space-y-6"><div>Overview</div><div className="text-signal">Clients &amp; Accounts</div><div>Churn Risk</div><div>Tasks</div></aside>
-      <main className="p-4 md:p-6 min-w-0 flex-1"><h1 className="font-mono uppercase text-sm text-fg-dim mb-5">Clients &amp; Accounts</h1><AssignedClients key={`${scenario}:${version}`} agent={scenario === 'admin' ? { ...agent, role: 'admin' } : agent} api={api} /></main>
+      <main className="p-4 md:p-6 min-w-0 flex-1"><h1 className="font-mono uppercase text-sm text-fg-dim mb-5">Clients &amp; Accounts</h1><AssignedClients key={`${scenario}:${version}`} agent={scenario === 'admin' ? { ...agent, role: 'admin' } : agent} api={api} snapshotApi={snapshotApi} /></main>
     </div>
   </div>
 }

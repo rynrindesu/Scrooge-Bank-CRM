@@ -1,5 +1,6 @@
 // Authentication, Admin Management and Agent Management use these real API calls.
 // Access/refresh tokens remain in memory; reload requires sign-in again.
+import { transactionsCache } from './transactions-cache.js';
 const base = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '');
 // Allow the 40 s DB acquisition and 50 s user-status lookup to finish before the 120 s ALB timeout.
 const REQUEST_TIMEOUT_MS = 55000;
@@ -15,6 +16,7 @@ export function clearSession() {
     refreshToken = null;
     expiresAt = 0;
     callbackPromise = null;
+    transactionsCache.clear(); // cached transaction data belongs to the session that read it
 }
 function saveSession(result) {
     accessToken = result.accessToken;

@@ -11,10 +11,11 @@ const AWS_REQUEST_ID = 'aws-0000-0000-0000-000000000001';
 
 const lambdaContext = { awsRequestId: AWS_REQUEST_ID };
 
-function sqsRecord(body, messageId = 'msg-0000-0001') {
+function sqsRecord(body, messageId = 'msg-0000-0001', receiveCount = 1) {
   return {
     messageId,
     body: typeof body === 'string' ? body : JSON.stringify(body),
+    attributes: { ApproximateReceiveCount: String(receiveCount) },
   };
 }
 
@@ -24,6 +25,7 @@ function eventOf(...records) {
 
 function setup(behaviour = async () => {}) {
   const calls = [];
+  const failed = [];
   const lines = [];
   const logger = createLogger({
     service: 'test-case-summary',
@@ -34,9 +36,11 @@ function setup(behaviour = async () => {}) {
       calls.push(msg);
       return behaviour(msg);
     },
+    markFailed: async (args) => { failed.push(args); },
+    isPermanent: (err) => err?.name === 'AccessDeniedException',
     logger,
   });
-  return { handler, calls, lines };
+  return { handler, calls, lines, failed };
 }
 
 test('processes a valid message and calls processSummary with clientId', async () => {
@@ -136,6 +140,39 @@ test('a processing error stops the batch before later records run', async () => 
     ),
   );
   assert.equal(runs, 1);
+});
+
+const INSIGHT_ID = 'd0000000-0000-4000-8000-000000000001';
+
+test('passes insightId to processSummary', async () => {
+  const { handler, calls } = setup();
+  await handler(eventOf(sqsRecord({ clientId: CLIENT_ID, insightId: INSIGHT_ID })), lambdaContext);
+  assert.equal(calls[0].insightId, INSIGHT_ID);
+});
+
+test('a first temporary failure is retried without marking the request Failed', async () => {
+  const { handler, failed } = setup(async () => { throw new Error('throttled'); });
+  await assert.rejects(handler(eventOf(sqsRecord({ clientId: CLIENT_ID, insightId: INSIGHT_ID }, 'm', 1)), lambdaContext));
+  assert.equal(failed.length, 0);
+});
+
+test('the last attempt marks the request Failed and still throws for the dead-letter queue', async () => {
+  const { handler, failed } = setup(async () => { throw new Error('throttled'); });
+  await assert.rejects(handler(eventOf(sqsRecord({ clientId: CLIENT_ID, insightId: INSIGHT_ID }, 'm', 2)), lambdaContext));
+  assert.deepEqual(failed, [{ insightId: INSIGHT_ID, reason: 'The summary could not be generated' }]);
+});
+
+test('a permanent error marks the request Failed at once and is not retried', async () => {
+  const denied = Object.assign(new Error('denied'), { name: 'AccessDeniedException' });
+  const { handler, failed } = setup(async () => { throw denied; });
+  await handler(eventOf(sqsRecord({ clientId: CLIENT_ID, insightId: INSIGHT_ID }, 'm', 1)), lambdaContext);
+  assert.equal(failed.length, 1);
+});
+
+test('a failure on an old message without insightId marks nothing', async () => {
+  const { handler, failed } = setup(async () => { throw new Error('throttled'); });
+  await assert.rejects(handler(eventOf(sqsRecord({ clientId: CLIENT_ID }, 'm', 2)), lambdaContext));
+  assert.equal(failed.length, 0);
 });
 
 test('the Lambda entry point exports a handler function', () => {

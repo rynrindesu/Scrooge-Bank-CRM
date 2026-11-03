@@ -30,6 +30,18 @@ test('the list asks the transaction-service address for the admin batches, with 
     assert.equal(page.totalItems, 1);
 });
 
+test('following a run asks the run status, not the history, with the time as an ISO timestamp', async () => {
+    const { get, calls } = fakeGet({ items: [batch] });
+    const signal = new AbortController().signal;
+    const since = Date.parse('2026-11-03T01:59:40Z');
+    const page = await createIngestionApi(get, 'http://svc.test').listRunBatches(since, { signal });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].baseUrl, 'http://svc.test');
+    assert.equal(calls[0].path, '/api/transactions/ingest/status?since=2026-11-03T01%3A59%3A40.000Z');
+    assert.equal(calls[0].options.signal, signal);
+    assert.equal(page.items[0].status, 'Partially Successful');
+});
+
 test('the list works with no filters', async () => {
     const { get, calls } = fakeGet({ items: [], page: 1, pageSize: 20, totalItems: 0 });
     const page = await createIngestionApi(get, 'http://svc.test').listIngestionBatches();

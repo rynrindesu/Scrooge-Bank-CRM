@@ -7,7 +7,7 @@
  *   - the windows are measured back from now: recent = the last windowDays, previous = the ones before
  *   - each account is sent paired with its own client, and duplicates are merged
  *   - every client asked about comes back, with zeros for a client the query found nothing for
- *   - one Read audit entry per call, under the service's client id
+ *   - no audit entry: only aggregates leave, for a service
  */
 process.env.COGNITO_SERVICE_CLIENT_IDS = 'internal';
 const test = require('node:test');
@@ -28,11 +28,8 @@ function fakeDb(rows = []) {
   return {
     calls,
     audits,
-    withTransaction: async (fn) => fn({ query: async (sql, params) => { calls.push({ sql, params }); return { rows }; } }),
-    writeAudit: async (tx, entry) => {
-      assert.equal(typeof tx.query, 'function', 'the audit entry is written with the transaction');
-      audits.push(entry);
-    },
+    query: async (sql, params) => { calls.push({ sql, params }); return { rows }; },
+    writeAudit: async (_tx, entry) => { audits.push(entry); },
   };
 }
 
@@ -73,12 +70,10 @@ test('accounts are sent paired with their own client, and the windows are measur
   assert.doesNotMatch(db.calls[0].sql, /SELECT \*\s+FROM transaction/, 'raw transactions are never read out');
 });
 
-test('one Read audit entry per call, under the service', async () => {
+test('the read writes no audit entry', async () => {
   const db = fakeDb();
   await run(db, { windowDays: 30, clients: [{ clientId: C1, accountIds: [A1] }] });
-  assert.deepEqual(db.audits, [{
-    crudAction: 'Read', entityId: 'transactions:signals', agentId: 'internal', afterValue: { windowDays: 30, clientCount: 1 },
-  }]);
+  assert.deepEqual(db.audits, []);
 });
 
 test('ids are lowercased and a client sent twice is merged', () => {

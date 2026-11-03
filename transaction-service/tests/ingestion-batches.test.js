@@ -8,6 +8,8 @@
  *   - a failed run keeps its error message and its empty file name
  *   - opening one batch returns its rejection details; an unknown id gives "not found"
  *     and a malformed id gives a validation error
+ *   - the run status (following a run just asked for) returns only recent Admin batches, with the time as a
+ *     parameter, refuses bad or old times before any query, and writes no audit entry
  * No real database or web server is used.
  */
 const test = require('node:test');
@@ -202,4 +204,45 @@ test('if the audit entry cannot be written the read fails, and nothing is return
     /audit_log is not writable/,
   );
   assert.equal(res.body, undefined);
+});
+
+// ---- Run status: the Ingestion Runs window following a run the Admin has just asked for ----
+const NOW = new Date('2026-11-03T02:00:00Z');
+async function runStatus(db, query) {
+  const res = fakeRes();
+  await createIngestionBatchRoutes({ db, now: () => NOW }).runStatus({ query, user: { userId: ADMIN } }, res);
+  return res.body;
+}
+
+test('run status returns the Admin batches since the time, in the list shape, and writes no audit entry', async () => {
+  const db = fakeDb();
+  const body = await runStatus(db, { since: '2026-11-03T01:59:40.000Z' });
+  assert.equal(body.items.length, 1);
+  assert.equal(body.items[0].batchId, batchId);
+  assert.equal(body.items[0].rejectionDetails, undefined, 'summaries only, like the list');
+  assert.equal(db.calls.length, 1, 'one query');
+  assert.match(db.calls[0].sql, /WHERE start_time >= \$1 AND triggered_by = 'Admin'/);
+  assert.match(db.calls[0].sql, /LIMIT 100/);
+  assert.deepEqual(db.calls[0].params, [new Date('2026-11-03T01:59:40.000Z')], 'the time is a parameter, never in the SQL text');
+  assert.deepEqual(db.audits, [], 'checking on a run is not an audited read');
+});
+
+test('run status accepts a time without milliseconds, and one a moment in the future', async () => {
+  for (const since of ['2026-11-03T01:59:40Z', '2026-11-03T02:00:05.5Z']) {
+    assert.equal((await runStatus(fakeDb(), { since })).items.length, 1, since);
+  }
+});
+
+test('run status refuses a missing, malformed, impossible or old time before any query', async () => {
+  for (const since of [undefined, '', 'yesterday', '2026-11-03', '2026-11-03T01:59:40+08:00', '2026-02-30T01:59:40Z',
+    ['2026-11-03T01:59:40Z'], '2026-11-03T01:44:59Z', '1970-01-01T00:00:00Z']) {
+    const db = fakeDb();
+    await assert.rejects(runStatus(db, { since }), (err) => err.code === 'VALIDATION_FAILED' && err.details?.[0]?.field === 'since', String(since));
+    assert.equal(db.calls.length, 0, `${since}: nothing was queried`);
+    assert.equal(db.audits.length, 0);
+  }
+});
+
+test('run status accepts exactly the edge of the 15-minute window', async () => {
+  assert.equal((await runStatus(fakeDb(), { since: '2026-11-03T01:45:00Z' })).items.length, 1);
 });
