@@ -495,3 +495,46 @@ test('Closing a complaint resolves its interaction and linked tasks; resolved co
   assert.equal(resumed.outcome, 'Follow-up Required');
   assert.equal(linkedTasksClosed, 1);
 });
+
+test('list routes reject bad paging values with a 400 and never reach the database', async (t) => {
+  const queries = [];
+  const database = {
+    isUniqueViolation: () => false,
+    getPool: async () => ({
+      query: async (sql, params) => {
+        queries.push({ sql, params });
+        return { rows: sql.includes('count(*)') ? [{ total: 0 }] : [] };
+      },
+    }),
+    writeAudit: async () => {},
+  };
+  const agentId = '22222222-2222-4222-8222-222222222222';
+  const app = createApp({
+    database,
+    authenticateMiddleware: (req, _res, next) => {
+      req.user = { userId: agentId, role: 'Agent', isRootAdmin: false, username: 'agent' };
+      next();
+    },
+  });
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve) => server.once('listening', resolve));
+  const get =(query) => fetch(`http://127.0.0.1:${server.address().port}/api/agents/${agentId}/tasks?${query}`);
+
+  // These are the values that returned 500 in the ZAP scan, plus the other ways to send them.
+  for (const query of ['page=abc', 'pageSize=abc', 'page=1e5', 'page=1%3Bdrop', 'page=53303763794039600000', 'pageSize=99999999999999999999', 'page=1&page=2']) {
+    const response = await get(query);
+    assert.equal(response.status, 400, query);
+    assert.equal((await response.json()).error.code, 'VALIDATION_FAILED', query);
+  }
+  assert.equal(queries.length, 0);
+  assert.equal(await get('page=abc').then((response) => response.headers.get('x-powered-by')), null);
+
+  // Valid values, and the clamping callers already rely on, still work.
+  for (const [query, page, pageSize] of [['', 1, 20], ['page=2&pageSize=50', 2, 50], ['page=0&pageSize=0', 1, 1], ['page=-3', 1, 20], ['pageSize=500', 1, 100]]) {
+    const response = await get(query);
+    assert.equal(response.status, 200, query);
+    const body = await response.json();
+    assert.deepEqual([body.page, body.pageSize], [page, pageSize], query);
+  }
+});
