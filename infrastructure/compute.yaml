@@ -587,6 +587,19 @@ Resources:
               - /api/clients/*/interactions*
               - /api/clients/*/goals*
               - /api/clients/*/tasks*
+      Actions:
+        - { Type: forward, TargetGroupArn: !Ref InteractionServiceTargetGroup }
+
+  # A separate rule because an ALB rule allows at most 6 wildcards.
+  RouteInteraction32:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref HttpsListener
+      Priority: 32
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values:
               - /api/clients/*/snapshot
               - /api/clients/*/case-summary
       Actions:
