@@ -107,6 +107,28 @@ test("page: one score per client, Unscored without active accounts, and the run'
     assert.ok(end.afterValue.startedAt && end.afterValue.finishedAt);
 });
 
+test("page: a new client with no transactions is Unscored: audited with its reason, no reasoning and no task", async () => {
+    const never = { ...quiet(), lastTransactionDate: null };
+    const newClient = { ...client(1), oldestAccountOpenedAt: "2026-10-20T00:00:00.000Z" }; // 4 days before the run
+    const oldUnused = { ...client(2), oldestAccountOpenedAt: "2026-01-01T00:00:00.000Z" };
+    const deps = makeDeps({
+        clients: [newClient, oldUnused],
+        signals: { [newClient.clientId]: never, [oldUnused.clientId]: never },
+    });
+    const { results } = await runAll(deps);
+    const [fresh, unused] = results[0].scores;
+
+    assert.deepEqual([fresh.riskLevel, fresh.riskScore, fresh.basedOnAccountCount], ["Unscored", null, 0]);
+    assert.equal(fresh.reasoning, null);
+    assert.equal(fresh.suggestedActions, null);
+    assert.equal(fresh.taskId ?? null, null);
+    const created = deps.audit.find((a) => a.crudAction === "Create" && a.entityId === newClient.clientId);
+    assert.equal(created.afterValue.reason, "new account with no transactions yet");
+
+    assert.notEqual(unused.riskLevel, "Unscored", "past the grace period the client is scored");
+    assert.equal(unused.basedOnAccountCount, 1);
+});
+
 test("page: a risk level change is audited with the old and new level, accounts and trigger", async () => {
     const deps = makeDeps({ clients: [client(1), client(2)], signals: { [client(1).clientId]: steady(), [client(2).clientId]: steady() } });
     await runAll(deps);

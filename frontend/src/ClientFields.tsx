@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Field, Input, Select } from './ui'
 import { CountryInput } from './CountryInput'
+import { PhoneInput } from './PhoneInput'
 
 // Shared by the create and edit forms so both apply the same client-side rules.
 export const clientOptions: Record<string, string[]> = {
@@ -65,8 +66,13 @@ export function ClientFields({ values, onChange, details, readOnly = [], omit = 
       <div className="grid sm:grid-cols-2 gap-4 p-4">
         {section.fields.filter(([key]) => !omit.includes(key) && !(key === 'expiryDate' && values.identityType === 'NRIC')).map(([key, label, max, optional, type]) => {
           const locked = readOnly.includes(key)
+          if (key === 'phoneNumber' && !locked) return <div key={key}>
+            <PhoneInput name={key} label={`${label}${required(key, optional) ? ' *' : ''}`} hint={hints[key]} value={values[key] ?? ''}
+              required={required(key, optional)} invalid={details.some(detail => detail.field === key)} onChange={value => onChange(key, value)} />
+            {details.filter(detail => detail.field === key).map(detail => <p key={detail.issue} className="text-xs text-danger mt-1">{detail.issue}</p>)}
+          </div>
           return <div key={key}>
-            <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={hints[key] ?? (locked ? 'Cannot be changed' : key === 'phoneNumber' ? 'Include +country code (8-digit SG numbers get +65)' : key === 'dateOfBirth' ? 'Age 18–100' : undefined)}>
+            <Field label={`${label}${required(key, optional) && !locked ? ' *' : ''}`} hint={hints[key] ?? (locked ? 'Cannot be changed' : key === 'dateOfBirth' ? 'Age 18–100' : undefined)}>
               {COUNTRY_FIELDS.includes(key) && !locked ? <CountryInput name={key} value={values[key] ?? ''} required={required(key, optional)}
                 invalid={details.some(detail => detail.field === key)} onChange={value => onChange(key, value)} />
               : clientOptions[key] && !locked ? <Select name={key} value={values[key]} required={required(key, optional)} aria-invalid={details.some(detail => detail.field === key)} onChange={event => onChange(key, event.target.value)}>

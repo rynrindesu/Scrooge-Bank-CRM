@@ -3,7 +3,8 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useStore, type IngestionBatch, fmtMoney, fmtDate, fmtTime, userName, RISK_ANALYSIS_DURATION_MS, COMPLAINT_STATUSES, type ComplaintStatus, type Account, type TaskCompletionResult, type UpdateClientResult, validateClientField, singaporeLocation, GENDER_OPTIONS, type ClientFieldKey, needsFollowUpTask, EXTRACTION_THRESHOLD, type OnboardingJob, type OnboardingJobStatus, goalProgress, type GoalDiscussionInput, type ClientGoal, type InteractionInput, type Client, type RiskLevel, type Task, type Interaction, type Transaction, type User } from './store'
 import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast, DashCard } from './ui'
 import { ReasonDialog } from './ReasonDialog'
-import { DISCARD_MESSAGE, ONBOARDING_STATUS_LABEL as JOB_STATUS_LABEL, onboardingTone as jobTone, pendingJobName, usePendingOnboardingJobs } from './AutomatedOnboarding'
+import { DISCARD_MESSAGE, jobLabel, jobTone, pendingJobName, usePendingOnboardingJobs } from './AutomatedOnboarding'
+import { jobNote } from './onboarding-jobs.js'
 import * as onboardingApi from './api/onboarding.js'
 import { getSnapshot, listAgentTasks, updateClientTaskStatus, updateClientComplaintStatus, createClientInteraction } from './api/interactions.js'
 import { listClients, listAdminClients } from './api/clients.js'
@@ -51,14 +52,6 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
   const [jobsRevision, setJobsRevision] = useState(0)
   const [discardJob, setDiscardJob] = useState<{ jobId: string; name: string } | null>(null)
   const { jobs: pendingJobs } = usePendingOnboardingJobs(onboardingApi, jobsRevision, isAgent)
-  const [processingJobs, setProcessingJobs] = useState(0)
-  useEffect(() => {
-    if (!isAgent) return
-    const controller = new AbortController()
-    onboardingApi.listPendingJobs({ pageSize: 1, statuses: ['Open', 'ExtractionPending'], signal: controller.signal })
-      .then((page: { totalItems: number }) => setProcessingJobs(page.totalItems)).catch(() => {})
-    return () => controller.abort()
-  }, [isAgent, jobsRevision])
 
   // Live client count — seed createdBy IDs ('USR-00xx') never match real Cognito UUIDs
   const [clientStats, setClientStats] = useState<{ total: number; active?: number } | null>(null)
@@ -166,11 +159,11 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
 
       <div className="grid lg:grid-cols-2 gap-4">
         {isAgent && <Panel title="Client Profile — Pending Verification" right={<Button size="sm" variant="ghost" onClick={() => go('clients')}>Open ▸</Button>}>
-          {/* Onboarding jobs (Manual Review / Extraction Ready) waiting for this agent's confirmation */}
+          {/* This agent's unfinished onboarding jobs: ready for review, still being read, or stuck */}
           {!pendingJobs ? (
             <Empty label="Loading onboarding jobs…" />
           ) : pendingJobs.length === 0 ? (
-            <Empty label={processingJobs ? 'Documents are still being processed' : 'No onboarding awaiting verification'} />
+            <Empty label="No onboarding awaiting verification" />
           ) : (
             <ul>
               {pendingJobs.map((job) => (
@@ -178,19 +171,18 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
                   <div className="min-w-0">
                     <div className="text-[13px] text-fg truncate">{pendingJobName(job)}</div>
                     <div className="font-mono text-[11px] text-fg-faint mt-0.5">
-                      <span className={TEXT[jobTone(job.status)]}>● {JOB_STATUS_LABEL[job.status]}</span> · {job.docType}
+                      <span className={TEXT[jobTone(job)]}>● {jobLabel(job)}</span> · {job.docType} · {jobNote(job)}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
                     <span className={`font-mono text-[13px] tnum ${job.status === 'ExtractionReady' ? 'text-signal' : 'text-amber'}`}>{job.overallConfidence === null ? '—' : `${Math.round(job.overallConfidence)}%`}</span>
-                    <Button size="sm" onClick={() => onReviewJob?.(job.jobId)}>Review ▸</Button>
-                    <button onClick={() => setDiscardJob({ jobId: job.jobId, name: pendingJobName(job) })} aria-label={`Discard onboarding for ${pendingJobName(job)}`} title="Discard onboarding" className="font-mono text-[12px] text-fg-faint hover:text-danger cursor-pointer">✕</button>
+                    <Button size="sm" onClick={() => onReviewJob?.(job.jobId)}>Open</Button>
+                    <Button size="sm" variant="danger" onClick={() => setDiscardJob({ jobId: job.jobId, name: pendingJobName(job) })} aria-label={`Discard onboarding for ${pendingJobName(job)}`}>Discard</Button>
                   </div>
                 </li>
               ))}
             </ul>
           )}
-          {processingJobs > 0 && pendingJobs && pendingJobs.length > 0 && <div className="border-t border-line-soft px-4 py-2 font-mono text-[10px] text-fg-faint">{processingJobs} more document{processingJobs === 1 ? ' is' : 's are'} still being processed.</div>}
         </Panel>}
 
         <Panel title="High-Risk Watchlist" className={!isAgent ? 'lg:col-span-2' : ''} right={<Button size="sm" variant="ghost" onClick={() => go('risk')}>Open ▸</Button>}>
@@ -420,7 +412,7 @@ function AgentOverview({ agent, onBack, backLabel = 'All Agents', onViewAllRisk,
                       <div className="min-w-0">
                         <div className="text-[13px] text-fg">{client.firstName} {client.lastName} <span className="font-mono text-[11px] text-fg-faint">· {client.id}</span></div>
                         <div className="font-mono text-[10px] text-fg-faint mt-0.5 line-clamp-1">
-                          {basedOnText(risk.basedOnAccountCount)}{risk.riskLevel === 'Unscored' ? ' — not scored' : risk.reasons[0] ? ` · ${risk.reasons[0]}` : ''}
+                          {risk.riskLevel === 'Unscored' ? 'Not scored yet' : `${basedOnText(risk.basedOnAccountCount)}${risk.reasons[0] ? ` · ${risk.reasons[0]}` : ''}`}
                         </div>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">

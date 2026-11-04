@@ -4,6 +4,7 @@ import { ClientFields, clientSections } from './ClientFields'
 import { ReasonDialog } from './ReasonDialog'
 import { ChosenDocumentPreview, DocumentFileField, DocumentImage, DocumentPreview } from './DocumentFileField'
 import * as onboardingApi from './api/onboarding.js'
+import { OUTSTANDING_STATUSES, PROCESSING_STATUSES, isJobProcessing, isJobStuck, jobNote, manualValuesFromJob, shouldRefreshJobs } from './onboarding-jobs.js'
 
 // Feature 6: automated (AI-assisted) onboarding. Same page layout, sections and
 // fields as manual entry (NewClientForm), with the identity fields read from the
@@ -12,7 +13,7 @@ import * as onboardingApi from './api/onboarding.js'
 export type JobStatus = 'Open' | 'ExtractionPending' | 'ManualReview' | 'ExtractionReady' | 'Confirmed' | 'Discarded'
 type Tone = 'signal' | 'amber' | 'danger' | 'neutral' | 'cyan' | 'violet'
 type Job = {
-  jobId: string; docType: 'NRIC' | 'Passport'; status: JobStatus; overallConfidence: number | null; hasBack?: boolean
+  jobId: string; docType: 'NRIC' | 'Passport'; status: JobStatus; overallConfidence: number | null; hasBack?: boolean; updatedAt?: string
   extractionError: string | null; clientId: string | null
   extractedFields: Record<string, { value: string | null; confidence: number }> | null
   draft: Record<string, string | null>
@@ -25,7 +26,7 @@ export const ONBOARDING_STATUS_LABEL: Record<JobStatus, string> = {
 export const onboardingTone = (s: JobStatus): Tone => (s === 'ExtractionReady' ? 'signal' : s === 'ManualReview' ? 'amber' : s === 'Discarded' ? 'neutral' : s === 'Confirmed' ? 'signal' : 'cyan')
 export const DISCARD_MESSAGE = 'Discard this onboarding job? No client will be created and it will be removed from Pending Verification.'
 
-const PROCESSING: JobStatus[] = ['Open', 'ExtractionPending']
+const PROCESSING: string[] = PROCESSING_STATUSES
 const REVIEWABLE: JobStatus[] = ['ManualReview', 'ExtractionReady']
 // crm-extraction's default EXTRACTION_CONFIDENCE_THRESHOLD (percent)
 const CHECK_BELOW = 90
@@ -49,10 +50,13 @@ function emptyValues(): Record<string, string> {
  * jobId null starts a new job; otherwise opens an existing one (from Onboarding
  * Jobs or the dashboard's Pending Verification) at whatever step it has reached.
  * onChangeMethod goes back to the + New Client method choice before a job is started.
+ * onSwitchToManual opens the manual form for a stuck job, with what was already typed.
+ * The job stays open until that client is created, so backing out loses nothing.
  */
-export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardingApi, onBack, onConfirmed, onChangeMethod }: {
+export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardingApi, onBack, onConfirmed, onChangeMethod, onSwitchToManual }: {
   agent: { id: string; name: string }; jobId: string | null; api?: typeof onboardingApi
   onBack: () => void; onConfirmed: (clientId: string) => void; onChangeMethod?: () => void
+  onSwitchToManual?: (values: Record<string, string>, jobId: string) => void
 }) {
   const [jobId, setJobId] = useState(initialJobId)
   const [job, setJob] = useState<Job | null>(null)
@@ -184,6 +188,22 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
     }
   }
 
+  // Reads the document again; the job's new updatedAt clears the stuck flag on the next load.
+  async function retryExtraction() {
+    if (sending.current || !job) return
+    sending.current = true
+    setBusy(true); setError('')
+    try {
+      await api.retryOnboardingExtraction(job.jobId)
+      if (active.current) setPoll(n => n + 1)
+    } catch (caught) {
+      if (active.current) setError(failureMessage(caught as Failure, 'Extraction could not be restarted. Try again.'))
+    } finally {
+      sending.current = false
+      if (active.current) setBusy(false)
+    }
+  }
+
   // Review: the agent's submit is the verification; the client is created only now.
   async function confirm(event: React.FormEvent) {
     event.preventDefault()
@@ -225,6 +245,7 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
   }).map(key => LABELS[key])
   const canDiscard = job && !['Confirmed', 'Discarded'].includes(job.status)
   const lowScore = job?.status === 'ManualReview'
+  const stuck = isJobStuck(job)
   const errorBox = error && <div role="alert" className="text-sm text-danger border border-danger/40 p-3">{error}</div>
 
   return <Panel title={manual ? 'New client · Manual entry' : 'New client · AI-assisted onboarding'} right={<Button size="sm" disabled={busy} onClick={onBack}>Back to clients</Button>}>
@@ -261,13 +282,21 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
 
     {stage === 'processing' && job && <div className="p-4 sm:p-6 space-y-6">
       <div role="status" className="border border-line p-3 text-sm space-y-2">
-        <div className="flex items-center gap-3"><Badge tone="cyan" dot>{ONBOARDING_STATUS_LABEL[job.status]}</Badge><span className="text-fg-dim">{job.docType}{file ? ` · ${file.name}` : ''}{job.hasBack ? ' · with back' : ''}</span></div>
-        <p>Reading the document. The details will appear here when it’s done, usually within a few seconds.</p>
-        <p className="text-fg-dim">You can go back to the client list: extraction carries on, and the job waits under Onboarding Jobs.</p>
+        <div className="flex items-center gap-3"><Badge tone={jobTone(job, stuck)} dot>{jobLabel(job, stuck)}</Badge><span className="text-fg-dim">{job.docType}{file ? ` · ${file.name}` : ''}{job.hasBack ? ' · with back' : ''}</span></div>
+        {stuck ? <>
+          <p>Extraction hasn’t finished, so this job may be stuck. It usually takes a few seconds.</p>
+          <p className="text-fg-dim">You can try reading the document again, or enter the client manually with the details you typed. If you go manual, you upload the document again on the form, and this job only closes once the client is created.</p>
+        </> : <>
+          <p>Reading the document. The details will appear here when it’s done, usually within a few seconds.</p>
+          <p className="text-fg-dim">You can go back to the client list: extraction carries on, and the job waits under Onboarding Jobs.</p>
+        </>}
       </div>
-      <div className="flex justify-end gap-3">
-        <Button type="button" variant="danger" onClick={() => setDiscarding(true)}>Discard job</Button>
-        <Button type="button" onClick={onBack}>Back to clients</Button>
+      {errorBox}
+      <div className="flex flex-wrap justify-end gap-3">
+        <Button type="button" variant="danger" disabled={busy} onClick={() => setDiscarding(true)}>Discard job</Button>
+        <Button type="button" disabled={busy} onClick={onBack}>Back to clients</Button>
+        {stuck && onSwitchToManual && <Button type="button" disabled={busy} onClick={() => onSwitchToManual(manualValuesFromJob(job), job.jobId)}>Enter manually instead</Button>}
+        {stuck && <Button type="button" variant="primary" disabled={busy} onClick={retryExtraction}>{busy ? 'Restarting…' : 'Retry extraction'}</Button>}
       </div>
     </div>}
 
@@ -344,44 +373,60 @@ export function AutomatedOnboarding({ agent, jobId: initialJobId, api = onboardi
   </Panel>
 }
 
-type PendingJob = { jobId: string; docType: 'NRIC' | 'Passport'; status: JobStatus; clientName: string | null; overallConfidence: number | null }
+type PendingJob = { jobId: string; docType: 'NRIC' | 'Passport'; status: JobStatus; clientName: string | null; overallConfidence: number | null; createdAt?: string; updatedAt?: string }
 
-/** This agent's jobs awaiting review (Pending Verification: ManualReview / ExtractionReady). */
+const LIST_REFRESH_MS = 15000
+
+/** This agent's unfinished jobs: ready for review, still being read, or stuck. */
 export function usePendingOnboardingJobs(api: typeof onboardingApi = onboardingApi, revision = 0, enabled = true) {
   const [jobs, setJobs] = useState<PendingJob[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [refresh, setRefresh] = useState(0)
   useEffect(() => {
     // Every list read is audited server-side, so only Agents (who see the list) ask.
     if (!enabled) return
     const controller = new AbortController()
-    api.listPendingJobs({ pageSize: 100, signal: controller.signal })
-      .then((page: { items: PendingJob[] }) => { setJobs(page.items); setError(null) })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    api.listPendingJobs({ pageSize: 100, statuses: OUTSTANDING_STATUSES, signal: controller.signal })
+      .then((page: { items: PendingJob[] }) => {
+        setJobs(page.items); setError(null)
+        if (shouldRefreshJobs(page.items)) timer = setTimeout(() => setRefresh(n => n + 1), LIST_REFRESH_MS)
+      })
       .catch((caught: Error) => { if (!controller.signal.aborted) setError(caught.message || 'Onboarding jobs could not be loaded.') })
-    return () => controller.abort()
-  }, [api, revision, enabled])
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [api, revision, enabled, refresh])
   return { jobs, error }
 }
 
-export const pendingJobName = (job: PendingJob) => job.clientName || 'Name not read'
+export const pendingJobName = (job: PendingJob) => job.clientName || (isJobProcessing(job) ? 'Not read yet' : 'Name not read')
+export const jobLabel = (job: { status: JobStatus }, stuck = isJobStuck(job)) => stuck ? 'Possibly stuck' : ONBOARDING_STATUS_LABEL[job.status]
+export const jobTone = (job: { status: JobStatus }, stuck = isJobStuck(job)): Tone => stuck ? 'danger' : onboardingTone(job.status)
 
 /**
- * The client list's Onboarding Jobs box: jobs whose extraction finished, waiting for
- * this agent's review. Hidden when there are none (new jobs start from + New Client).
+ * The client list's Onboarding Jobs box: this agent's unfinished jobs, flagged when
+ * extraction looks stuck. Hidden when there are none (new jobs start from + New Client).
  */
 export function OnboardingJobsSection({ api = onboardingApi, onReview }: { api?: typeof onboardingApi; onReview: (jobId: string) => void }) {
-  const { jobs, error } = usePendingOnboardingJobs(api)
+  const [revision, setRevision] = useState(0)
+  const [discardJob, setDiscardJob] = useState<PendingJob | null>(null)
+  const { jobs, error } = usePendingOnboardingJobs(api, revision)
   if (!error && !jobs?.length) return null
   return <div className="border-b border-line bg-panel-2 px-3 py-3">
-    <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs · waiting for review</div>
+    <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint mb-2">Onboarding Jobs</div>
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     <div className="space-y-2">
       {jobs?.map(job => <div key={job.jobId} className="flex justify-between items-center gap-3 border border-line px-3 py-2">
-        <p className="text-xs text-fg-dim"><span className="text-fg">{pendingJobName(job)}</span> · {job.docType} · {job.status === 'ManualReview' ? 'Low confidence, check carefully' : 'Fields ready for review'}</p>
+        <p className="text-xs text-fg-dim"><span className="text-fg">{pendingJobName(job)}</span> · {job.docType} · {jobNote(job)}</p>
         <div className="flex shrink-0 items-center gap-2">
-          <Badge tone={onboardingTone(job.status)} dot>{ONBOARDING_STATUS_LABEL[job.status]}</Badge>
-          <Button size="sm" onClick={() => onReview(job.jobId)}>Review</Button>
+          <Badge tone={jobTone(job)} dot>{jobLabel(job)}</Badge>
+          <Button size="sm" onClick={() => onReview(job.jobId)}>Open</Button>
+          <Button size="sm" variant="danger" onClick={() => setDiscardJob(job)}>Discard</Button>
         </div>
       </div>)}
     </div>
+    {discardJob && <ReasonDialog title={`Discard onboarding · ${pendingJobName(discardJob)}`} explanation={DISCARD_MESSAGE} confirmLabel="Discard job"
+      notFoundMessage="This onboarding job no longer exists."
+      onConfirm={reason => api.discardOnboardingJob(discardJob.jobId, reason)}
+      onDone={() => { setDiscardJob(null); setRevision(n => n + 1) }} onClose={() => setDiscardJob(null)} />}
   </div>
 }

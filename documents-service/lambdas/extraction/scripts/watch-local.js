@@ -56,12 +56,14 @@ async function uploaded(bucket, key) {
 
 async function poll(bucket) {
     const { rows } = await query(
-        "SELECT job_id, s3_object_key FROM onboarding_job WHERE status = 'Open' AND s3_object_key IS NOT NULL ORDER BY created_at",
+        "SELECT job_id, s3_object_key, updated_at FROM onboarding_job WHERE status = 'Open' AND s3_object_key IS NOT NULL ORDER BY created_at",
     );
-    for (const { job_id: jobId, s3_object_key: key } of rows) {
-        if ((attempts.get(jobId) || 0) >= MAX_ATTEMPTS) continue;
+    for (const { job_id: jobId, s3_object_key: key, updated_at: updatedAt } of rows) {
+        // An agent's retry moves the job back to Open with a new updated_at, which starts a new count.
+        const run = `${jobId}:${updatedAt.toISOString()}`;
+        if ((attempts.get(run) || 0) >= MAX_ATTEMPTS) continue;
         if (!(await uploaded(bucket, key))) continue;
-        attempts.set(jobId, (attempts.get(jobId) || 0) + 1);
+        attempts.set(run, (attempts.get(run) || 0) + 1);
         logger.info("Upload found, running extraction", { jobId });
         try {
             await handler(sqsEvent(bucket, key), { awsRequestId: `watch-${randomUUID()}` });
@@ -71,7 +73,7 @@ async function poll(bucket) {
             );
             logger.info("Extraction finished", { jobId, ...after[0] });
         } catch (err) {
-            logger.error("Extraction failed", { jobId, attempt: attempts.get(jobId), err });
+            logger.error("Extraction failed", { jobId, attempt: attempts.get(run), err });
         }
     }
 }

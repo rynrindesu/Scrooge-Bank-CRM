@@ -84,7 +84,7 @@ export interface Transaction {
   status: 'Completed' | 'Pending' | 'Failed' // Feature 3 ingestion statuses
 }
 
-// Unscored = the client has no active accounts, so there is nothing to compute a score from
+// Unscored = no active accounts, or a new account (under 30 days) with no transactions yet
 export type RiskLevel = 'Low' | 'Med' | 'High' | 'Unscored'
 export interface RiskScore {
   clientId: string

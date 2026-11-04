@@ -169,7 +169,7 @@ async function writeScore(deps, tx, run, client) {
             basedOnAccountCount: row.basedOnAccountCount,
             modelVersion: row.modelVersion,
             triggeredBy: run.triggeredBy,
-            ...(row.riskLevel === "Unscored" ? { reason: UNSCORED_REASON } : {}),
+            ...(row.riskLevel === "Unscored" ? { reason: client.unscoredReason || UNSCORED_REASON } : {}),
         },
         agentId,
     });

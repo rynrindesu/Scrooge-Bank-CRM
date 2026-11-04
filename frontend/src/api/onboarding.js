@@ -105,6 +105,12 @@ export function discardOnboardingJob(jobId, reason, { signal } = {}) {
     return authenticatedPut(base, `/api/onboarding/jobs/${encodeURIComponent(jobId)}/discard`, { reason }, { signal });
 }
 
+/** Runs extraction again for a job that looks stuck. Comes back 202 queued; keep polling the job. */
+export function retryOnboardingExtraction(jobId, { signal } = {}) {
+    return authenticatedPost(base, `/api/onboarding/jobs/${encodeURIComponent(jobId)}/retry-extraction`, {},
+        crypto.randomUUID(), { signal });
+}
+
 /**
  * Polls the job until extraction has finished or `timeoutMs` passes (UX Path A).
  * Returns the last job seen; if it is still in progress, extraction carries on
