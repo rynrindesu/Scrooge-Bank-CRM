@@ -1,5 +1,5 @@
-# Tests one service, builds and pushes its image, and updates its stack. Used by every service pipeline
-# in infrastructure/cicd.yaml, which sets SERVICE, EXPORT_NAME, STACK_NAME, TEMPLATE_FILE and IMAGE_TAG.
+# Tests one service, builds and pushes its image, and updates its stack. Used by every service project
+# in infrastructure/cicd.yaml, which sets SERVICE, EXPORT_NAME, STACK_NAME and TEMPLATE_FILE.
 version: 0.2
 
 env:
@@ -30,8 +30,10 @@ phases:
       - docker tag "public.ecr.aws/docker/library/$BASE_IMAGE" "$BASE_IMAGE"
   build:
     commands:
+      - sh infrastructure/cicd/wait-for-older-builds.sh
       # Tags are immutable, so a re-run of the same commit reuses the image it already pushed.
       - |
+        IMAGE_TAG="$CODEBUILD_RESOLVED_SOURCE_VERSION"
         if aws ecr describe-images --repository-name "$SERVICE" --image-ids imageTag="$IMAGE_TAG" > /dev/null 2>&1; then
           echo "Image $IMAGE_TAG already pushed"
         else
@@ -43,5 +45,5 @@ phases:
         aws cloudformation deploy --template-file "$TEMPLATE_FILE" --stack-name "$STACK_NAME"
         --s3-bucket "$DEPLOY_BUCKET" --s3-prefix crm-cicd-templates
         --capabilities CAPABILITY_NAMED_IAM --role-arn "$DEPLOY_ROLE_ARN"
-        --no-fail-on-empty-changeset --parameter-overrides ImageTag="$IMAGE_TAG"
+        --no-fail-on-empty-changeset --parameter-overrides ImageTag="$CODEBUILD_RESOLVED_SOURCE_VERSION"
       - aws ecs wait services-stable --cluster "$CLUSTER_NAME" --services "$SERVICE"

@@ -1,4 +1,4 @@
-# Used by crm-frontend-pipeline in infrastructure/cicd.yaml, which sets FRONTEND_BUCKET,
+# Used by the crm-frontend-build project in infrastructure/cicd.yaml, which sets FRONTEND_BUCKET,
 # CLOUDFRONT_DISTRIBUTION_ID and the VITE_* API URLs.
 version: 0.2
 
@@ -13,6 +13,7 @@ phases:
       - npm test --workspace frontend
   build:
     commands:
+      - sh infrastructure/cicd/wait-for-older-builds.sh
       - npm run build --workspace frontend
       # Same cache rules as frontend/scripts/deploy.sh: hashed assets are immutable, index.html never cached.
       # Old assets are deleted last, so a page already open never asks for a file that has gone.
