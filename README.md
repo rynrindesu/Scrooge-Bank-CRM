@@ -207,7 +207,7 @@ npm run env:up     # start Aurora, then redeploy crm-compute and all six service
 - **AWS restarts a stopped Aurora cluster after 7 days,** so run `env:down` again if a gap lasts longer.
 - **Still billing while down:** the NAT gateways, plus a little for Aurora storage.
 
-**If changes were merged while paused,** `env:up` deploys the services itself, from the commit you're on, so update first. Pipelines don't catch up on their own.
+**If changes were merged while paused,** `env:up` deploys the services itself, from the commit you're on, so update first. Failed builds don't retry on their own.
 
 ```sh
 git switch main
@@ -217,11 +217,11 @@ npm run env:up
 
 | Component | While paused | After `env:up` |
 |---|---|---|
-| Six services | The pipeline fails at its stack check, as expected, and doesn't retry | Up to date, because `env:up` builds them from your commit |
-| Four Lambdas | The pipeline still deploys, because it doesn't need compute | Already up to date |
-| Frontend | The pipeline still deploys, so the site updates, but it can't reach the API | Already up to date |
+| Six services | The build fails at its stack check, as expected, and doesn't retry | Up to date, because `env:up` builds them from your commit |
+| Four Lambdas | The build still deploys, because it doesn't need compute | Already up to date |
+| Frontend | The build still deploys, so the site updates, but it can't reach the API | Already up to date |
 
-Afterwards, check the CodePipeline console. Failed service pipelines from the pause are expected, but a failed Lambda or frontend pipeline is a real failure. To retry one, use **Release change**. Once the system is back up, pushes to `main` deploy automatically again.
+Afterwards, check the CodeBuild console. Failed service builds from the pause are expected, but a failed Lambda or frontend build is a real failure. To retry one, use **Start build** on its project. Once the system is back up, pushes to `main` deploy automatically again.
 
 **If a merged change added a migration,** apply it before deploying the code that needs it. `env:up` doesn't apply migrations, so start Aurora first:
 
@@ -244,7 +244,9 @@ A Lambda that needs the new table may already have deployed during the pause, an
 
 ## Automatic deployment
 
-`crm-cicd` (`infrastructure/cicd.yaml`) has one pipeline per service and Lambda, and one for the frontend. A push to `main` runs the pipeline of each component whose files changed: tests first, then build and deploy. Stack parameters keep their current values.
+`crm-cicd` (`infrastructure/cicd.yaml`) has one CodeBuild project per service and Lambda, and one for the frontend. A GitHub webhook starts the project of each component whose files changed in a push to `main`: tests first, then build and deploy. Builds of the same component deploy in order, and stack parameters keep their current values.
+
+It uses a GitHub personal access token rather than a CodeConnections connection, because approving a connection needs organisation-level access, which this organisation doesn't grant.
 
 **To set it up**, after the stacks above exist:
 
@@ -252,13 +254,27 @@ A Lambda that needs the new table may already have deployed during the pause, an
 deploy --template-file infrastructure/cicd.yaml --stack-name crm-cicd
 ```
 
-**MANUAL:** approve the `crm-github` connection once, under Developer Tools > Settings > Connections. It needs someone allowed to install a GitHub App on the organisation. Then use **Release change** on each pipeline.
+That creates the `crm/github-token` secret with a placeholder.
+
+**MANUAL:** create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with `cs301-itsa` as the resource owner, for this repository only. It needs these permissions: Contents read-only, Webhooks read and write, Commit statuses read and write. You need admin on the repository, and the expiry must be after the final presentation. Store it, then deploy again to create the projects and webhooks:
+
+```sh
+read -rs GITHUB_TOKEN   # paste the token, then press Enter. Nothing is displayed.
+aws secretsmanager put-secret-value --secret-id crm/github-token --region ap-southeast-1 \
+  --secret-string "{\"ServerType\":\"GITHUB\",\"AuthType\":\"PERSONAL_ACCESS_TOKEN\",\"Token\":\"$GITHUB_TOKEN\"}"
+unset GITHUB_TOKEN
+deploy --template-file infrastructure/cicd.yaml --stack-name crm-cicd --parameter-overrides GitHubTokenSet=true
+```
+
+Creating a project doesn't run it. To deploy without a push, use **Start build** on its project in the CodeBuild console.
+
+**When the token expires,** builds and webhooks stop working. Store a new one with the `put-secret-value` command above. Nothing needs redeploying. The token belongs to one person's GitHub account, so replace it if they lose access to the repository.
 
 **Not automated:**
 
 - **Database migrations.** Apply a new migration by hand before merging the code that needs it.
 - **Shared stacks:** `crm-network`, `crm-database`, `crm-compute`, `crm-security`, `crm-iam`, `crm-frontend` and `crm-mock-core-banking`. Changes to their templates need a manual deploy.
-- **First deploys.** Pipelines only update stacks that exist.
+- **First deploys.** Builds only update stacks that exist.
 
 ## CI
 

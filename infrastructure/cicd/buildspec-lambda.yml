@@ -1,4 +1,4 @@
-# Tests one Lambda, bundles it and updates its stack. Used by every Lambda pipeline in
+# Tests one Lambda, bundles it and updates its stack. Used by every Lambda project in
 # infrastructure/cicd.yaml, which sets WORKSPACE, BUILD_SCRIPT, STACK_NAME and TEMPLATE_FILE.
 version: 0.2
 
@@ -17,6 +17,7 @@ phases:
       - curl -fsSo certs/global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
   build:
     commands:
+      - sh infrastructure/cicd/wait-for-older-builds.sh
       - npm run "$BUILD_SCRIPT" --workspace "$WORKSPACE"
       - >
         aws cloudformation package --template-file "$TEMPLATE_FILE"
