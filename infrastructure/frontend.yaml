@@ -1,6 +1,12 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Static CRM frontend hosting with private S3 and CloudFront.
 
+# FrontendBucket must keep AccessControl: see the comment there.
+Metadata:
+  cfn-lint:
+    config:
+      ignore_checks: [W3045]
+
 Parameters:
   DomainName:
     Type: String
@@ -14,6 +20,11 @@ Parameters:
     Type: String
     Default: ''
     Description: Optional Route 53 hosted zone ID for the frontend domain.
+  ApiOrigin:
+    Type: String
+    Default: https://api.itsag3t1.com
+    AllowedPattern: 'https://[A-Za-z0-9.-]+'
+    Description: The only API origin the browser may call, for the Content-Security-Policy.
 
 Conditions:
   HasCustomDomain: !And
@@ -28,6 +39,9 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Sub crm-frontend-${AWS::AccountId}
+      # Keep this. The deployed bucket has it and has ACLs disabled, so removing it makes CloudFormation
+      # try to reset the ACL, and S3 fails the whole update with "The bucket does not allow ACLs".
+      AccessControl: Private
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -49,6 +63,65 @@ Resources:
         OriginAccessControlOriginType: s3
         SigningBehavior: always
         SigningProtocol: sigv4
+
+  FrontendResponseHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub crm-frontend-security-headers-${AWS::Region}
+        Comment: Security headers for the CRM frontend.
+        SecurityHeadersConfig:
+          # 'self' covers the built files. Google Fonts is loaded from index.css. S3 receives document
+          # uploads and serves presigned previews, and blob: and data: are local previews and CSS icons.
+          # No 'unsafe-inline': the build has no inline scripts or styles, and React sets style props
+          # through the DOM, which this doesn't restrict.
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub >-
+              default-src 'none';
+              script-src 'self';
+              style-src 'self' https://fonts.googleapis.com;
+              font-src https://fonts.gstatic.com;
+              img-src 'self' data: blob: https://crm-client-documents-${AWS::AccountId}.s3.${AWS::Region}.amazonaws.com;
+              connect-src 'self' ${ApiOrigin} https://crm-client-documents-${AWS::AccountId}.s3.${AWS::Region}.amazonaws.com;
+              base-uri 'self';
+              form-action 'self';
+              frame-ancestors 'none'
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            Override: true
+            FrameOption: DENY
+          ReferrerPolicy:
+            Override: true
+            ReferrerPolicy: strict-origin-when-cross-origin
+          StrictTransportSecurity:
+            Override: true
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+            Preload: false
+        CustomHeadersConfig:
+          Items:
+            - Header: Permissions-Policy
+              Value: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+              Override: true
+            - Header: Cross-Origin-Opener-Policy
+              Value: same-origin
+              Override: true
+            - Header: Cross-Origin-Resource-Policy
+              Value: same-origin
+              Override: true
+            # Not require-corp: S3 doesn't send Cross-Origin-Resource-Policy, so that would block the
+            # presigned document previews. credentialless loads them without sending credentials.
+            - Header: Cross-Origin-Embedder-Policy
+              Value: credentialless
+              Override: true
+        # CloudFront replaces the origin's Server header with its own "CloudFront", so it can't be dropped.
+        RemoveHeadersConfig:
+          Items:
+            - Header: Server
+            - Header: x-amz-server-side-encryption
+            - Header: x-amz-version-id
 
   FrontendDistribution:
     Type: AWS::CloudFront::Distribution
@@ -83,7 +156,7 @@ Resources:
             - HEAD
             - OPTIONS
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
-          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+          ResponseHeadersPolicyId: !Ref FrontendResponseHeaders
         CustomErrorResponses:
           - ErrorCode: 403
             ResponseCode: 200

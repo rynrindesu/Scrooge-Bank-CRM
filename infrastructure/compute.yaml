@@ -297,6 +297,8 @@ Resources:
       LoadBalancerArn: !Ref LoadBalancer
       Port: 80
       Protocol: HTTP
+      ListenerAttributes:
+        - { Key: routing.http.response.server.enabled, Value: 'false' }
       DefaultActions:
         - Type: redirect
           RedirectConfig: { Protocol: HTTPS, Port: '443', StatusCode: HTTP_301 }
@@ -308,6 +310,14 @@ Resources:
       Port: 443
       Protocol: HTTPS
       SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      # Security headers for every response, including ones from the WAF and the ALB itself, so that
+      # each service doesn't need to set them. The API only returns JSON, so the CSP allows nothing.
+      ListenerAttributes:
+        - { Key: routing.http.response.server.enabled, Value: 'false' }
+        - { Key: routing.http.response.strict_transport_security.header_value, Value: max-age=31536000; includeSubDomains }
+        - { Key: routing.http.response.x_content_type_options.header_value, Value: nosniff }
+        - { Key: routing.http.response.x_frame_options.header_value, Value: DENY }
+        - { Key: routing.http.response.content_security_policy.header_value, Value: "default-src 'none'; frame-ancestors 'none'" }
       Certificates:
         - CertificateArn:
             Fn::ImportValue: !Ref CertificateExport
