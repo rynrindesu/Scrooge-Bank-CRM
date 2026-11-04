@@ -1,0 +1,29 @@
+name: PR source
+
+# GitHub can't restrict which branch opens a pull request into main, so this check does it. It only
+# blocks a merge when "Source is staging" is a required status check in main's branch rules.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  source:
+    name: Source is staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Only staging may merge into main
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" != "staging" ] || [ "$HEAD_REPO" != "$THIS_REPO" ]; then
+            echo "::error::Pull requests into main must come from the staging branch. Change this pull request's base to staging."
+            exit 1
+          fi
+          echo "Source is $HEAD_REPO:$HEAD_REF"

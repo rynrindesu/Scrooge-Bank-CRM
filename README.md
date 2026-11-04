@@ -242,9 +242,37 @@ A Lambda that needs the new table may already have deployed during the pause, an
 
 **If you delete `crm-compute` by hand instead of using `env:down`,** delete the 6 ECR repositories (`user-service`, `client-service`, `transaction-service`, `scoring-service`, `interaction-service`, `documents-service`). The stack keeps them when it's deleted, and because their names are fixed, the next deploy fails with "already exists". Deleting them also deletes their images, so rebuild and push before deploying the service stacks. The services' `/ecs/<service>` log groups and `/aws/lambda/crm-user-service-auth-audit` are also kept and have fixed names, so delete those too. The `user-service` audit bucket is kept as an archive, and a redeploy creates a new one.
 
+## Branches and releases
+
+All changes go through `staging` before they reach production:
+
+1. **Start:** update `staging` and create your branch from it.
+
+   ```sh
+   git switch staging
+   git pull
+   git switch -c feature/your-feature-name
+   ```
+
+2. **Review:** push it and open a pull request into `staging`. It needs 1 approval and passing CI.
+3. **Release:** once `staging` is tested and the team agrees, open a pull request from `staging` into `main`. It needs 1 approval and passing CI. Merging it deploys to production.
+
+| | `staging` | `main` |
+|---|---|---|
+| Direct pushes | Blocked | Blocked |
+| Pull requests from | Any branch | `staging` only, enforced by the `Source is staging` check |
+| Approvals required | 1 | 1 |
+| Deploys to AWS | No | Yes, automatically |
+
+**Merge `staging` into `main` with a merge commit, never squash or rebase.** Otherwise the two branches' histories split, and later releases show old changes again or conflict. Afterwards, `staging` may show as behind `main` by the merge commit, which is normal.
+
+**Urgent fixes** take the same route: a branch off `staging`, then `staging` into `main`.
+
+**`staging` has no AWS environment of its own.** Merging into it runs CI, which covers tests, template checks and the frontend build. Test behaviour locally with `docker compose up` before releasing. The production deploy roles only trust `main`, so nothing on `staging` can reach AWS.
+
 ## Automatic deployment
 
-A push to `main` runs [.github/workflows/deploy.yml](.github/workflows/deploy.yml), which deploys each component whose files changed: tests first, then build and deploy. Deploys of one component run in order, and stack parameters keep their current values. Changes to Markdown files deploy nothing.
+A merge to `main`, which only comes from `staging` (see [Branches and releases](#branches-and-releases)), runs [.github/workflows/deploy.yml](.github/workflows/deploy.yml), which deploys each component whose files changed: tests first, then build and deploy. Deploys of one component run in order, and stack parameters keep their current values. Changes to Markdown files deploy nothing.
 
 GitHub Actions signs in to AWS with OIDC, so no AWS key or GitHub token is stored. The roles in `crm-cicd` (`infrastructure/cicd.yaml`) only trust the `main` branch of this repository. A CodeConnections connection or a fine-grained token isn't used, because both need organisation-level approval, which this organisation doesn't grant.
 
@@ -270,13 +298,13 @@ GitHub Actions signs in to AWS with OIDC, so no AWS key or GitHub token is store
 
 **Not automated:**
 
-- **Database migrations.** Apply a new migration by hand before merging the code that needs it.
+- **Database migrations.** Apply a new migration by hand before merging `staging` into `main`. `staging` deploys nothing, so merging there doesn't need it.
 - **Shared stacks:** `crm-network`, `crm-database`, `crm-compute`, `crm-security`, `crm-iam`, `crm-frontend` and `crm-mock-core-banking`. Changes to their templates need a manual deploy.
 - **First deploys.** The workflow only updates stacks that exist.
 
 ## CI
 
-GitHub Actions runs CI on pull requests targeting `main` and pushes to `main`. It installs all npm workspaces, runs their tests, validates the CloudFormation templates, and builds the frontend. Changes to `shared/` run every package's
+GitHub Actions runs CI on pull requests targeting `main` or `staging`, and pushes to either. It installs all npm workspaces, runs their tests, validates the CloudFormation templates, and builds the frontend. Changes to `shared/` run every package's
 tests, including the frontend's Node.js tests. Packages without a test script are skipped.
 
 To run the same checks locally, install Node.js 22 and Python 3.12, then run these commands from the repository root:
