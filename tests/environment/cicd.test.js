@@ -129,3 +129,24 @@ test('the workflow stores no credentials', () => {
   const workflow = read('.github/workflows/deploy.yml');
   assert.doesNotMatch(workflow, /secrets\.|aws-access-key-id|aws-secret-access-key/);
 });
+
+test('only a push to main can deploy', () => {
+  const workflow = read('.github/workflows/deploy.yml');
+  assert.match(workflow, /on:\n  push:\n    branches: \[main\]\n/);
+  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
+  assert.doesNotMatch(workflow, /staging/);
+});
+
+test('CI runs for main and staging', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  assert.equal(workflow.match(/branches: \[main, staging\]/g).length, 2);
+});
+
+test('the required source check has the name the branch rules use, and rejects other branches', () => {
+  const workflow = read('.github/workflows/pr-source.yml');
+  assert.match(workflow, /name: Source is staging\n/);
+  assert.match(workflow, /branches: \[main\]/);
+  assert.match(workflow, /"\$HEAD_REF" != "staging"/);
+  // A fork's branch can also be called staging.
+  assert.match(workflow, /"\$HEAD_REPO" != "\$THIS_REPO"/);
+});

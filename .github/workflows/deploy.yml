@@ -40,6 +40,8 @@ env:
 jobs:
   select:
     name: Select components
+    # The roles only trust main, so a manual run from another branch could never deploy.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
