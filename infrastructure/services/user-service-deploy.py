@@ -9,6 +9,7 @@ import fnmatch
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -28,6 +29,8 @@ def require(condition, message):
 
 
 def command(args, **kwargs):
+    # On Windows, npm is npm.cmd, which subprocess can't find from the bare name.
+    args = [shutil.which(args[0]) or args[0], *args[1:]]
     return subprocess.run(args, cwd=ROOT, check=True, **kwargs)
 
 
