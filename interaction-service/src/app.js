@@ -23,10 +23,23 @@ function actorId(req) {
   return req.user?.userId || `service:${req.caller?.clientId || 'unknown'}`;
 }
 
+function pagingValue(value, field, fallback) {
+  if (value === undefined || value === '') return fallback;
+  const number = typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number)) {
+    throw new AppError('VALIDATION_FAILED', 'Paging values are invalid', [{ field, issue: 'must be a whole number' }]);
+  }
+  return Math.max(1, number);
+}
+
 function pagination(query) {
-  const page = Math.max(1, Number.parseInt(query.page || '1', 10));
-  const pageSize = Math.min(PAGE_SIZE_MAX, Math.max(1, Number.parseInt(query.pageSize || String(PAGE_SIZE_DEFAULT), 10)));
-  return { page, pageSize, offset: (page - 1) * pageSize };
+  const page = pagingValue(query.page, 'page', 1);
+  const pageSize = Math.min(PAGE_SIZE_MAX, pagingValue(query.pageSize, 'pageSize', PAGE_SIZE_DEFAULT));
+  const offset = (page - 1) * pageSize;
+  if (!Number.isSafeInteger(offset)) {
+    throw new AppError('VALIDATION_FAILED', 'Paging values are invalid', [{ field: 'page', issue: 'is too large' }]);
+  }
+  return { page, pageSize, offset };
 }
 
 function pageResult(items, page, pageSize, totalItems) {
@@ -139,6 +152,7 @@ function createApp({
   lookupClient = callService,
 } = {}) {
   const app = express();
+  app.disable('x-powered-by');
   app.use(cors());
   app.use(requestId());
   app.get('/health', health());
