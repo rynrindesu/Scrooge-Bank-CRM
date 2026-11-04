@@ -206,7 +206,7 @@ Resources:
       VpcId:
         Fn::ImportValue: !Sub '${NetworkStackName}-VpcId'
       SecurityGroupEgress:
-        - Description: HTTPS to SQS, Secrets Manager, Bedrock, Cognito and the services' API (via NAT)
+        - Description: HTTPS to SQS, Secrets Manager, Bedrock, Cognito and the service APIs (via NAT)
           IpProtocol: tcp
           FromPort: 443
           ToPort: 443
