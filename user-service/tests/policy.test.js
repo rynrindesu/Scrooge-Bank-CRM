@@ -23,6 +23,7 @@ test('status, cutoff and token roles must all match the current record',()=>{
   const p={iat:101,'cognito:groups':['Agent']};
   assert.equal(accessAllowed(row,p),true);
   assert.equal(accessAllowed({...row,status:'Disabled'},p),false);
+  assert.equal(accessAllowed({...row,status:'PendingRegistration'},p),false);
   assert.equal(accessAllowed(row,{...p,iat:100}),false);
   assert.equal(accessAllowed(row,{...p,iat:undefined}),false);
   assert.equal(accessAllowed(row,{...p,'cognito:groups':['Admin']}),false);

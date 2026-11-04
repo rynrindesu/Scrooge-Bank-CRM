@@ -13,8 +13,8 @@ async function main(){
   try{
     await tx.query('BEGIN');
     const id=randomUUID(),other=randomUUID();
-    for(const userId of [id,other]) await tx.query(`INSERT INTO "user"(user_id,cognito_username,first_name,last_name,email,role)
-      VALUES($1::uuid,$1::text,'Before','Name',$2,'Agent')`,[userId,`${userId}@example.invalid`]);
+    for(const userId of [id,other]) await tx.query(`INSERT INTO "user"(user_id,cognito_username,first_name,last_name,email,role,status)
+      VALUES($1::uuid,$1::text,'Before','Name',$2,'Agent','Active')`,[userId,`${userId}@example.invalid`]);
     const db={query:(...args)=>tx.query(...args),withTransaction:fn=>fn(tx),auditChanges:shared.auditChanges,writeAudit:shared.writeAudit};
     const users=createUsers(db),actor={userId:id,role:'Agent',isRootAdmin:false};
     const changed=await users.update(actor,id,{firstName:'After',lastName:'Updated'});

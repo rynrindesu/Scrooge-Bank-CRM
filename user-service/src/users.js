@@ -87,7 +87,8 @@ function createUsers(db, { notifyJob = async () => {} } = {}) {
       const page = v.page(filters.page,'page',1,1000000);
       const pageSize = v.page(filters.pageSize,'pageSize',20,100);
       if (filters.role && !['Admin','Agent'].includes(filters.role)) v.invalid('role','must be Admin or Agent');
-      if (filters.status && !['Active','Disabled'].includes(filters.status)) v.invalid('status','must be Active or Disabled');
+      if (filters.status && !['PendingRegistration','Active','Disabled'].includes(filters.status))
+        v.invalid('status','must be PendingRegistration, Active or Disabled');
       return db.withTransaction(async tx => {
         await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         const directoryRole = actor.isRootAdmin && filters.role !== 'Agent' ? 'Admin' : 'Agent';

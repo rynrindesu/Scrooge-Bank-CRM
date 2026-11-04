@@ -31,23 +31,60 @@ test('failed code exchange has an audit event without OAuth secrets',async()=>{
   assert.equal(JSON.stringify(audits).includes('private-code'),false);
 });
 
-function sessionFixture({mfaList, factors=[], factorError, getError, status='Active'}={}) {
+function sessionFixture({mfaList, factors=[], factorError, getError, status='Active', claims={}, syncPending=false, profile={}}={}) {
   const audits=[],updates=[],factorTokens=[];
-  const user={user_id:'user-1',role:'Admin',is_root_admin:true,status,tokens_valid_after:0,mfa_enabled:false};
+  const user={user_id:'user-1',role:'Admin',is_root_admin:true,status,tokens_valid_after:0,mfa_enabled:false,...profile};
   const db={writeAudit:async(tx,e)=>audits.push(e),withTransaction:async f=>f(db),query:async(sql,args)=>{
     if(sql.startsWith('SELECT * FROM "user"'))return{rows:[user],rowCount:1};
+    if(sql.startsWith('SELECT 1 FROM identity_job'))return{rows:[],rowCount:syncPending ? 1 : 0};
     if(sql.startsWith('UPDATE'))updates.push(args);
     return{rows:[],rowCount:0};
   }};
   const identity={
     tokens:async()=>({access_token:'access-secret',refresh_token:'refresh-secret',expires_in:900}),
-    verify:async()=>({sub:'user-1',iat:100,'cognito:groups':['RootAdmin']}),
+    verify:async()=>({sub:'user-1',iat:100,'cognito:groups':['RootAdmin'],...claims}),
     get:async()=>{if(getError)throw getError;return{UserMFASettingList:mfaList}},
     authFactors:async token=>{factorTokens.push(token);if(factorError)throw factorError;return{ConfiguredUserAuthFactors:factors}},
   };
-  return{auth:createAuth(db,identity,{},config),audits,updates,factorTokens};
+  return{auth:createAuth(db,identity,{},config),audits,updates,factorTokens,user};
 }
 const exchangeInput={code:'private-code',codeVerifier:'v'.repeat(43)};
+test('first complete login activates pending Root Admin, Admin and Agent accounts exactly once',async()=>{
+  for (const [role,is_root_admin,group] of [['Admin',true,'RootAdmin'],['Admin',false,'Admin'],['Agent',false,'Agent']]) {
+    const f=sessionFixture({status:'PendingRegistration',factors:['SOFTWARE_TOKEN'],
+      profile:{role,is_root_admin},claims:{'cognito:groups':[group]}});
+    const result=await f.auth.exchange(exchangeInput);
+    assert.equal(result.user.status,'Active');
+    assert.equal(result.user.mfaEnabled,true);
+    assert.deepEqual(f.audits[0],{crudAction:'Update',entityId:'user-1',agentId:'user-1',
+      attributeName:'status',beforeValue:'PendingRegistration',afterValue:'Active'});
+    assert.equal(f.audits[1].afterValue.event,'LOGIN');
+    await f.auth.exchange(exchangeInput);
+    assert.equal(f.updates.length,1);
+    assert.equal(f.audits.filter(a=>a.attributeName==='status').length,1);
+  }
+});
+test('refresh cannot activate a pending registration even with configured MFA',async()=>{
+  const f=sessionFixture({status:'PendingRegistration',factors:['SOFTWARE_TOKEN']});
+  await assert.rejects(f.auth.refresh({refreshToken:'refresh-secret'}),{code:'UNAUTHENTICATED'});
+  assert.equal(f.user.status,'PendingRegistration');
+  assert.equal(f.updates.length,0);
+  assert.equal(f.audits.length,0);
+});
+test('incomplete or unauthorized login leaves registration pending without a success audit',async()=>{
+  for (const options of [
+    {factors:[]}, {factorError:new Error('unavailable')},
+    {getError:Object.assign(new Error(),{name:'NotAuthorizedException'})},
+    {claims:{'cognito:groups':['Agent']}}, {profile:{tokens_valid_after:100}},
+    {profile:{credentials_valid_after:150},claims:{auth_time:100}}, {syncPending:true},
+  ]) {
+    const f=sessionFixture({status:'PendingRegistration',factors:['SOFTWARE_TOKEN'],...options});
+    await assert.rejects(f.auth.exchange(exchangeInput));
+    assert.equal(f.user.status,'PendingRegistration');
+    assert.equal(f.updates.length,0);
+    assert.deepEqual(f.audits.map(a=>a.afterValue.result),['Failure']);
+  }
+});
 test('hosted-login TOTP enrollment works when the MFA preference list is absent',async()=>{
   const f=sessionFixture({factors:['PASSWORD','SOFTWARE_TOKEN']});
   const result=await f.auth.exchange(exchangeInput);

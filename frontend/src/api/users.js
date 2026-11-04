@@ -320,12 +320,12 @@ export async function changePassword(currentPassword, newPassword) {
 /**
  * Keep the existing UI's role/status literals when imported from its TypeScript store.
  * @returns {{id: string, username: string, name: string, email: string,
- * role: 'root_admin' | 'admin' | 'agent', status: 'active' | 'disabled',
+ * role: 'root_admin' | 'admin' | 'agent', status: 'active' | 'disabled' | 'pending_setup',
  * mfaEnabled: boolean, createdAt: string}}
  */
 export function toExistingUi(user) {
     return { id: user.userId, username: user.email, name: `${user.firstName} ${user.lastName}`, email: user.email,
         role: user.isRootAdmin ? 'root_admin' : user.role === 'Admin' ? 'admin' : 'agent',
-        status: user.status === 'Active' ? 'active' : 'disabled',
+        status: user.status === 'Active' ? 'active' : user.status === 'PendingRegistration' ? 'pending_setup' : 'disabled',
         mfaEnabled: user.mfaEnabled, createdAt: user.createdAt };
 }

@@ -28,6 +28,12 @@ function callbackState(overrides = {}) {
     storage.set('crm.oauth', JSON.stringify({ state: 'expected-state', verifier: 'test-verifier', createdAt: Date.now(), ...overrides }));
 }
 
+test('pending registration remains distinct from disabled in the UI store', () => {
+    assert.equal(api.toExistingUi({ ...user, status: 'PendingRegistration' }).status, 'pending_setup');
+    assert.equal(api.toExistingUi(user).status, 'active');
+    assert.equal(api.toExistingUi({ ...user, status: 'Disabled' }).status, 'disabled');
+});
+
 test('login creates a matching PKCE challenge and redirects to the server-provided URL', async () => {
     response = { authorizationUrl: 'https://login.example.com/oauth2/authorize' };
     await api.login();

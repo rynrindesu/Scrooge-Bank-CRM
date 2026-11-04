@@ -60,3 +60,12 @@ test('directory audit records use the actual role scope when the role filter is 
         });
     }
 });
+
+test('pending registration is a supported directory filter', async () => {
+    const f = fixture();
+    await f.users.list(admin, { status: 'PendingRegistration' });
+    const reads = f.calls.filter(call => call.sql.startsWith('SELECT'));
+    assert.deepEqual(reads[0].args, ['PendingRegistration']);
+    assert.deepEqual(reads[1].args, ['PendingRegistration', 20, 0]);
+    assert.equal(f.audits[0].afterValue.status, 'PendingRegistration');
+});
