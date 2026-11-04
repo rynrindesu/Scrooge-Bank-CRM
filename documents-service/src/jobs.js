@@ -68,6 +68,10 @@ function assertOwner(actor, row) {
 
 const REVIEWABLE = ['ManualReview', 'ExtractionReady'];
 const TERMINAL = ['Confirmed', 'Discarded'];
+const PROCESSING = ['Open', 'ExtractionPending'];
+// Extraction takes seconds, so this only stops a second run while the first may still finish.
+// The frontend flags a job as possibly stuck after the same time (src/onboarding-jobs.js).
+const RETRY_AFTER_MS = 5 * 60 * 1000;
 
 /**
  * @param {{ storage: { presignUpload(key: string): Promise<{url: string, expiresAt: string}> },
@@ -330,7 +334,47 @@ function createJobs({
     });
   }
 
-  return { create, get, list, document, confirm, discard };
+  /**
+   * POST /api/onboarding/jobs/{jobId}/retry-extraction: runs extraction again for a job
+   * that looks stuck. The job goes back to Open and S3 re-sends the upload's event, so
+   * this is the usual S3 -> SQS -> crm-extraction path. The commit comes first: a Lambda
+   * that started earlier couldn't save its draft once the job had moved back to Open.
+   */
+  async function retryExtraction(actor, jobId, { now = Date.now() } = {}) {
+    const { key, upload } = await db.withTransaction(async (tx) => {
+      const row = await lockOwnJob(tx, actor, jobId);
+      if (!PROCESSING.includes(row.status))
+        throw new AppError('INVALID_STATE', 'Extraction has already finished for this onboarding job');
+      if (now - new Date(row.updated_at).getTime() < RETRY_AFTER_MS)
+        throw new AppError('INVALID_STATE', 'This document is still being read. Try again in a few minutes.');
+      let found;
+      try {
+        found = await storage.findUpload(row.s3_object_key);
+      } catch {
+        throw new AppError('DEPENDENCY_UNAVAILABLE', 'The document could not be checked. Try again.');
+      }
+      if (!found)
+        throw new AppError('INVALID_STATE', 'The document never finished uploading. Discard this job and start again.');
+      await tx.query(`UPDATE onboarding_job SET status = 'Open', updated_at = now() WHERE job_id = $1`, [jobId]);
+      await db.writeAudit(tx, {
+        crudAction: 'Update',
+        entityId: jobId,
+        attributeName: 'status',
+        beforeValue: row.status,
+        afterValue: { status: 'Open', extractionRetried: true },
+        agentId: actor.userId,
+      });
+      return { key: row.s3_object_key, upload: found };
+    });
+    try {
+      await storage.resendUploadEvent(key, upload);
+    } catch {
+      throw new AppError('DEPENDENCY_UNAVAILABLE', 'Extraction could not be restarted. Try again in a few minutes.');
+    }
+    return { status: 'queued' };
+  }
+
+  return { create, get, list, document, confirm, discard, retryExtraction };
 }
 
 module.exports = { createJobs, toJob, toSummary };

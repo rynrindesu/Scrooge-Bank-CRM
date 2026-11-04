@@ -7,6 +7,28 @@ const assert = require('node:assert/strict');
 const { createApp } = require('../src/app');
 const { AGENT_A, auth, serve } = require('./helpers');
 
+test('user status uses the shared 30-second cache and is checked again at expiry', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000000 });
+  let active = true;
+  let checks = 0;
+  const unexpected = async () => { throw new Error('Client data must not be accessed'); };
+  const call = await serve(t, createApp({
+    ...auth,
+    checkActive: async () => { checks++; return active; },
+    db: { query: unexpected, withTransaction: unexpected },
+  }));
+  // A malformed ID reaches route validation only after authentication succeeds.
+  assert.equal((await call('/api/clients/not-a-uuid')).status, 400);
+  assert.equal(checks, 1);
+  active = false;
+  t.mock.timers.tick(29999);
+  assert.equal((await call('/api/clients/not-a-uuid')).status, 400);
+  assert.equal(checks, 1, 'the cached result lasts for the shared 30 seconds');
+  t.mock.timers.tick(1);
+  assert.equal((await call('/api/clients/not-a-uuid')).status, 401);
+  assert.equal(checks, 2, 'expiry rechecks status and rejects the disabled account');
+});
+
 test('authentication and input errors are rejected before touching client data', async t => {
   let accesses = 0;
   const forbiddenAccess = async () => { accesses++; throw new Error('Unexpected database access'); };

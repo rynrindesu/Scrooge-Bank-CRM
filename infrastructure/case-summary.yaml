@@ -256,6 +256,9 @@ Resources:
             Fn::ImportValue: !Sub '${DatabaseStackName}-InteractionsDbSecretArn'
           DB_POOL_MAX: '1'
           DB_SSL: 'true'
+          # The RDS CA bundle that `npm run build:release` puts into the package, so the Lambda
+          # verifies Aurora's certificate.
+          DB_SSL_CA: /var/task/global-bundle.pem
           BEDROCK_MODEL_ID: !Ref BedrockModelId
           CLIENT_SERVICE_URL: !If [HasClientServiceUrl, !Ref ClientServiceUrl, !Ref 'AWS::NoValue']
           TRANSACTION_SERVICE_URL: !Ref TransactionServiceUrl
@@ -289,7 +292,7 @@ Outputs:
 
 # ---------------------------------------------------------------------------
 # Deploy (after crm-network, crm-database and crm-iam exist), from the repo root:
-#   npm run build --workspace @crm/case-summary
+#   npm run build:release --workspace @crm/case-summary
 #   aws cloudformation package --template-file infrastructure/case-summary.yaml \
 #     --s3-bucket crm-deploy-<accountId> --output-template-file packaged.yaml
 #   aws cloudformation deploy --template-file packaged.yaml --stack-name crm-case-summary \

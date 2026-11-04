@@ -51,6 +51,8 @@ function createApp({
     res.json(await jobs.confirm(req.user, v.uuid(req.params.jobId, 'jobId'), v.confirmJobInput(req.body))));
   app.put('/api/onboarding/jobs/:jobId/discard', shared.requireRole('Agent'), async (req, res) =>
     res.json(await jobs.discard(req.user, v.uuid(req.params.jobId, 'jobId'), v.discardJobInput(req.body))));
+  app.post('/api/onboarding/jobs/:jobId/retry-extraction', shared.requireRole('Agent'), async (req, res) =>
+    res.status(202).json(await jobs.retryExtraction(req.user, v.uuid(req.params.jobId, 'jobId'))));
   // IDT-125: this service's audit trail, for the Admin Audit page.
   app.get('/api/onboarding/audit-logs', shared.requireRole('Admin'), shared.listAuditLogs({ getPool }));
 

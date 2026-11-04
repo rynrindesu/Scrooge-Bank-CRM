@@ -191,6 +191,7 @@ it uses, and every npm package it needs into `dist/index.js` (set the Lambda han
 ```bash
 npm run build --workspace @crm/ingestion           # makes dist/index.js (about 2.7 MB, not minified)
 npm run verify:bundle --workspace @crm/ingestion   # proves dist/ runs on its own (see below)
+npm run build:release --workspace @crm/ingestion   # for deploying: also adds the RDS CA bundle, which the stack's DB_SSL_CA points at
 ```
 
 Three optional native dependencies (*.node, cpu-features and pg-native) are excluded from the bundle because they are not required for the Lambda to run.

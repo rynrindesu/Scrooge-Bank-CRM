@@ -241,7 +241,8 @@ function createClients(
     }
 
     // Agents read only their assigned clients; Admins (no agentId) read any client.
-    async function getProfile({ actorId, agentId, clientId }) {
+    // Only the service-token controller path opts out of the Read audit.
+    async function getProfile({ actorId, agentId, clientId, auditRead = true }) {
         return db.withTransaction(async (tx) => {
             const { rows } = await tx.query(
                 agentId
@@ -259,12 +260,15 @@ function createClients(
             if (!client)
                 throw new shared.AppError("NOT_FOUND", "Client not found");
 
-            // Keep the assignment stable until the Read audit commits.
-            await shared.writeAudit(tx, {
-                crudAction: "Read",
-                entityId: client.clientId,
-                agentId: actorId,
-            });
+            // Keep the assignment stable until the user's Read audit commits.
+            if (auditRead) {
+                await shared.writeAudit(tx, {
+                    crudAction: "Read",
+                    entityId: client.clientId,
+                    agentId: actorId,
+                    afterValue: { resource: "client-profile" },
+                });
+            }
             return client;
         });
     }
@@ -275,8 +279,11 @@ function createClients(
 
     // Feature 4: the scoring Lambda's page of Active clients, each with its assigned Agent and the
     // IDs of its Active accounts. accountIds [] means no active accounts (scored as Unscored).
+    // oldestAccountOpenedAt (null without an Active account) lets scoring tell a client whose accounts are all new
+    // apart from an inactive one.
     // Oldest first, so clients created during a run land on later pages, not between them.
-    async function listActiveAccounts({ actorId, clientId, page, pageSize }) {
+    // Service-only read: it does not create a user audit entry.
+    async function listActiveAccounts({ clientId, page, pageSize }) {
         return db.withTransaction(async (tx) => {
             const filter = clientId
                 ? "c.status = 'Active' AND c.client_id = $1"
@@ -286,7 +293,8 @@ function createClients(
                 `SELECT c.client_id AS "clientId",
                 c.assigned_agent_id AS "assignedAgentId",
                 COALESCE(array_agg(a.account_id::text ORDER BY a.account_id)
-                    FILTER (WHERE a.account_id IS NOT NULL), '{}'::text[]) AS "accountIds"
+                    FILTER (WHERE a.account_id IS NOT NULL), '{}'::text[]) AS "accountIds",
+                MIN(a.opened_at) AS "oldestAccountOpenedAt"
          FROM clients.client c
          LEFT JOIN clients.account a ON a.client_id = c.client_id AND a.status = 'Active'
          WHERE ${filter}
@@ -299,12 +307,6 @@ function createClients(
                 `SELECT COUNT(*) AS total FROM clients.client c WHERE ${filter}`,
                 params,
             );
-            await shared.writeAudit(tx, {
-                crudAction: "Read",
-                entityId: clientId || "clients:active-accounts",
-                agentId: actorId,
-                afterValue: { page, pageSize },
-            });
             return {
                 items: rows,
                 page,
@@ -805,7 +807,8 @@ function createClients(
 
     // Agents list their assigned clients' accounts; Admins (no agentId) any client's,
     // read-only. The read is audited under whoever made it.
-    async function listAccounts({ clientId, agentId, actorId = agentId }) {
+    // Only the service-token controller path opts out of the Read audit.
+    async function listAccounts({ clientId, agentId, actorId = agentId, auditRead = true }) {
         const items = await db.withTransaction(async (tx) => {
             if (agentId) {
                 await assignedClient(tx, clientId, agentId);
@@ -822,12 +825,14 @@ function createClients(
         WHERE client_id=$1 ORDER BY opened_at DESC, account_id DESC`,
                 [clientId],
             );
-            await shared.writeAudit(tx, {
-                crudAction: "Read",
-                entityId: clientId,
-                agentId: actorId,
-                afterValue: { entityType: "AccountList" },
-            });
+            if (auditRead) {
+                await shared.writeAudit(tx, {
+                    crudAction: "Read",
+                    entityId: clientId,
+                    agentId: actorId,
+                    afterValue: { entityType: "AccountList" },
+                });
+            }
             return rows;
         });
         // Balances are fetched after the read commits, in one call for all accounts.

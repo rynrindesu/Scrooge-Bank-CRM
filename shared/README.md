@@ -155,6 +155,7 @@ All query parameters are optional. Invalid or unknown parameters return `400 VAL
 | `attributeName` | Exact string. |
 | `from`, `to` | Inclusive ISO UTC timestamps (`Z` or `+00:00`); `from` must not exceed `to`. |
 | `includeAuditReads` | `true` or `false`; default `false`. |
+| `includeListReads` | `true` or `false`; API default `true` for existing callers. The Audit page explicitly sends `false` by default. |
 | `page` | Positive safe integer; default `1`. |
 | `pageSize` | 1–100; default `20`. |
 
@@ -171,6 +172,8 @@ Each successful read, including zero results, writes one `Read` entry before res
 400/401/403 responses create no entry. Read or audit-insert failures return no success response. Never log returned rows or update/delete audit records.
 
 Rows with `entity_id = 'audit_log'` are hidden unless `includeAuditReads=true`. Entity-specific read entries remain visible. The current request's entry appears only in subsequent reads. The marker requires a text `entity_id`, as used by the existing schemas.
+
+`includeListReads=false` hides known directory and collection reads in the current service schema, including account, transaction, task and goal lists identified by their stored metadata. Filtering happens before both pagination and counting. Mutations, individual-record views, unknown reads and malformed historical payloads remain visible. This filter is independent of `includeAuditReads` and never removes saved audit entries. User directory reads now store their actual Admin/Agent scope, status and pagination; historical entries without a role remain labelled as user-directory reads.
 
 Only user-service is mounted in this ticket. The other services are follow-ups:
 
@@ -269,6 +272,12 @@ Audit integration tests use a temporary local PostgreSQL cluster:
 npm run test:integration:audit --workspace=@crm/shared
 ```
 
-Requires `initdb` and `pg_ctl` on PATH, or their directory in `PG_BIN`. Fixtures are rolled back and the cluster is removed afterward. Existing databases are untouched.
+Requires PostgreSQL 16+ `initdb` and `pg_ctl` on PATH, or their directory in `PG_BIN`, matching the configured production database. Alternatively, with the `postgres:16` Docker image already available:
+
+```sh
+AUDIT_TEST_DOCKER=1 npm run test:integration:audit --workspace=@crm/shared
+```
+
+Fixtures are rolled back and the temporary cluster/container is removed afterward. Existing databases are untouched. These checks cover list filtering, counts, pagination and preservation of mutations and uncertain reads across all six service schemas.
 
 Changes to this package affect every service, so add a test with every change and get a review before merging.

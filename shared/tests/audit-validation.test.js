@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { parseAuditLogQuery } = require('../audit/validation');
 const { AppError } = require('../errors');
 
-const DEFAULTS = { page: 1, pageSize: 20, includeAuditReads: false };
+const DEFAULTS = { page: 1, pageSize: 20, includeAuditReads: false, includeListReads: true };
 
 function assertInvalid(query, field) {
   assert.throws(() => parseAuditLogQuery(query), error => {
@@ -94,6 +94,15 @@ test('includeAuditReads parses only the literal true and false query strings', (
   }
 });
 
+test('includeListReads preserves older API callers and accepts only literal booleans', () => {
+  assert.equal(parseAuditLogQuery().includeListReads, true);
+  assert.equal(parseAuditLogQuery({ includeListReads: 'false' }).includeListReads, false);
+  assert.equal(parseAuditLogQuery({ includeListReads: 'true' }).includeListReads, true);
+  for (const value of ['', 'TRUE', '0', ' false ', true, false, null, ['false'], {}]) {
+    assertInvalid({ includeListReads: value }, 'includeListReads');
+  }
+});
+
 test('each timestamp bound can be provided independently and preserves precision', () => {
   for (const field of ['from', 'to']) {
     for (const value of [
@@ -159,7 +168,7 @@ test('all parameters can be combined without mutating the input', () => {
     attributeName: 'email', from: '2026-10-16T00:00:00Z', to: '2026-10-17T00:00:00Z',
   });
   assert.deepEqual(parseAuditLogQuery(query), {
-    ...query, page: 3, pageSize: 10, includeAuditReads: true,
+    ...query, page: 3, pageSize: 10, includeAuditReads: true, includeListReads: true,
   });
   assert.equal(query.page, '3');
 });

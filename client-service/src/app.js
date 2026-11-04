@@ -22,7 +22,6 @@ function createApp({ db = shared, verifier, checkActive, storage, callService } 
   app.get('/health', shared.health());
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
-    activeCacheSeconds: 0,
     // An internal service may read a client's profile: the transaction-service access check asks who the client
     // is assigned to. Documents Service creates clients from onboarding jobs (Feature 6 confirm, Path 2).
     // The churn-scoring Lambda pages through Active clients and their Active accounts (Feature 4).

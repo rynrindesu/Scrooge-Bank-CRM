@@ -3,7 +3,11 @@
 /**
  * Bundles the ingestion Lambda into a single file: dist/index.js.
  *
- * Run: npm run build --workspace @crm/ingestion
+ * Run: npm run build --workspace @crm/ingestion           (local runs and tests)
+ *      npm run build:release --workspace @crm/ingestion   (for deploying)
+ *
+ * --release also puts the public RDS CA bundle in dist/, which the template's DB_SSL_CA points at,
+ * so the Lambda verifies Aurora's certificate.
  *
  * esbuild combines the Lambda code, @crm/shared, and required npm
  * dependencies so the bundle can run without node_modules.
@@ -27,6 +31,8 @@ const DEFAULT_OUT_DIR = path.join(ROOT, "dist");
 // so the Lambda and the server always agree on which accounts exist. The stack's AccountsFixturePath is its name.
 const ACCOUNTS_FIXTURE = path.resolve(ROOT, "../../../mock-core-banking/fixtures/accounts.json");
 const BUNDLED_ACCOUNTS_FILE = "accounts.json";
+const RDS_CA_URL = "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem";
+const RDS_CA_FILE = "global-bundle.pem";
 
 // Optional native modules excluded from the bundle.
 // The libraries can work without them using their fallback implementations.
@@ -234,13 +240,24 @@ function report({ outFile, accountsFile, bytes, inputs, byOrigin, runtimeRequire
     }
 }
 
+/** Downloads the RDS CA bundle into the output folder and checks it looks like PEM certificates. */
+async function addRdsCaBundle({ outDir = DEFAULT_OUT_DIR, fetchFn = fetch } = {}) {
+    const res = await fetchFn(RDS_CA_URL);
+    if (!res.ok) throw new Error(`Could not download the RDS CA bundle (HTTP ${res.status})`);
+    const pem = await res.text();
+    if (!pem.includes("-----BEGIN CERTIFICATE-----")) throw new Error("The RDS CA bundle is not a PEM certificate file");
+    fs.writeFileSync(path.join(outDir, RDS_CA_FILE), pem);
+}
+
 // Run the build when this script is executed directly.
 // Return a non-zero exit code if the build fails.
 if (require.main === module) {
     build().then(
-        (summary) => {
+        async (summary) => {
             if (summary.unexpectedRequires.length > 0) process.exitCode = 1;
+            if (process.argv.includes("--release")) await addRdsCaBundle();
         },
+    ).catch(
         (err) => {
             console.error(err.message);
             process.exitCode = 1;
@@ -249,4 +266,4 @@ if (require.main === module) {
 }
 
 // Export helpers so verification scripts and tests can reuse them.
-module.exports = { build, findRuntimeRequires, BUILTINS, EXTERNALS, TARGET, DEFAULT_OUT_DIR, ACCOUNTS_FIXTURE, BUNDLED_ACCOUNTS_FILE };
+module.exports = { build, addRdsCaBundle, RDS_CA_FILE, findRuntimeRequires, BUILTINS, EXTERNALS, TARGET, DEFAULT_OUT_DIR, ACCOUNTS_FIXTURE, BUNDLED_ACCOUNTS_FILE };

@@ -10,6 +10,7 @@ const QUERY_FIELDS = new Set([
   'from', 
   'to',
   'includeAuditReads', 
+  'includeListReads',
   'page', 
   'pageSize',
 ]);
@@ -93,6 +94,8 @@ function parseAuditLogQuery(query = {}) {
     page: positiveInteger(query.page, 'page', 1, Number.MAX_SAFE_INTEGER),
     pageSize: positiveInteger(query.pageSize, 'pageSize', 20, 100),
     includeAuditReads: boolean(query.includeAuditReads, 'includeAuditReads', false),
+    // Existing API callers retain their results; the Audit page explicitly hides lists.
+    includeListReads: boolean(query.includeListReads, 'includeListReads', true),
   };
 
   //adding information to "filters", which is one of the columns in the items in the response that can be filtered in and out
