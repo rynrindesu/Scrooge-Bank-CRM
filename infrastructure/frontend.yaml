@@ -1,6 +1,12 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Static CRM frontend hosting with private S3 and CloudFront.
 
+# FrontendBucket must keep AccessControl: see the comment there.
+Metadata:
+  cfn-lint:
+    config:
+      ignore_checks: [W3045]
+
 Parameters:
   DomainName:
     Type: String
@@ -33,6 +39,9 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Sub crm-frontend-${AWS::AccountId}
+      # Keep this. The deployed bucket has it and has ACLs disabled, so removing it makes CloudFormation
+      # try to reset the ACL, and S3 fails the whole update with "The bucket does not allow ACLs".
+      AccessControl: Private
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true

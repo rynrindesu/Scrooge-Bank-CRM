@@ -49,3 +49,7 @@ test('the other findings have their headers', () => {
   }
   assert.match(template, /RemoveHeadersConfig:\n\s+Items:\n\s+- Header: Server\n/);
 });
+
+test('the bucket keeps AccessControl, because removing it fails every deploy of this stack', () => {
+  assert.match(template, /FrontendBucket:[\s\S]*?AccessControl: Private[\s\S]*?FrontendOriginAccessControl:/);
+});
