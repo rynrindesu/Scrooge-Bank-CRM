@@ -287,7 +287,7 @@ docker start crm-ingestion-local-minio crm-mock-core-banking-sftp
 
 ```sh
 # Run from repo root; preserve existing .env files
-for dir in user-service client-service transaction-service documents-service interaction-service scoring-service frontend documents-service/lambdas/extraction transaction-service/lambdas/ingestion; do
+for dir in user-service client-service transaction-service documents-service interaction-service scoring-service frontend documents-service/lambdas/extraction transaction-service/lambdas/ingestion scoring-service/lambdas/scoring; do
   [ -f "$dir/.env" ] || cp "$dir/.env.example" "$dir/.env"
 done
 ```
@@ -300,6 +300,8 @@ Keep the updated templates' local ports, database schemas, storage and service U
 | `user-service/.env` | `COGNITO_DOMAIN`, runtime password in `DB_SECRET_JSON`, migration password in `MIGRATION_DB_SECRET_JSON`, your `AWS_PROFILE` |
 | Client, Transaction, Documents, Interaction and Scoring `.env` files | `COGNITO_TOKEN_URL`, service credentials in `SERVICE_CLIENT_SECRET_JSON` |
 | `frontend/.env` | Matching `VITE_COGNITO_USER_POOL_ID`, `VITE_COGNITO_CLIENT_ID`, `VITE_COGNITO_DOMAIN` |
+| `scoring-service/lambdas/scoring/.env` (crm-scoring) | `STUB_ASSIGNED_AGENT_ID` (your userId, shown under your name in the app); `COGNITO_TOKEN_URL` and `SERVICE_CLIENT_SECRET_JSON`, the same as `scoring-service/.env` |
+| `interaction-service/.env` | `COGNITO_SERVICE_CLIENT_IDS` must include the scoring service's client id (`clientId` in its `SERVICE_CLIENT_SECRET_JSON`), or crm-scoring cannot create churn tasks (403) |
 
 Use the team's development Cognito configuration and approved service credentials. Users database passwords must match those chosen during database creation.
 
@@ -364,8 +366,14 @@ These are for **fresh feature database** whose service tables have not been crea
     -v ON_ERROR_STOP=1 --single-transaction \
     -f scoring-service/migrations/001_scoring_tables.sql \
     -f scoring-service/migrations/002_risk_reasoning.sql \
-    -f scoring-service/migrations/003_follow_up_task.sql
+    -f scoring-service/migrations/003_follow_up_task.sql \
+    -f scoring-service/migrations/004_risk_action.sql
 )
+```
+Scoring database already migrated up to `003`? Apply only the new file:
+```sh
+PGPASSWORD=localdev psql -h 127.0.0.1 -p 5432 -U scoring_svc -d postgres -v ON_ERROR_STOP=1 \
+  -f scoring-service/migrations/004_risk_action.sql
 ```
 These commands use the shared local database password `localdev`. If a command fails, the block stops; earlier successful service migrations remain applied. Apply only missing migrations when continuing.
 
@@ -412,6 +420,19 @@ If all services are healthy, should return:
 ```
 
 Open `localhost:5173` and sign in using cognito
+
+#### 6. Generate churn scores and tasks (crm-scoring)
+Churn scores and churn tasks are written by the crm-scoring Lambda, not by the services above, so the Churn Risk page and the churn tasks stay empty until it runs. Locally, with every service running (step 5):
+
+1. Give the mock bank's clients to your agent and set up `scoring-service/lambdas/scoring/.env`: see [Local run](scoring-service/lambdas/scoring/README.md#local-run).
+   Already had this `.env` before this change? The copy step above skips existing files, so update it by hand: `DB_PORT=5432`, `TASK_MODE=api`, `STUB_ASSIGNED_AGENT_ID`, and the service-to-service settings (`INTERACTION_SERVICE_URL`, `COGNITO_TOKEN_URL`, `COGNITO_SERVICE_SCOPE`, `SERVICE_CLIENT_SECRET_ARN`, `SERVICE_CLIENT_SECRET_JSON`) from `.env.example`.
+2. Run one scoring run:
+   ```sh
+   npm run run-local --workspace crm-scoring
+   ```
+3. Sign in as that agent. Churn Risk shows the scores, and Tasks lists a System task, "Churn Risk Task", for each High-risk client. An Admin sees the run under Audit Trail → Scoring.
+
+Each run is a new run; the latest score per client is shown. A client keeps one open churn task, so running again does not duplicate tasks.
 
 
 #### Local Port Setup

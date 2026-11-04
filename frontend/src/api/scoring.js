@@ -37,7 +37,32 @@ export function createScoringApi(get = authenticatedGet, post = authenticatedPos
         },
         recalculateAll: (options = {}) => queue('/api/scoring/recalculate', options),
         recalculateClient: (clientId, options = {}) => queue(`/api/clients/${encodeURIComponent(clientId)}/churn-score/recalculate`, options),
+        // One risk level, highest first: an Agent's own clients (agentId), or every client for an Admin (null).
+        // For the Dashboard watchlist and the Clients list's risk filter.
+        /** @param {string | null} agentId @param {string} riskLevel @param {{ page?: number, pageSize?: number, signal?: AbortSignal }} [options] */
+        async listAtLevel(agentId, riskLevel, { page = 1, pageSize = 100, signal } = {}) {
+            const query = new URLSearchParams({ riskLevel, page: String(page), pageSize: String(pageSize) });
+            const path = agentId ? `/api/agents/${encodeURIComponent(agentId)}/churn-scores` : '/api/admin/churn-scores';
+            const result = await get(baseUrl, `${path}?${query}`, { signal });
+            return { ...result, items: result.items.map(mapScore) };
+        },
+        // IDT-80: what the Agent did when completing a churn follow-up task. `key` is the Idempotency-Key,
+        // reused when the same completion is retried (scoring-service also returns a repeat as 200).
+        recordAction(input, key, { signal } = {}) {
+            return post(baseUrl, '/api/scoring/actions', input, key, { signal });
+        },
+        listClientActions(clientId, { signal } = {}) {
+            return get(baseUrl, `/api/scoring/clients/${encodeURIComponent(clientId)}/actions`, { signal });
+        },
+        // IDT-81: the clients flagged High now, with their task and the actions taken since (Admins: all or
+        // one Agent; Agents: their own).
+        /** @param {{ agentId?: string, page?: number, pageSize?: number, signal?: AbortSignal }} [options] */
+        listFlagged({ agentId, page = 1, pageSize = 100, signal } = {}) {
+            const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+            if (agentId) query.set('agentId', agentId);
+            return get(baseUrl, `/api/scoring/flagged?${query}`, { signal });
+        },
     };
 }
 
-export const { listAdminScores, listAgentScores, getClientScore, recalculateAll, recalculateClient } = createScoringApi();
+export const { listAdminScores, listAgentScores, getClientScore, recalculateAll, recalculateClient, listAtLevel, recordAction, listClientActions, listFlagged } = createScoringApi();

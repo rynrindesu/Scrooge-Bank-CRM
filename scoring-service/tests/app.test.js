@@ -117,7 +117,7 @@ test('an Agent sees their own client\'s score in the agreed shape, audited', asy
   assert.deepEqual(res.body, {
     clientId: CLIENT, assignedAgentId: AGENT, riskScore: 0.8123, riskLevel: 'High', basedOnAccountCount: 2,
     reasons: ['No recent transactions'], suggestedActions: ['Call the client'], reasoning: 'Activity stopped.',
-    modelVersion: 'churn-lr-v1', calculatedAt: '2026-10-24T18:05:00.000Z',
+    modelVersion: 'churn-lr-v1', calculatedAt: '2026-10-24T18:05:00.000Z', reasoningGeneratedAt: null, taskId: null,
   });
   assert.deepEqual(db.audits, [{ crudAction: 'Read', entityId: CLIENT, agentId: AGENT }]);
 });
@@ -223,4 +223,38 @@ test('single-client recalculation: Active client queued; unknown 404; Deactivate
   assert.equal(deactivated.body.error.code, 'INVALID_STATE');
   assert.equal((await call(`/api/clients/${CLIENT}/churn-score/recalculate`, 'agent', { method: 'POST' })).status, 403);
   assert.equal(queued.length, 1);
+});
+
+test('GET /api/scoring/audit-logs: Admins read scoring.audit_log (the view is audited); Agents and services 403', async (t) => {
+  const row = {
+    log_id: 'eeeeeeee-eeee-4eee-8eee-000000000001', crud_action: 'Update', entity_id: CLIENT, attribute_name: 'followUpTask',
+    before_value: null, after_value: '{"created":true}', agent_id: 'system:scoring', date_time: new Date('2026-11-02T05:45:00Z'),
+  };
+  const queries = [];
+  const db = fakeDb();
+  db.db.getPool = async () => ({
+    query: async (text, values) => {
+      queries.push({ text, values });
+      if (text.startsWith('SELECT COUNT(*)')) return { rows: [{ total_items: '1' }] };
+      if (text.startsWith('SELECT log_id,')) return { rows: [row] };
+      if (text.startsWith('INSERT INTO')) return { rows: [{ log_id: 'read-entry' }] };
+      throw new Error(`Unexpected query: ${text}`);
+    },
+  });
+  const { call } = await start(t, { db });
+
+  for (const token of ['agent', 'service']) assert.equal((await call('/api/scoring/audit-logs', token)).status, 403, token);
+  assert.equal(queries.length, 0);
+
+  const res = await call('/api/scoring/audit-logs?pageSize=20', 'admin');
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, {
+    items: [{
+      logId: row.log_id, crudAction: 'Update', entityId: CLIENT, attributeName: 'followUpTask', beforeValue: null,
+      afterValue: '{"created":true}', agentId: 'system:scoring', dateTime: '2026-11-02T05:45:00.000Z',
+    }],
+    page: 1, pageSize: 20, totalItems: 1,
+  });
+  const insert = queries.find((q) => q.text.startsWith('INSERT INTO'));
+  assert.ok(insert.values.includes(ADMIN), 'the Read entry is recorded against the Admin');
 });

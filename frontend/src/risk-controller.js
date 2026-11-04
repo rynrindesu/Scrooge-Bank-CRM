@@ -9,7 +9,7 @@ export const canRecalculate = actor => ['admin', 'root_admin'].includes(actor?.r
 /** @typedef {{ clientId: string, assignedAgentId: string, riskScore: number | null,
  * riskLevel: 'Low' | 'Med' | 'High' | 'Unscored', basedOnAccountCount: number,
  * reasons: string[], suggestedActions: string[], modelVersion: string, calculatedAt: string,
- * reasoningGeneratedAt?: string | null }} SavedScore */
+ * reasoningGeneratedAt?: string | null, reasoning?: string | null, taskId?: string | null }} SavedScore */
 /** @typedef {{ clientId: string | null, total: number, remaining: number }} ScoreWatch */
 /** @typedef {{ clients: RiskClient[], scores: SavedScore[], loading: boolean, refreshing: boolean,
  * submitting: boolean, ready: boolean, watch: ScoreWatch | null, notice: string, error: string }} RiskSnapshot */

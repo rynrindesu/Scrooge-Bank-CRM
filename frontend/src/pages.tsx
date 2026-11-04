@@ -1,5 +1,7 @@
 import { canViewClient } from './client-access.js'
 import React, { useEffect, useMemo, useState } from 'react'
+import { useHighRiskWatchlist, ChurnTaskCompleteModal, ChurnTaskRiskDetail } from './ChurnRisk'
+import { isChurnTask, CHURN_TASK_TITLE, churnTaskSummary } from './churn-view.js'
 import { useStore, type IngestionBatch, fmtMoney, fmtDate, fmtTime, userName, RISK_ANALYSIS_DURATION_MS, COMPLAINT_STATUSES, type ComplaintStatus, type Account, type TaskCompletionResult, type UpdateClientResult, validateClientField, singaporeLocation, GENDER_OPTIONS, type ClientFieldKey, needsFollowUpTask, EXTRACTION_THRESHOLD, type OnboardingJob, type OnboardingJobStatus, goalProgress, type GoalDiscussionInput, type ClientGoal, type InteractionInput, type Client, type RiskLevel, type Task, type Interaction, type Transaction, type User } from './store'
 import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast, DashCard } from './ui'
 import { ReasonDialog } from './ReasonDialog'
@@ -116,21 +118,22 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
     return () => { cancelled = true }
   }, [isAgent, isRootAdmin, currentUser?.id])
 
-  // Churn risk: scoring service API not yet implemented — show empty until wired
-  const highRisk: any[] = []
+  // Churn risk (IDT-79): the five highest High-risk clients from scoring-service, and how many are High
+  const watchlist = useHighRiskWatchlist(5)
+  const highRisk = watchlist.items
 
   const stats = isAgent
     ? [
         { k: 'My Clients', v: clientStats !== null ? clientStats.total : '—', sub: clientStats !== null ? `${clientStats.active} active` : 'Loading…', tone: 'cyan' as const, to: 'clients' },
         { k: 'Open Tasks', v: taskStats !== null ? taskStats.open : '—', sub: taskStats !== null ? `${taskStats.highPriority} high priority` : 'Loading…', tone: 'amber' as const, to: 'tasks' },
-        { k: 'High Churn Risk', v: highRisk.length, sub: 'needs outreach', tone: 'danger' as const, to: 'risk' },
+        { k: 'High Churn Risk', v: watchlist.loading ? '—' : watchlist.total, sub: 'needs outreach', tone: 'danger' as const, to: 'risk' },
       ]
     : [
         { k: 'Total Clients', v: clientStats !== null ? clientStats.total : '—', sub: clientStats !== null ? `${clientStats.active} active` : 'Loading…', tone: 'cyan' as const, to: 'clients' },
         { k: 'Total Agents', v: userCounts !== null ? userCounts.agents : '—', sub: userCounts !== null ? `${userCounts.activeAgents} active` : 'Loading…', tone: 'signal' as const, to: 'users' },
         // Root admin only — admins cannot see or manage other admins
         ...(isRootAdmin ? [{ k: 'Total Admins', v: userCounts?.admins !== undefined ? userCounts.admins : '—', sub: userCounts?.admins !== undefined ? `${userCounts.activeAdmins} active` : 'Loading…', tone: 'violet' as const, to: 'admins' }] : []),
-        { k: 'High Risk Watchlist', v: highRisk.length, sub: 'clients need attention', tone: 'danger' as const, to: 'risk' },
+        { k: 'High Risk Watchlist', v: watchlist.loading ? '—' : watchlist.total, sub: 'clients need attention', tone: 'danger' as const, to: 'risk' },
       ]
 
   return (
@@ -195,7 +198,7 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
                   <li key={r.clientId} className="px-4 py-3 border-b border-line-soft last:border-0">
                     <div className="flex items-center justify-between">
                       <div className="text-[13px] text-fg">{r.clientName ?? r.clientId}</div>
-                      <span className="font-mono text-danger text-[13px] tnum">{riskScoreText(r.riskScore)}%</span>
+                      <span className="font-mono text-danger text-[13px] tnum">{riskScoreText(r.riskScore)}</span>
                     </div>
                     <div className="font-mono text-[11px] text-fg-faint mt-0.5">{r.reasons[0]}</div>
                   </li>
@@ -1066,7 +1069,7 @@ function ClientDetail({ client, onBack, backLabel = 'All Clients', readOnly: rea
               {tasks.map((t) => (
                 <li key={t.id} className={`flex items-start justify-between gap-3 border border-line-soft px-4 py-3 ${t.status === 'Done' ? 'opacity-50' : ''}`}>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap"><span className="font-mono text-[11px] text-fg-dim">{t.id}</span><Badge tone={pTone(t.priority)}>{t.priority}</Badge><Badge tone={t.source === 'system' ? 'violet' : 'cyan'}>{t.source}</Badge></div>
+                    <div className="flex items-center gap-2 flex-wrap"><span className="font-mono text-[11px] text-fg-dim">{t.id}</span><Badge tone={pTone(t.priority)}>{t.priority}</Badge><Badge tone={isChurnTask(t) ? 'violet' : 'cyan'}>{t.source}</Badge></div>
                     <div className="text-[13px] text-fg-dim mt-1">{t.notes}</div>
                     <div className="font-mono text-[10px] text-fg-faint mt-0.5">due {formatDateOnly(t.dueDate)}</div>
                     {t.interactionId && <div className="mt-2"><ComplaintTaskLifecycle interactionId={t.interactionId} readOnly={readOnly} /></div>}
@@ -1772,7 +1775,7 @@ function TaskRow({ task: t, readOnly = false, onViewClient }: { task: Task; read
   const overdue = t.status !== 'Done' && new Date(t.dueDate) < new Date()
   const c = state.clients.find((x) => x.id === t.clientId)
   const interaction = t.interactionId ? state.interactions.find((item) => item.id === t.interactionId) : null
-  const title = taskDisplayTitle({
+  const title = t.origin !== 'churn-risk' && isChurnTask(t) ? `${CHURN_TASK_TITLE}: ${churnTaskSummary(t.notes)}` : taskDisplayTitle({
     notes: t.notes,
     interactionType: t.interactionType ?? interaction?.type,
     interactionOutcome: t.interactionOutcome ?? interaction?.outcome,
@@ -1784,7 +1787,7 @@ function TaskRow({ task: t, readOnly = false, onViewClient }: { task: Task; read
           <div className="flex items-center gap-2 flex-wrap">
             <span className="font-mono text-[11px] text-fg-dim">{t.id}</span>
             <Badge tone={pTone(t.priority)}>{t.priority}</Badge>
-            <Badge tone={t.source === 'system' ? 'violet' : 'cyan'}>{t.source}</Badge>
+            <Badge tone={isChurnTask(t) ? 'violet' : 'cyan'}>{t.source}</Badge>
             {overdue && <Badge tone="danger" dot>overdue</Badge>}
           </div>
           <div className="text-[13px] text-fg mt-1">{c ? `${c.firstName} ${c.lastName}` : t.clientId} <span className="font-mono text-[11px] text-fg-faint">· {t.clientId}</span></div>
@@ -2124,10 +2127,16 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-[11px] text-fg-dim">{t.id}</span>
-                        <Badge tone={t.source === 'system' ? 'violet' : 'cyan'}>{t.source}</Badge>
+                        <Badge tone={isChurnTask(t) ? 'violet' : 'cyan'}>{t.source}</Badge>
                         {newTaskIds.has(t.id) && !done && <Badge tone="signal">New</Badge>}
                       </div>
-                      {t.origin === 'churn-risk' ? (
+                      {t.origin !== 'churn-risk' && isChurnTask(t) ? (
+                        <div className="mt-1">
+                          <div className="text-[13px] text-fg leading-snug">{CHURN_TASK_TITLE}</div>
+                          <div className="text-[13px] text-fg-dim leading-snug mt-0.5">{churnTaskSummary(t.notes)}</div>
+                          <div className="font-mono text-[10px] text-fg-faint mt-1">View risk signals & suggested actions →</div>
+                        </div>
+                      ) : t.origin === 'churn-risk' ? (
                         <div className="mt-1">
                           <div className="text-[13px] text-fg leading-snug">Churn Risk Follow-up · Score {t.churnScore}</div>
                           <div className="text-[13px] text-fg-dim leading-snug mt-0.5">Review high-risk client and take appropriate follow-up action</div>
@@ -2190,6 +2199,15 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
         />
       )}
 
+      {/* IDT-80: a churn follow-up task (System) also records which suggested actions were taken */}
+      {completing && isChurnTask(completing) && (
+        <ChurnTaskCompleteModal
+          task={completing}
+          clientName={(() => { const c = clientOf(completing.clientId); return c ? (c.fullName ?? `${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()) : completing.clientId })()}
+          onClose={() => setCompleting(null)}
+          onDone={(message) => { setCompleting(null); setTasksRevision((n) => n + 1); setToast(message) }}
+        />
+      )}
       {complaintChange && <ConfirmDialog
         title={`${complaintChange.resume ? 'Resume Investigation' : complaintChange.nextStatus === 'Closed' ? 'Close Complaint' : complaintChange.nextStatus === 'Resolved' ? 'Mark Complaint Resolved' : 'Start Investigation'}`}
         message={complaintChange.resume
@@ -2200,7 +2218,7 @@ export function TasksPage({ initialSource = null, onInitialSourceConsumed, onVie
         onConfirm={() => { void updateComplaintStatus() }}
       />}
 
-      {completing && (
+      {completing && !isChurnTask(completing) && (
         <CompleteTaskModal
           task={completing}
           clientName={(() => { const c = clientOf(completing.clientId); return c ? (c.fullName ?? `${c.firstName ?? ''} ${c.lastName ?? ''}`.trim()) : completing.clientId })()}
@@ -2224,10 +2242,17 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
   const complaintTask = isComplaintTask(t)
   const overdue = !done && new Date(t.dueDate) < new Date()
   const isChurn = t.origin === 'churn-risk'
+  // A churn follow-up task from the scoring Lambda (live data; the prototype's have `origin`)
+  const liveChurn = !isChurn && isChurnTask(t)
   return (
     <Modal title={`Task Details · ${t.id}`} onClose={onClose} wide centered viewport hideClose>
       <div className="space-y-4">
-        {isChurn ? (
+        {liveChurn ? (
+          <div className="space-y-0.5">
+            <div className="text-[15px] font-medium text-fg">{CHURN_TASK_TITLE}</div>
+            {t.notes && <p className="text-[13px] text-fg-dim leading-relaxed whitespace-pre-line">{t.notes}</p>}
+          </div>
+        ) : isChurn ? (
           <div className="space-y-0.5">
             <div className="text-[15px] font-medium text-fg">Churn Risk Follow-up · Score {t.churnScore}</div>
             <div className="text-[13px] text-fg-dim leading-relaxed">Review high-risk client and take appropriate follow-up action</div>
@@ -2244,9 +2269,10 @@ function TaskDetailsModal({ task: t, onClose, onComplete, onViewInteraction, onV
           <KeyVal k="Client" v={<>{c ? `${c.firstName} ${c.lastName}` : t.clientId} <span className="font-mono text-[11px] text-fg-faint">· {t.clientId}</span></>} mono={false} />
           <KeyVal k="Priority" v={<Badge tone={pTone(t.priority)}>{t.priority}</Badge>} />
           <KeyVal k="Due Date" v={<span className={overdue ? 'text-danger' : ''}>{formatDateOnly(t.dueDate)}{overdue && ' · overdue'}</span>} />
-          <KeyVal k="Source" v={<Badge tone={t.source === 'system' ? 'violet' : 'cyan'}>{t.source}</Badge>} />
+          <KeyVal k="Source" v={<Badge tone={isChurnTask(t) ? 'violet' : 'cyan'}>{t.source}</Badge>} />
           <KeyVal k="Status" v={<Badge tone={done ? 'signal' : t.status === 'In-Progress' ? 'cyan' : 'amber'}>{done ? 'Completed' : t.status}</Badge>} />
         </div>
+        {liveChurn && <ChurnTaskRiskDetail clientId={t.clientId} onViewChurnRisk={onViewChurnRisk ? () => { onClose(); onViewChurnRisk(t.clientId) } : undefined} />}
         {isChurn && (
           <section className="border border-line-soft">
             <h4 className="flex items-center justify-between border-b border-line-soft bg-panel-2 px-4 py-2 font-mono text-[10px] uppercase tracking-[0.14em] text-fg-faint">

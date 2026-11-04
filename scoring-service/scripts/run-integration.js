@@ -38,7 +38,8 @@ function main() {
     }
     let status = 1;
     try {
-        status = run(process.execPath, ["--test", "tests/integration/*.test.js"], { ...process.env, ...TEST_ENV });
+        // One file at a time: they share the database, and actions.test.js empties the scoring tables.
+        status = run(process.execPath, ["--test", "--test-concurrency=1", "tests/integration/*.test.js"], { ...process.env, ...TEST_ENV });
     } finally {
         if (!keep) run("docker", [...COMPOSE, "down", "-v"]);
     }
