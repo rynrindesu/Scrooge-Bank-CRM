@@ -207,7 +207,7 @@ npm run env:up     # start Aurora, then redeploy crm-compute and all six service
 - **AWS restarts a stopped Aurora cluster after 7 days,** so run `env:down` again if a gap lasts longer.
 - **Still billing while down:** the NAT gateways, plus a little for Aurora storage.
 
-**If changes were merged while paused,** `env:up` deploys the services itself, from the commit you're on, so update first. Failed builds don't retry on their own.
+**If changes were merged while paused,** `env:up` deploys the services itself, from the commit you're on, so update first. Failed runs don't retry on their own.
 
 ```sh
 git switch main
@@ -217,11 +217,11 @@ npm run env:up
 
 | Component | While paused | After `env:up` |
 |---|---|---|
-| Six services | The build fails at its stack check, as expected, and doesn't retry | Up to date, because `env:up` builds them from your commit |
-| Four Lambdas | The build still deploys, because it doesn't need compute | Already up to date |
-| Frontend | The build still deploys, so the site updates, but it can't reach the API | Already up to date |
+| Six services | The job fails at its stack check, as expected, and doesn't retry | Up to date, because `env:up` builds them from your commit |
+| Four Lambdas | The job still deploys, because it doesn't need compute | Already up to date |
+| Frontend | The job still deploys, so the site updates, but it can't reach the API | Already up to date |
 
-Afterwards, check the CodeBuild console. Failed service builds from the pause are expected, but a failed Lambda or frontend build is a real failure. To retry one, use **Start build** on its project. Once the system is back up, pushes to `main` deploy automatically again.
+Afterwards, check the repo's **Actions** tab. Failed service jobs from the pause are expected, but a failed Lambda or frontend job is a real failure. To retry one, run the **Deploy** workflow by hand, as described under [Automatic deployment](#automatic-deployment). Once the system is back up, pushes to `main` deploy automatically again.
 
 **If a merged change added a migration,** apply it before deploying the code that needs it. `env:up` doesn't apply migrations, so start Aurora first:
 
@@ -244,37 +244,35 @@ A Lambda that needs the new table may already have deployed during the pause, an
 
 ## Automatic deployment
 
-`crm-cicd` (`infrastructure/cicd.yaml`) has one CodeBuild project per service and Lambda, and one for the frontend. A GitHub webhook starts the project of each component whose files changed in a push to `main`: tests first, then build and deploy. Builds of the same component deploy in order, and stack parameters keep their current values.
+A push to `main` runs [.github/workflows/deploy.yml](.github/workflows/deploy.yml), which deploys each component whose files changed: tests first, then build and deploy. Deploys of one component run in order, and stack parameters keep their current values. Changes to Markdown files deploy nothing.
 
-It uses a GitHub personal access token rather than a CodeConnections connection, because approving a connection needs organisation-level access, which this organisation doesn't grant.
+GitHub Actions signs in to AWS with OIDC, so no AWS key or GitHub token is stored. The roles in `crm-cicd` (`infrastructure/cicd.yaml`) only trust the `main` branch of this repository. A CodeConnections connection or a fine-grained token isn't used, because both need organisation-level approval, which this organisation doesn't grant.
 
 **To set it up**, after the stacks above exist:
 
-```sh
-deploy --template-file infrastructure/cicd.yaml --stack-name crm-cicd
-```
+1. **MANUAL:** as someone with IAM admin rights, deploy the OIDC provider once. It doesn't use the deploy role:
 
-That creates the `crm/github-token` secret with a placeholder.
+   ```sh
+   aws cloudformation deploy --template-file infrastructure/github-oidc.yaml --stack-name crm-github-oidc --region ap-southeast-1
+   ```
 
-**MANUAL:** create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with `cs301-itsa` as the resource owner, for this repository only. It needs these permissions: Contents read-only, Webhooks read and write, Commit statuses read and write. You need admin on the repository, and the expiry must be after the final presentation. Store it, then deploy again to create the projects and webhooks:
+2. Deploy the roles:
 
-```sh
-read -rs GITHUB_TOKEN   # paste the token, then press Enter. Nothing is displayed.
-aws secretsmanager put-secret-value --secret-id crm/github-token --region ap-southeast-1 \
-  --secret-string "{\"ServerType\":\"GITHUB\",\"AuthType\":\"PERSONAL_ACCESS_TOKEN\",\"Token\":\"$GITHUB_TOKEN\"}"
-unset GITHUB_TOKEN
-deploy --template-file infrastructure/cicd.yaml --stack-name crm-cicd --parameter-overrides GitHubTokenSet=true
-```
+   ```sh
+   deploy --template-file infrastructure/cicd.yaml --stack-name crm-cicd
+   ```
 
-Creating a project doesn't run it. To deploy without a push, use **Start build** on its project in the CodeBuild console.
+3. **MANUAL:** in the repo, go to **Settings > Secrets and variables > Actions > Variables** and add a repository variable named `AWS_ACCOUNT_ID`, set to your account ID.
 
-**When the token expires,** builds and webhooks stop working. Store a new one with the `put-secret-value` command above. Nothing needs redeploying. The token belongs to one person's GitHub account, so replace it if they lose access to the repository.
+**To deploy without a push:** open the **Actions** tab, choose **Deploy**, then **Run workflow**, and pick a component or `all`. It must run from `main`, because the roles reject other branches.
+
+**If the repository moves:** `GitHubSubject` in `crm-cicd` holds the repository's owner and ID numbers, so it needs updating to match. If sign-in fails with access denied, compare it with the token's `sub` claim.
 
 **Not automated:**
 
 - **Database migrations.** Apply a new migration by hand before merging the code that needs it.
 - **Shared stacks:** `crm-network`, `crm-database`, `crm-compute`, `crm-security`, `crm-iam`, `crm-frontend` and `crm-mock-core-banking`. Changes to their templates need a manual deploy.
-- **First deploys.** Builds only update stacks that exist.
+- **First deploys.** The workflow only updates stacks that exist.
 
 ## CI
 

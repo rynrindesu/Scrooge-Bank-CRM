@@ -1,95 +1,52 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  crm-cicd: one CodeBuild project per service, one per Lambda and one for the frontend. A GitHub
-  webhook starts a component's project when a push to main changes its files. It runs the tests,
-  builds and deploys. Services build an image tagged with the commit SHA, push it to ECR and update
-  their own stack through crm-cfn-deploy. Lambdas are bundled, packaged and update their own stack
-  the same way. The frontend builds static files, syncs them to S3 and invalidates CloudFront.
-  Database migrations are not automated.
+  crm-cicd: the IAM roles .github/workflows/deploy.yml uses to deploy to AWS. GitHub Actions signs in
+  with OIDC, so no AWS key or GitHub token is stored anywhere, and only the main branch of this
+  repository can use these roles. There is one role each for services, Lambdas and the frontend.
   Nothing here imports from crm-compute, so crm-compute can be torn down while this stack stays.
-  Service builds fail, at a small cost, while crm-compute is down.
-  Deploy steps, including storing the GitHub token, are at the bottom of this file.
+  Deploy steps are at the bottom of this file.
 
 Parameters:
-  GitHubRepository:
+  GitHubSubject:
     Type: String
-    Default: cs301-itsa/project-2026-27T1-g3-t1
-    Description: owner/name of the repository the webhooks watch.
-  BranchName:
-    Type: String
-    Default: main
-    Description: A push to this branch starts the builds.
-  ApiUrl:
-    Type: String
-    Default: https://api.itsag3t1.com
-    AllowedPattern: 'https://[A-Za-z0-9.-]+'
-    Description: Built into the frontend. A plain value, so that this stack does not import from crm-compute.
+    Default: 'repo:cs301-itsa@50582581/project-2026-27T1-g3-t1@1405009177:ref:refs/heads/main'
+    Description: >-
+      The sub claim GitHub puts in a token from the main branch. This organisation's claims include
+      its numeric owner and repository IDs, so the usual owner/name form would never match.
   FrontendStackName:
     Type: String
     Default: crm-frontend
     Description: Its <name>-BucketName and <name>-DistributionId exports say where the frontend deploys.
-  GitHubTokenSet:
-    Type: String
-    Default: 'false'
-    AllowedValues: ['true', 'false']
-    Description: Set to true once crm/github-token holds a real token. Creating a webhook needs one, so the build projects wait for it.
-
-Conditions:
-  HasGitHubToken: !Equals [!Ref GitHubTokenSet, 'true']
 
 Resources:
-  # Created with a placeholder, because the token must never be in a template. Store the real one by hand,
-  # as shown at the bottom of this file. Later stack updates leave it alone. CodeBuild reads the tags.
-  GitHubTokenSecret:
-    Type: AWS::SecretsManager::Secret
-    Properties:
-      Name: crm/github-token
-      Description: GitHub personal access token that CodeBuild uses to fetch the repository and manage its webhooks.
-      SecretString: '{"ServerType":"GITHUB","AuthType":"PERSONAL_ACCESS_TOKEN","Token":"not-set"}'
-      Tags:
-        - { Key: project, Value: crm }
-        - { Key: 'codebuild:source', Value: '' }
-        - { Key: 'codebuild:source:provider', Value: github }
-        - { Key: 'codebuild:source:type', Value: personal_access_token }
-
-  # ---------- Roles ----------
-  # No RoleName (CloudFormation names them crm-cicd-...) and the team's permissions boundary:
-  # both are required for crm-cfn-deploy to create them.
-  ServiceBuildRole:
+  # The team's permissions boundary and a crm- name: both are required for crm-cfn-deploy to create them.
+  ServiceDeployRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: crm-github-deploy-service
+      Description: Used by GitHub Actions to push service images and update service stacks.
       PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal: { Service: codebuild.amazonaws.com }
-            Action: sts:AssumeRole
+            Principal:
+              Federated: !ImportValue crm-github-oidc-ProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': !Ref GitHubSubject
       Policies:
-        - PolicyName: service-build-access
+        - PolicyName: service-deploy-access
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Sid: WriteBuildLogs
-                Effect: Allow
-                Action:
-                  - logs:CreateLogGroup
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/crm-*'
-              - Sid: ReadGitHubToken
-                Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource: !Ref GitHubTokenSecret
-              - Sid: WaitForOlderBuilds
-                Effect: Allow
-                Action:
-                  - codebuild:BatchGetBuilds
-                  - codebuild:ListBuildsForProject
-                Resource: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/crm-*'
               - Sid: UploadStackTemplates
                 Effect: Allow
-                Action: s3:PutObject
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::crm-deploy-${AWS::AccountId}/crm-cicd-templates/*'
               # GetAuthorizationToken has no resource level; the pushes below are scoped.
               - Sid: LogInToEcr
@@ -154,41 +111,33 @@ Resources:
       Tags:
         - { Key: project, Value: crm }
 
-  LambdaBuildRole:
+  LambdaDeployRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: crm-github-deploy-lambda
+      Description: Used by GitHub Actions to package Lambdas and update their stacks.
       PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal: { Service: codebuild.amazonaws.com }
-            Action: sts:AssumeRole
+            Principal:
+              Federated: !ImportValue crm-github-oidc-ProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': !Ref GitHubSubject
       Policies:
-        - PolicyName: lambda-build-access
+        - PolicyName: lambda-deploy-access
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Sid: WriteBuildLogs
-                Effect: Allow
-                Action:
-                  - logs:CreateLogGroup
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/crm-*'
-              - Sid: ReadGitHubToken
-                Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource: !Ref GitHubTokenSecret
-              - Sid: WaitForOlderBuilds
-                Effect: Allow
-                Action:
-                  - codebuild:BatchGetBuilds
-                  - codebuild:ListBuildsForProject
-                Resource: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/crm-*'
               - Sid: UploadLambdaPackages
                 Effect: Allow
-                Action: s3:PutObject
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::crm-deploy-${AWS::AccountId}/crm-cicd-lambdas/*'
               - Sid: UpdateLambdaStacks
                 Effect: Allow
@@ -219,38 +168,33 @@ Resources:
       Tags:
         - { Key: project, Value: crm }
 
-  FrontendBuildRole:
+  FrontendDeployRole:
     Type: AWS::IAM::Role
     Properties:
+      RoleName: crm-github-deploy-frontend
+      Description: Used by GitHub Actions to publish the frontend and refresh CloudFront.
       PermissionsBoundary: !ImportValue crm-iam-BoundaryArn
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal: { Service: codebuild.amazonaws.com }
-            Action: sts:AssumeRole
+            Principal:
+              Federated: !ImportValue crm-github-oidc-ProviderArn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': !Ref GitHubSubject
       Policies:
-        - PolicyName: frontend-build-access
+        - PolicyName: frontend-deploy-access
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Sid: WriteBuildLogs
+              # ListExports has no resource level. It finds the bucket and distribution at run time.
+              - Sid: ReadStackExports
                 Effect: Allow
-                Action:
-                  - logs:CreateLogGroup
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/crm-*'
-              - Sid: ReadGitHubToken
-                Effect: Allow
-                Action: secretsmanager:GetSecretValue
-                Resource: !Ref GitHubTokenSecret
-              - Sid: WaitForOlderBuilds
-                Effect: Allow
-                Action:
-                  - codebuild:BatchGetBuilds
-                  - codebuild:ListBuildsForProject
-                Resource: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/crm-*'
+                Action: cloudformation:ListExports
+                Resource: '*'
               - Sid: PublishFrontendFiles
                 Effect: Allow
                 Action:
@@ -277,517 +221,13 @@ Resources:
       Tags:
         - { Key: project, Value: crm }
 
-  # ---------- Build projects ----------
-  # A webhook cannot pass settings to a build, so each component has its own project.
-  UserServiceProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-user-service
-      Description: Tests user-service, builds and pushes its image, and updates its stack.
-      ServiceRole: !GetAtt ServiceBuildRole.Arn
-      TimeoutInMinutes: 60
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-service.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(user-service/|shared/|package-lock\.json$|infrastructure/services/user-service\.yaml$|infrastructure/cicd/buildspec-service\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        PrivilegedMode: true # Docker builds need it
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: SERVICE, Value: user-service }
-          - { Name: EXPORT_NAME, Value: UserService }
-          - { Name: STACK_NAME, Value: crm-user-service }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/services/user-service.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-user-service
-      Tags:
-        - { Key: project, Value: crm }
-
-  ClientServiceProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-client-service
-      Description: Tests client-service, builds and pushes its image, and updates its stack.
-      ServiceRole: !GetAtt ServiceBuildRole.Arn
-      TimeoutInMinutes: 60
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-service.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(client-service/|shared/|package-lock\.json$|infrastructure/client-service\.yaml$|infrastructure/cicd/buildspec-service\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        PrivilegedMode: true # Docker builds need it
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: SERVICE, Value: client-service }
-          - { Name: EXPORT_NAME, Value: ClientService }
-          - { Name: STACK_NAME, Value: crm-client-service }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/client-service.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-client-service
-      Tags:
-        - { Key: project, Value: crm }
-
-  TransactionServiceProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-transaction-service
-      Description: Tests transaction-service, builds and pushes its image, and updates its stack.
-      ServiceRole: !GetAtt ServiceBuildRole.Arn
-      TimeoutInMinutes: 60
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-service.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(transaction-service/(src/|tests/|Dockerfile$|package\.json$)|shared/|package-lock\.json$|infrastructure/transaction-service\.yaml$|infrastructure/cicd/buildspec-service\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        PrivilegedMode: true # Docker builds need it
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: SERVICE, Value: transaction-service }
-          - { Name: EXPORT_NAME, Value: TransactionService }
-          - { Name: STACK_NAME, Value: crm-transaction-service }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/transaction-service.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-transaction-service
-      Tags:
-        - { Key: project, Value: crm }
-
-  ScoringServiceProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-scoring-service
-      Description: Tests scoring-service, builds and pushes its image, and updates its stack.
-      ServiceRole: !GetAtt ServiceBuildRole.Arn
-      TimeoutInMinutes: 60
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-service.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(scoring-service/(src/|tests/|Dockerfile$|package\.json$)|shared/|package-lock\.json$|infrastructure/scoring-service\.yaml$|infrastructure/cicd/buildspec-service\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        PrivilegedMode: true # Docker builds need it
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: SERVICE, Value: scoring-service }
-          - { Name: EXPORT_NAME, Value: ScoringService }
-          - { Name: STACK_NAME, Value: crm-scoring-service }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/scoring-service.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-scoring-service
-      Tags:
-        - { Key: project, Value: crm }
-
-  InteractionServiceProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-interaction-service
-      Description: Tests interaction-service, builds and pushes its image, and updates its stack.
-      ServiceRole: !GetAtt ServiceBuildRole.Arn
-      TimeoutInMinutes: 60
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-service.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(interaction-service/(src/|tests/|Dockerfile$|package\.json$)|shared/|package-lock\.json$|infrastructure/interaction-service\.yaml$|infrastructure/cicd/buildspec-service\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        PrivilegedMode: true # Docker builds need it
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: SERVICE, Value: interaction-service }
-          - { Name: EXPORT_NAME, Value: InteractionService }
-          - { Name: STACK_NAME, Value: crm-interaction-service }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/interaction-service.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-interaction-service
-      Tags:
-        - { Key: project, Value: crm }
-
-  DocumentsServiceProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-documents-service
-      Description: Tests documents-service, builds and pushes its image, and updates its stack.
-      ServiceRole: !GetAtt ServiceBuildRole.Arn
-      TimeoutInMinutes: 60
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-service.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(documents-service/(src/|tests/|Dockerfile$|package\.json$)|shared/|package-lock\.json$|infrastructure/documents-service\.yaml$|infrastructure/cicd/buildspec-service\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        PrivilegedMode: true # Docker builds need it
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: SERVICE, Value: documents-service }
-          - { Name: EXPORT_NAME, Value: DocumentsService }
-          - { Name: STACK_NAME, Value: crm-documents-service }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/documents-service.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-documents-service
-      Tags:
-        - { Key: project, Value: crm }
-
-  ScoringLambdaProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-scoring-lambda
-      Description: Tests the crm-scoring Lambda, bundles it and updates its stack.
-      ServiceRole: !GetAtt LambdaBuildRole.Arn
-      TimeoutInMinutes: 40
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-lambda.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(scoring-service/lambdas/scoring/|mock-core-banking/fixtures/accounts\.json$|shared/|package-lock\.json$|infrastructure/scoring\.yaml$|infrastructure/cicd/buildspec-lambda\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: WORKSPACE, Value: 'crm-scoring' }
-          - { Name: BUILD_SCRIPT, Value: 'build:release' }
-          - { Name: STACK_NAME, Value: crm-scoring }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/scoring.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-scoring-lambda
-      Tags:
-        - { Key: project, Value: crm }
-
-  CaseSummaryLambdaProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-case-summary-lambda
-      Description: Tests the crm-case-summary Lambda, bundles it and updates its stack.
-      ServiceRole: !GetAtt LambdaBuildRole.Arn
-      TimeoutInMinutes: 40
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-lambda.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(interaction-service/lambdas/case-summary/|shared/|package-lock\.json$|infrastructure/case-summary\.yaml$|infrastructure/cicd/buildspec-lambda\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: WORKSPACE, Value: '@crm/case-summary' }
-          - { Name: BUILD_SCRIPT, Value: 'build:release' }
-          - { Name: STACK_NAME, Value: crm-case-summary }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/case-summary.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-case-summary-lambda
-      Tags:
-        - { Key: project, Value: crm }
-
-  IngestionLambdaProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-ingestion-lambda
-      Description: Tests the crm-ingestion Lambda, bundles it and updates its stack.
-      ServiceRole: !GetAtt LambdaBuildRole.Arn
-      TimeoutInMinutes: 40
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-lambda.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(transaction-service/lambdas/ingestion/|mock-core-banking/fixtures/accounts\.json$|shared/|package-lock\.json$|infrastructure/ingestion\.yaml$|infrastructure/cicd/buildspec-lambda\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: WORKSPACE, Value: '@crm/ingestion' }
-          - { Name: BUILD_SCRIPT, Value: 'build:release' }
-          - { Name: STACK_NAME, Value: crm-ingestion }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/ingestion.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-ingestion-lambda
-      Tags:
-        - { Key: project, Value: crm }
-
-  ExtractionLambdaProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-extraction-lambda
-      Description: Tests the crm-extraction Lambda, bundles it and updates its stack.
-      ServiceRole: !GetAtt LambdaBuildRole.Arn
-      TimeoutInMinutes: 40
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: infrastructure/cicd/buildspec-lambda.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(documents-service/lambdas/extraction/|shared/|package-lock\.json$|infrastructure/extraction\.yaml$|infrastructure/cicd/buildspec-lambda\.yml$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        EnvironmentVariables:
-          - { Name: DEPLOY_BUCKET, Value: !Sub 'crm-deploy-${AWS::AccountId}' }
-          - { Name: DEPLOY_ROLE_ARN, Value: !ImportValue crm-iam-DeployRoleArn }
-          - { Name: WORKSPACE, Value: 'crm-extraction' }
-          - { Name: BUILD_SCRIPT, Value: 'build:release' }
-          - { Name: STACK_NAME, Value: crm-extraction }
-          - { Name: TEMPLATE_FILE, Value: infrastructure/extraction.yaml }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-extraction-lambda
-      Tags:
-        - { Key: project, Value: crm }
-
-  FrontendProject:
-    Type: AWS::CodeBuild::Project
-    Condition: HasGitHubToken
-    Properties:
-      Name: crm-frontend-build
-      Description: Tests and builds the frontend, syncs it to S3 and invalidates CloudFront.
-      ServiceRole: !GetAtt FrontendBuildRole.Arn
-      TimeoutInMinutes: 40
-      Artifacts: { Type: NO_ARTIFACTS }
-      SourceVersion: !Ref BranchName
-      Source:
-        Type: GITHUB
-        Location: !Sub 'https://github.com/${GitHubRepository}.git'
-        GitCloneDepth: 1
-        BuildSpec: frontend/buildspec.yml
-        Auth:
-          Type: SECRETS_MANAGER
-          Resource: !Ref GitHubTokenSecret
-      Triggers:
-        Webhook: true
-        BuildType: BUILD
-        FilterGroups:
-          - - { Type: EVENT, Pattern: PUSH }
-            - { Type: HEAD_REF, Pattern: !Sub '^refs/heads/${BranchName}$' }
-            - { Type: FILE_PATH, Pattern: '^(frontend/|package-lock\.json$|infrastructure/cicd/wait-for-older-builds\.sh$)' }
-      Environment:
-        Type: LINUX_CONTAINER
-        ComputeType: BUILD_GENERAL1_SMALL
-        Image: aws/codebuild/standard:7.0
-        EnvironmentVariables:
-          - Name: FRONTEND_BUCKET
-            Value:
-              Fn::ImportValue: !Sub '${FrontendStackName}-BucketName'
-          - Name: CLOUDFRONT_DISTRIBUTION_ID
-            Value:
-              Fn::ImportValue: !Sub '${FrontendStackName}-DistributionId'
-          - { Name: VITE_API_URL, Value: !Ref ApiUrl }
-          - { Name: VITE_CLIENT_API_URL, Value: !Ref ApiUrl }
-          - { Name: VITE_TRANSACTION_API_URL, Value: !Ref ApiUrl }
-          - { Name: VITE_DOCUMENTS_API_URL, Value: !Ref ApiUrl }
-          - { Name: VITE_INTERACTION_API_URL, Value: !Ref ApiUrl }
-          - { Name: VITE_INTERACTION_SERVICE_URL, Value: !Ref ApiUrl }
-          - { Name: VITE_SCORING_API_URL, Value: !Ref ApiUrl }
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: /aws/codebuild/crm-frontend-build
-      Tags:
-        - { Key: project, Value: crm }
-
-Outputs:
-  GitHubTokenSecretArn:
-    Description: Store the GitHub token here. See the steps below.
-    Value: !Ref GitHubTokenSecret
-
 # ---------------------------------------------------------------------------
-# Deploy (after the service stacks, Lambda stacks and crm-frontend exist), from the repo root:
-#   1. Create the stack, which creates the empty secret. No projects or webhooks exist yet:
-#        aws cloudformation deploy --template-file infrastructure/cicd.yaml --stack-name crm-cicd \
-#          --capabilities CAPABILITY_NAMED_IAM --region ap-southeast-1 \
-#          --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy
-#   2. Create a fine-grained GitHub token for this repository only, with the organisation as resource
-#      owner and these permissions: Contents read-only, Webhooks read and write, Commit statuses read
-#      and write. Whoever creates it needs admin on the repository. Then store it, typing nothing
-#      into a file or the command line:
-#        read -rs GITHUB_TOKEN
-#        aws secretsmanager put-secret-value --secret-id crm/github-token --region ap-southeast-1 \
-#          --secret-string "{\"ServerType\":\"GITHUB\",\"AuthType\":\"PERSONAL_ACCESS_TOKEN\",\"Token\":\"$GITHUB_TOKEN\"}"
-#        unset GITHUB_TOKEN
-#   3. Deploy again with --parameter-overrides GitHubTokenSet=true, which creates the projects and webhooks.
-# Creating a project does not run it. To deploy without a push, use Start build on its CodeBuild project.
-# When the token expires, repeat the put-secret-value command. Nothing needs redeploying.
-# Builds only update stacks that exist, keeping their parameters. Not automated, by choice: database
+# Deploy after crm-github-oidc, the service stacks, Lambda stacks and crm-frontend exist, from the repo root:
+#   aws cloudformation deploy --template-file infrastructure/cicd.yaml --stack-name crm-cicd \
+#     --capabilities CAPABILITY_NAMED_IAM --region ap-southeast-1 \
+#     --role-arn arn:aws:iam::<accountId>:role/crm-cfn-deploy
+# Then set the AWS_ACCOUNT_ID repository variable, under Settings > Secrets and variables > Actions > Variables.
+# The workflow only updates stacks that exist, keeping their parameters. Not automated, by choice: database
 # migrations (apply each new one by hand BEFORE merging code that needs it) and the shared stacks
 # (crm-network, crm-database, crm-compute, crm-security, crm-iam, crm-frontend, crm-mock-core-banking).
 # ---------------------------------------------------------------------------

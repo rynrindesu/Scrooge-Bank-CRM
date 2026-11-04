@@ -1,0 +1,29 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  crm-github-oidc: lets AWS verify tokens issued by GitHub Actions. It grants no access by itself. The
+  roles in crm-cicd say which repository and branch may use them. crm-cfn-deploy cannot create this
+  provider, so someone with IAM admin rights deploys this stack once, without --role-arn.
+  An account can only have one provider for this URL.
+
+Resources:
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+      Tags:
+        - { Key: project, Value: crm }
+
+Outputs:
+  ProviderArn:
+    Description: Trusted by the deploy roles in crm-cicd.
+    Value: !Ref GitHubProvider
+    Export:
+      Name: !Sub '${AWS::StackName}-ProviderArn'
+
+# ---------------------------------------------------------------------------
+# Deploy once, as someone with IAM admin rights, from the repo root:
+#   aws cloudformation deploy --template-file infrastructure/github-oidc.yaml --stack-name crm-github-oidc \
+#     --region ap-southeast-1
+# ---------------------------------------------------------------------------
