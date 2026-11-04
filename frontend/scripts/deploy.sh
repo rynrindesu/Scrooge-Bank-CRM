@@ -36,8 +36,8 @@ aws s3 sync "${FRONTEND_DIR}/dist/" "s3://${BUCKET}/" \
   --cache-control "public,max-age=31536000,immutable"
 aws s3 cp "${FRONTEND_DIR}/dist/index.html" "s3://${BUCKET}/index.html" \
   --cache-control "no-cache"
-export MSYS_NO_PATHCONV=1
-aws cloudfront create-invalidation \
+# Only here: Git Bash would otherwise rewrite /index.html into a Windows path.
+MSYS_NO_PATHCONV=1 aws cloudfront create-invalidation \
   --distribution-id "${DIST_ID}" \
   --paths "/index.html"
 aws s3 sync "${FRONTEND_DIR}/dist/" "s3://${BUCKET}/" --delete --exclude index.html
