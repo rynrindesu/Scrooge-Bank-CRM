@@ -89,14 +89,14 @@ test("happy path: Open job + image in S3 -> ExtractionPending -> ExtractionReady
     assert.ok(!JSON.stringify(audit).includes("S1234567D"), "audit must not contain the ID number");
 });
 
-test("passport below the threshold -> ManualReview with the draft kept", async () => {
+test("passport the printed page agrees with -> ExtractionReady with the draft kept", async () => {
     const { jobId, key } = await newJob({ docType: "Passport", image: "passport-specimen.png" });
 
-    assert.equal((await runExtraction(BUCKET, key)).outcome, "ManualReview");
+    assert.equal((await runExtraction(BUCKET, key)).outcome, "ExtractionReady");
 
     const job = await jobRow(jobId);
-    assert.equal(job.status, "ManualReview");
-    assert.equal(job.overall_confidence, "82.55");
+    assert.equal(job.status, "ExtractionReady");
+    assert.ok(Number(job.overall_confidence) >= 90);
     assert.equal(job.extracted_fields.passportNumber.value, "L898902C3");
 });
 

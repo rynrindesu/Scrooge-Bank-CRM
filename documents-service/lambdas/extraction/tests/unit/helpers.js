@@ -1,7 +1,7 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
-const { fixturePath } = require("../../src/textract");
+const { fixturePath, ANALYZE_ID_SUFFIX } = require("../../src/textract");
 
 const IMAGES = path.join(__dirname, "..", "..", "fixtures", "images");
 
@@ -62,4 +62,19 @@ function turned(response, degrees, { reverse = false } = {}) {
     return { ...response, Blocks: reverse ? blocks.reverse() : blocks };
 }
 
-module.exports = { savedResponse, responseOf, turned };
+const TEST_IDS = path.join(__dirname, "..", "..", "fixtures", "test-ids");
+
+/** The saved responses for a mock ID in fixtures/test-ids: { detect, analyzeId }. analyzeId is null if not saved. */
+function savedTestId(name) {
+    const bytes = fs.readFileSync(path.join(TEST_IDS, name));
+    const read = (suffix) => JSON.parse(fs.readFileSync(fixturePath(bytes, undefined, suffix), "utf8"));
+    const analyzeIdFile = fixturePath(bytes, undefined, ANALYZE_ID_SUFFIX);
+    return { detect: read(""), analyzeId: fs.existsSync(analyzeIdFile) ? read(ANALYZE_ID_SUFFIX) : null };
+}
+
+/** Every mock ID in one folder of fixtures/test-ids, as "folder/file.png". */
+function testIdsIn(folder) {
+    return fs.readdirSync(path.join(TEST_IDS, folder)).filter((f) => f.endsWith(".png")).map((f) => `${folder}/${f}`);
+}
+
+module.exports = { savedResponse, savedTestId, testIdsIn, responseOf, turned };

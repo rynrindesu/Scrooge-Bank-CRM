@@ -21,7 +21,7 @@
 const { logger } = require("@crm/shared/logging");
 const { getSettings } = require("./settings");
 const { detectFileType, pdfPageCount } = require("./filetype");
-const { parseDocument, parseNricBack, decideStatus } = require("./parser");
+const { parseDocument, parseNricBack, decideStatus, readIdDocument } = require("./parser");
 
 const AGENT_ID = "system:extraction";
 const MAX_ATTEMPTS = 3; // must match the queue's maxReceiveCount in extraction.yaml
@@ -50,6 +50,7 @@ function defaultDeps() {
         writeAudit,
         getObjectBytes: (...args) => require("./s3").getObjectBytes(...args),
         detectDocumentText: (...args) => require("./textract").detectDocumentText(...args),
+        analyzeId: (...args) => require("./textract").analyzeId(...args),
         jobs: require("./jobs"),
         settings: getSettings(),
     };
@@ -83,6 +84,23 @@ async function readText(deps, bytes) {
             throw new UnreadableFileError("Textract could not read the document");
         }
         throw err;
+    }
+}
+
+/**
+ * Parses the document. DetectDocumentText can skip MRZ lines, so a passport below the
+ * threshold gets a second read with AnalyzeID. If that read fails, the first one stands
+ * and the agent reviews the job as usual.
+ */
+async function parseWithSecondRead(deps, job, bytes, response) {
+    const parsed = parseDocument(job.doc_type, response);
+    if (job.doc_type !== "Passport" || parsed.overallConfidence >= deps.settings.confidenceThreshold) return parsed;
+    try {
+        const idDocument = readIdDocument(await deps.analyzeId(bytes));
+        return parseDocument(job.doc_type, response, { idDocument });
+    } catch (err) {
+        logger.warn("Second read failed; keeping the first", { jobId: job.job_id, reason: err.name });
+        return parsed;
     }
 }
 
@@ -176,7 +194,7 @@ async function runExtraction(bucket, key, { receiveCount = 1, deps = defaultDeps
         // 4-6. Download, read, parse.
         const bytes = await downloadImage(deps, bucket, key);
         const response = await readText(deps, bytes);
-        const parsed = parseDocument(job.doc_type, response);
+        const parsed = await parseWithSecondRead(deps, job, bytes, response);
         const { overallConfidence, missing } = parsed;
         const status = decideStatus(overallConfidence, deps.settings.confidenceThreshold);
         // The address is checked on review like any field, but doesn't change the status.

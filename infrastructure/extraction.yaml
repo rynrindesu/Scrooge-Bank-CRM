@@ -227,8 +227,10 @@ Resources:
             Statement:
               - Sid: ReadText
                 Effect: Allow
-                Action: textract:DetectDocumentText
-                Resource: '*' # Textract has no resource-level permissions for this action
+                Action:
+                  - textract:DetectDocumentText
+                  - textract:AnalyzeID
+                Resource: '*' # Textract has no resource-level permissions for these actions
               - Sid: ReadOnboardingUploadsOnly
                 Effect: Allow
                 Action: s3:GetObject

@@ -5,7 +5,9 @@
  *   parseDocument('NRIC' | 'Passport', textractResponse)
  *     -> { fields: { <name>: { value, confidence } }, overallConfidence, missing: [<name>] }
  *
- * - Each field's confidence is the Textract confidence of the line it came from.
+ * - Each field's confidence is the Textract confidence of the line it came from. A
+ *   passport field that the MRZ and the printed page both give takes the higher of the
+ *   two, because two separate reads agree. If they disagree the MRZ's confidence stands.
  * - overallConfidence is the lowest expected-field confidence, or 0 if any is missing.
  * - A value that fails its format or check digit counts as missing, so a misread
  *   ID number sends the job to ManualReview instead of looking trustworthy.
@@ -227,33 +229,149 @@ function mrzDate(yymmdd, { pivotYear }) {
     return isoDate(year, Number(yymmdd.slice(2, 4)), Number(yymmdd.slice(4, 6)));
 }
 
+const isMrzText = (text) => text.length >= 30 && text.includes("<") && /^[A-Z0-9<]+$/.test(text);
+const fitMrz = (text) => text.padEnd(44, "<").slice(0, 44);
+
+/** Line 2 holds three check digits, so at least two passing identifies it, even if the number starts with P. */
+function looksLikeMrzLine2(text) {
+    const t = fitMrz(text);
+    const checks = [
+        [t.slice(0, 9), t[9]],
+        [asDigits(t.slice(13, 19)), t[19]],
+        [asDigits(t.slice(21, 27)), t[27]],
+    ];
+    return checks.filter(([value, digit]) => mrzCheckDigit(value) === asDigits(digit)).length >= 2;
+}
+
+/**
+ * The MRZ lines. Textract can skip line 1, which is mostly '<' filler, so line 2 is
+ * found by its check digits and line1 may be null.
+ */
 function findMrz(lines) {
-    const cleaned = lines.map((l) => ({ ...l, text: cleanMrzLine(l.text) }));
-    const candidates = cleaned.filter((l) => l.text.length >= 30 && l.text.includes("<") && /^[A-Z0-9<]+$/.test(l.text));
-    const i = candidates.findIndex((l) => l.text.startsWith("P"));
-    if (i === -1 || !candidates[i + 1]) return null;
-    const fit = (s) => s.padEnd(44, "<").slice(0, 44);
+    const candidates = lines.map((l) => ({ ...l, text: cleanMrzLine(l.text) })).filter((l) => isMrzText(l.text));
+    let line2 = candidates.find((l) => looksLikeMrzLine2(l.text));
+    const line1 = candidates.find((l) => l !== line2 && l.text.startsWith("P")) || null;
+    if (!line2 && line1) line2 = candidates[candidates.indexOf(line1) + 1];
+    if (!line2) return null;
     return {
-        line1: { ...candidates[i], text: fit(candidates[i].text) },
-        line2: { ...candidates[i + 1], text: fit(candidates[i + 1].text) },
+        line1: line1 && { ...line1, text: fitMrz(line1.text) },
+        line2: { ...line2, text: fitMrz(line2.text) },
     };
 }
 
-function parsePassport(lines, { now = new Date() } = {}) {
+// ---------- Passport printed page ----------
+
+const MONTHS = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12 };
+const PASSPORT_LABEL = /^(type|code|passport|surname|given|nationality|date|sex|photo|specimen)\b/i;
+
+/** Dates printed in a line as ISO strings: "16 MAY 1982", "16/05/1982" or "16-05-1982". */
+function printedDates(text) {
+    const dates = [];
+    for (const m of text.matchAll(/(?:^|\s)(\d{1,2})[\s/.-]+([A-Z]{3}|\d{1,2})[\s/.-]+(\d{4})(?=\s|$)/gi)) {
+        const month = MONTHS[m[2].toUpperCase()] ?? Number(m[2]);
+        const iso = isoDate(Number(m[3]), month, Number(m[1]));
+        if (iso) dates.push(iso);
+    }
+    return dates;
+}
+
+/** The value under a passport label, unless the next thing under it is another label. */
+function printedValue(lines, labelRe) {
+    const value = valueFor(lines, labelRe);
+    return value && !PASSPORT_LABEL.test(value.text) ? value : null;
+}
+
+/** The printed name, only if both the surname and the given names were read. */
+function printedName(lines) {
+    const surname = printedValue(lines, /^surname\b/i);
+    const given = printedValue(lines, /^given\s+names?\b/i);
+    const isName = (l) => l && /^[A-Z][A-Z ,.'-]*$/i.test(l.text);
+    if (!isName(surname) || !isName(given)) return null;
+    return {
+        surname: collapse(surname.text).toUpperCase(),
+        surnameConfidence: surname.confidence,
+        given: collapse(given.text).toUpperCase(),
+        givenConfidence: given.confidence,
+    };
+}
+
+/** The sex printed after the date of birth ("16 MAY 1982 M") or under its own label. */
+function printedGender(lines, dob) {
+    const dobLine = dob && lines.find((l) => printedDates(l.text).includes(dob));
+    const after = dobLine && /\d{4}\s+([A-Z]+)\s*$/i.exec(dobLine.text);
+    if (after && GENDERS[after[1].toUpperCase()]) return { value: GENDERS[after[1].toUpperCase()], line: dobLine };
+    const line = printedValue(lines, /^sex\b/i);
+    const value = line && GENDERS[line.text.toUpperCase()];
+    return value ? { value, line } : null;
+}
+
+/** The field with the higher confidence of its own read and the printed lines that agree with it. */
+function withAgreement(item, agreeing) {
+    if (!item) return;
+    const confidence = Math.max(item.confidence, ...agreeing.map((l) => l.confidence));
+    item.confidence = round2(confidence);
+}
+
+/** Raises each MRZ field that the printed page confirms. */
+function confirmFromPrintedPage(fields, printed) {
+    const hasWord = (word) => printed.filter((l) => new RegExp(`(^|[^A-Z0-9])${word}([^A-Z0-9]|$)`).test(l.text.toUpperCase()));
+    const hasDate = (iso) => printed.filter((l) => printedDates(l.text).includes(iso));
+    if (fields.passportNumber) withAgreement(fields.passportNumber, hasWord(fields.passportNumber.value));
+    if (fields.nationality) withAgreement(fields.nationality, hasWord(fields.nationality.value));
+    if (fields.dateOfBirth) withAgreement(fields.dateOfBirth, hasDate(fields.dateOfBirth.value));
+    if (fields.expiryDate) withAgreement(fields.expiryDate, hasDate(fields.expiryDate.value));
+    if (fields.gender) {
+        const sex = printedGender(printed, fields.dateOfBirth && fields.dateOfBirth.value);
+        if (sex && sex.value === fields.gender.value) withAgreement(fields.gender, [sex.line]);
+    }
+}
+
+/**
+ * Surname and given names from MRZ line 1 (P<UTOERIKSSON<<ANNA<MARIA<<<...), or from the
+ * printed page without it. Each part takes the best confidence of the reads that agree.
+ * AnalyzeID's FIRST_NAME is only the first given name, so it confirms that word.
+ */
+function readPassportName(line1, onPage, idDocument) {
+    let surname = onPage && onPage.surname;
+    let given = onPage && onPage.given;
+    let fromMrz = 0;
+    if (line1) {
+        const names = asLetters(line1.text.slice(5)).replace(/<+$/, "");
+        const [surnamePart, givenPart = ""] = names.split("<<");
+        const mrzSurname = collapse(surnamePart.replace(/</g, " "));
+        if (mrzSurname) {
+            surname = mrzSurname;
+            given = collapse(givenPart.replace(/</g, " "));
+            fromMrz = line1.confidence;
+        }
+    }
+    if (!surname) return null;
+    const agreeing = (value, read, confidence) => (read === value ? confidence : 0);
+    const surnameConfidence = Math.max(
+        fromMrz,
+        onPage ? agreeing(surname, onPage.surname, onPage.surnameConfidence) : 0,
+        idDocument && idDocument.lastName ? agreeing(surname, idDocument.lastName.value, idDocument.lastName.confidence) : 0,
+    );
+    if (!given) return { surname, given: "", confidence: round2(surnameConfidence) };
+    const givenConfidence = Math.max(
+        fromMrz,
+        onPage ? agreeing(given, onPage.given, onPage.givenConfidence) : 0,
+        idDocument && idDocument.firstName ? agreeing(given.split(" ")[0], idDocument.firstName.value, idDocument.firstName.confidence) : 0,
+    );
+    return { surname, given, confidence: round2(Math.min(surnameConfidence, givenConfidence)) };
+}
+
+function parsePassport(lines, { now = new Date(), idDocument = null } = {}) {
     const fields = {};
-    const mrz = findMrz(lines);
+    const mrz = findMrz(idDocument ? [...lines, ...idDocument.mrzLines] : lines);
     if (!mrz) return fields;
     const { line1, line2 } = mrz;
-
-    // Line 1: P<UTOERIKSSON<<ANNA<MARIA<<<...
-    const names = asLetters(line1.text.slice(5)).replace(/<+$/, "");
-    const [surnamePart, givenPart = ""] = names.split("<<");
-    const surname = collapse(surnamePart.replace(/</g, " "));
-    const given = collapse(givenPart.replace(/</g, " "));
-    if (surname) {
-        fields.fullName = field(collapse(`${given} ${surname}`), line1);
-        fields.firstName = field(given || null, line1);
-        fields.lastName = field(surname, line1);
+    const printed = lines.filter((l) => !isMrzText(cleanMrzLine(l.text)));
+    const name = readPassportName(line1, printedName(printed), idDocument);
+    if (name) {
+        fields.fullName = { value: collapse(`${name.given} ${name.surname}`), confidence: name.confidence };
+        fields.firstName = { value: name.given || null, confidence: name.confidence };
+        fields.lastName = { value: name.surname, confidence: name.confidence };
     }
 
     // Line 2: number(9) check nationality(3) dob(6) check sex expiry(6) check optional(14) check composite
@@ -280,6 +398,7 @@ function parsePassport(lines, { now = new Date() } = {}) {
         const iso = mrzDate(expiry, {});
         if (iso) fields.expiryDate = field(iso, line2);
     }
+    confirmFromPrintedPage(fields, printed);
     return fields;
 }
 
@@ -353,6 +472,26 @@ function parseDocument(docType, response, options = {}) {
     return { fields, overallConfidence, missing };
 }
 
+/**
+ * The second read of a passport, from Textract AnalyzeID. It is used only to find the MRZ
+ * (still checked by its check digits) and to confirm the name, never as a value on its own.
+ */
+function readIdDocument(response) {
+    const found = {};
+    const document = ((response && response.IdentityDocuments) || [])[0];
+    for (const item of (document && document.IdentityDocumentFields) || []) {
+        const text = item.ValueDetection && item.ValueDetection.Text;
+        if (item.Type && item.Type.Text && text) {
+            found[item.Type.Text] = { value: text.trim(), confidence: Number(item.ValueDetection.Confidence) || 0 };
+        }
+    }
+    const part = (name) => found[name] && { ...found[name], value: collapse(found[name].value).toUpperCase() };
+    const mrzLines = found.MRZ_CODE
+        ? found.MRZ_CODE.value.split(/\r?\n/).map((text) => ({ text, confidence: found.MRZ_CODE.confidence, top: 1, left: 0 }))
+        : [];
+    return { mrzLines, lastName: part("LAST_NAME"), firstName: part("FIRST_NAME") };
+}
+
 /** ExtractionReady at or above the threshold, otherwise ManualReview (IDT-94). */
 function decideStatus(overallConfidence, threshold) {
     return overallConfidence >= threshold ? "ExtractionReady" : "ManualReview";
@@ -360,6 +499,7 @@ function decideStatus(overallConfidence, threshold) {
 
 module.exports = {
     parseDocument,
+    readIdDocument,
     parseNricBack,
     decideStatus,
     splitFullName,

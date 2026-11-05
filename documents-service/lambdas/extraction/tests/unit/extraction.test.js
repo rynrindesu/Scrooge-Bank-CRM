@@ -11,7 +11,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { auditChanges, writeAudit } = require("@crm/shared");
 const { runExtraction } = require("../../src/extraction");
-const { detectDocumentText } = require("../../src/textract");
+const { detectDocumentText, analyzeId } = require("../../src/textract");
+const { responseOf, savedTestId } = require("./helpers");
 
 const IMAGES = path.join(__dirname, "..", "..", "fixtures", "images");
 const JOB_ID = "0a7c2f10-5d3e-4b8a-9c61-2e4f7a9b1c3d";
@@ -83,6 +84,7 @@ function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front
             return fs.readFileSync(path.join(IMAGES, back));
         },
         detectDocumentText: textract ?? ((b) => detectDocumentText(b, { mode: "fixture" })),
+        analyzeId: (b) => analyzeId(b, { mode: "fixture" }),
         settings: { confidenceThreshold: threshold },
     };
     return { db, deps, key };
@@ -127,8 +129,14 @@ test("NRIC: Open -> ExtractionPending -> ExtractionReady, with the draft and aud
     }
 });
 
+const LOW_PASSPORT = responseOf([
+    ["P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<", 82.55],
+    ["L898902C36UTO7408122F1204159ZE184226B<<<<<10", 91],
+]);
+
 test("Passport: below the threshold ends in ManualReview with the draft kept", async () => {
-    const w = world({ docType: "Passport", image: "passport-specimen.png" });
+    const w = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    w.deps.analyzeId = async () => ({});
     const result = await run(w);
 
     assert.equal(result.outcome, "ManualReview");
@@ -139,6 +147,34 @@ test("Passport: below the threshold ends in ManualReview with the draft kept", a
         extractionEntries(w.db).map(({ extractedAt, ...rest }) => rest),
         [{ uploadedBy: AGENT, confidenceScore: 82.55, status: "ManualReview" }],
     );
+});
+
+test("Passport: above the threshold needs no second read", async () => {
+    let calls = 0;
+    const w = world({ docType: "Passport", image: "passport-specimen.png" });
+    w.deps.analyzeId = async () => { calls += 1; return {}; };
+
+    assert.equal((await run(w)).outcome, "ExtractionReady");
+    assert.equal(calls, 0);
+});
+
+test("Passport: a skipped MRZ is read by AnalyzeID and reaches ExtractionReady", async () => {
+    const { detect, analyzeId } = savedTestId("passport/passport-16.png");
+    const w = world({ docType: "Passport", textract: async () => detect });
+    w.deps.analyzeId = async () => analyzeId;
+
+    assert.equal((await run(w)).outcome, "ExtractionReady");
+    assert.equal(w.db.job.extracted_fields.passportNumber.value, "A7339031L");
+    assert.ok(w.db.job.overall_confidence >= 90);
+});
+
+test("Passport: if the second read fails, the first read stands in ManualReview", async () => {
+    const w = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    w.deps.analyzeId = async () => { throw awsError("AccessDeniedException"); };
+
+    assert.equal((await run(w)).outcome, "ManualReview");
+    assert.equal(w.db.job.overall_confidence, 82.55);
+    assert.equal(w.db.job.extraction_error, null);
 });
 
 test("the threshold comes from settings (EXTRACTION_CONFIDENCE_THRESHOLD)", async () => {

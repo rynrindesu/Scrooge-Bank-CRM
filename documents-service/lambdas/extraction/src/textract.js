@@ -1,8 +1,8 @@
 "use strict";
 /**
- * Textract DetectDocumentText, in one of two modes (TEXTRACT_MODE):
+ * Textract DetectDocumentText and AnalyzeID, in one of two modes (TEXTRACT_MODE):
  *  - live:    calls Amazon Textract with the image bytes (used in AWS).
- *  - fixture: returns a saved response from fixtures/textract/<sha256 of the image>.json,
+ *  - fixture: returns a saved response from fixtures/textract/<sha256 of the image><suffix>.json,
  *             so tests and local runs work offline and cost nothing. Save new ones with
  *             scripts/capture-textract-fixture.js.
  *
@@ -15,6 +15,7 @@ const { getConfig } = require("@crm/shared/config");
 const { getSettings } = require("./settings");
 
 const FIXTURE_DIR = path.join(__dirname, "..", "fixtures", "textract");
+const ANALYZE_ID_SUFFIX = ".analyze-id";
 
 let client;
 
@@ -30,8 +31,8 @@ function imageFingerprint(bytes) {
     return createHash("sha256").update(bytes).digest("hex");
 }
 
-function fixturePath(bytes, dir = FIXTURE_DIR) {
-    return path.join(dir, `${imageFingerprint(bytes)}.json`);
+function fixturePath(bytes, dir = FIXTURE_DIR, suffix = "") {
+    return path.join(dir, `${imageFingerprint(bytes)}${suffix}.json`);
 }
 
 async function callTextract(bytes) {
@@ -42,8 +43,14 @@ async function callTextract(bytes) {
     return response;
 }
 
-async function readFixture(bytes, dir = FIXTURE_DIR) {
-    const file = fixturePath(bytes, dir);
+async function callAnalyzeId(bytes) {
+    const { AnalyzeIDCommand } = require("@aws-sdk/client-textract");
+    const { $metadata, ...response } = await getClient().send(new AnalyzeIDCommand({ DocumentPages: [{ Bytes: bytes }] }));
+    return response;
+}
+
+async function readFixture(bytes, dir = FIXTURE_DIR, suffix = "") {
+    const file = fixturePath(bytes, dir, suffix);
     try {
         return JSON.parse(await fs.readFile(file, "utf8"));
     } catch (err) {
@@ -64,4 +71,13 @@ async function detectDocumentText(bytes, { mode, fixtureDir } = {}) {
     return callTextract(bytes);
 }
 
-module.exports = { detectDocumentText, fixturePath, imageFingerprint, FIXTURE_DIR };
+/** Returns the AnalyzeID response ({ IdentityDocuments, ... }) for the image. */
+async function analyzeId(bytes, { mode, fixtureDir } = {}) {
+    const settings = getSettings();
+    if ((mode || settings.textractMode) === "fixture") {
+        return readFixture(bytes, fixtureDir || settings.textractFixtureDir, ANALYZE_ID_SUFFIX);
+    }
+    return callAnalyzeId(bytes);
+}
+
+module.exports = { detectDocumentText, analyzeId, ANALYZE_ID_SUFFIX, fixturePath, imageFingerprint, FIXTURE_DIR };
