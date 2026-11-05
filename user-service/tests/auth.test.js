@@ -31,7 +31,7 @@ test('failed code exchange has an audit event without OAuth secrets',async()=>{
   assert.equal(JSON.stringify(audits).includes('private-code'),false);
 });
 
-function sessionFixture({mfaList, factors=[], factorError, getError, status='Active', claims={}, syncPending=false, profile={}}={}) {
+function sessionFixture({mfaList, factors=[], factorError, getError, status='Active', claims={}, syncPending=false, profile={}, mfaExemptSubjects}={}) {
   const audits=[],updates=[],factorTokens=[];
   const user={user_id:'user-1',role:'Admin',is_root_admin:true,status,tokens_valid_after:0,mfa_enabled:false,...profile};
   const db={writeAudit:async(tx,e)=>audits.push(e),withTransaction:async f=>f(db),query:async(sql,args)=>{
@@ -46,7 +46,7 @@ function sessionFixture({mfaList, factors=[], factorError, getError, status='Act
     get:async()=>{if(getError)throw getError;return{UserMFASettingList:mfaList}},
     authFactors:async token=>{factorTokens.push(token);if(factorError)throw factorError;return{ConfiguredUserAuthFactors:factors}},
   };
-  return{auth:createAuth(db,identity,{},config),audits,updates,factorTokens,user};
+  return{auth:createAuth(db,identity,{},{...config,mfaExemptSubjects}),audits,updates,factorTokens,user};
 }
 const exchangeInput={code:'private-code',codeVerifier:'v'.repeat(43)};
 test('first complete login activates pending Root Admin, Admin and Agent accounts exactly once',async()=>{
@@ -70,6 +70,18 @@ test('refresh cannot activate a pending registration even with configured MFA',a
   assert.equal(f.user.status,'PendingRegistration');
   assert.equal(f.updates.length,0);
   assert.equal(f.audits.length,0);
+});
+test('an allowlisted pending account can activate and refresh with MFA still disabled',async()=>{
+  const f=sessionFixture({status:'PendingRegistration',mfaExemptSubjects:new Set(['user-1']),
+    profile:{role:'Agent',is_root_admin:false},claims:{'cognito:groups':['Agent']}});
+  await assert.rejects(f.auth.refresh({refreshToken:'refresh-secret'}),{code:'UNAUTHENTICATED'});
+  const result=await f.auth.exchange(exchangeInput);
+  assert.equal(result.user.status,'Active');
+  assert.equal(result.user.mfaEnabled,false);
+  assert.equal((await f.auth.refresh({refreshToken:'refresh-secret'})).user.mfaEnabled,false);
+  assert.deepEqual(f.updates,[['user-1',false]]);
+  assert.deepEqual(f.audits.map(a=>a.attributeName || a.afterValue.event),['status','LOGIN']);
+  assert.deepEqual(f.factorTokens,['access-secret','access-secret','access-secret']);
 });
 test('incomplete or unauthorized login leaves registration pending without a success audit',async()=>{
   for (const options of [
@@ -111,6 +123,13 @@ test('tokens without configured TOTP do not grant a session',async()=>{
     assert.equal(f.updates.length,0);
     assert.equal(f.audits[0].afterValue.result,'Failure');
   }
+});
+test('an exemption for a different subject cannot activate an unenrolled pending account',async()=>{
+  const f=sessionFixture({status:'PendingRegistration',mfaExemptSubjects:new Set(['different-user'])});
+  await assert.rejects(f.auth.exchange(exchangeInput),{code:'UNAUTHENTICATED',message:'MFA setup is required'});
+  assert.equal(f.user.status,'PendingRegistration');
+  assert.deepEqual(f.updates,[]);
+  assert.deepEqual(f.audits.map(a=>a.afterValue.result),['Failure']);
 });
 test('factor lookup failure cannot bypass MFA',async()=>{
   const f=sessionFixture({factorError:new Error('unavailable')});

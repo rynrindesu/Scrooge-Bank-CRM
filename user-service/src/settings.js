@@ -26,6 +26,7 @@ function settings() {
   return { region: c.region, poolId: requireEnv('COGNITO_USER_POOL_ID'), clientId,
     domain: domain.origin, callback, logout, port: c.port, host: process.env.HOST || '0.0.0.0',
     trustedProxyCidrs: (process.env.TRUST_PROXY_CIDRS || '').split(',').map(x => x.trim()).filter(Boolean),
+    mfaExemptSubjects: new Set((process.env.MFA_EXEMPT_SUBJECTS || '').split(',').map(x => x.trim()).filter(Boolean)),
     identityQueueUrl: process.env.IDENTITY_JOB_QUEUE_URL || '',
     maintenanceQueueUrl: process.env.MAINTENANCE_QUEUE_URL || '',
     auditQueueUrl: process.env.AUTH_AUDIT_QUEUE_URL || '',
