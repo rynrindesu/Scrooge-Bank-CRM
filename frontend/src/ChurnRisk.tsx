@@ -14,7 +14,7 @@ import { Button, Badge, Modal, Field, Input, Select, Textarea, Checkbox } from '
 import * as interactionApi from './api/interactions.js'
 import * as scoringApi from './api/scoring.js'
 import * as clientApi from './api/clients.js'
-import { listUsers } from './api/users.js'
+import { listAllAgents } from './api/users.js'
 import { needsFollowUpTask } from './interaction-rules.js'
 import {
   riskTone, riskLabel, scoreText, basedOnText, formatSgt, noReasoningText, matchedFrom, matchedLabel,
@@ -353,8 +353,8 @@ export function useAgentNames(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
     let cancelled = false
-    listUsers('role=Agent&pageSize=100')
-      .then((result: any) => { if (!cancelled) setNames(new Map((result.items ?? []).map((u: any) => [u.userId, `${u.firstName} ${u.lastName}`.trim()]))) })
+    listAllAgents()
+      .then((items: any[]) => { if (!cancelled) setNames(new Map(items.map((u: any) => [u.userId, `${u.firstName} ${u.lastName}`.trim()]))) })
       .catch(() => {})
     return () => { cancelled = true }
   }, [enabled])

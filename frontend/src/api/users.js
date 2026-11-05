@@ -304,6 +304,16 @@ export const me = () => readUserResource('/api/users/me');
 export const updateMe = input => request('/api/users/me', 'PUT', input);
 export const listAudit = (query = '') => request(`/api/users/audit-logs${query ? `?${query}` : ''}`);
 export const listUsers = (query = '') => readUserResource(`/api/users${query ? `?${query}` : ''}`);
+/** Every Agent, across all pages (the API returns at most 100 per page). `status` is optional. */
+export async function listAllAgents(status = '') {
+    const agents = [];
+    for (let page = 1; ; page += 1) {
+        const query = new URLSearchParams({ role: 'Agent', ...(status && { status }), page: String(page), pageSize: '100' });
+        const { items = [], totalItems = 0 } = await listUsers(query.toString());
+        agents.push(...items);
+        if (items.length === 0 || agents.length >= totalItems) return agents;
+    }
+}
 export const createUser = (input, key) => request('/api/users', 'POST', input, { 'Idempotency-Key': key }); // reuse key for retries of the same form submission
 export const operation = (jobId) => request(`/api/users/operations/${encodeURIComponent(jobId)}`);
 export const updateUser = (id, input) => request(`/api/users/${encodeURIComponent(id)}`, 'PUT', input);
@@ -320,12 +330,12 @@ export async function changePassword(currentPassword, newPassword) {
 /**
  * Keep the existing UI's role/status literals when imported from its TypeScript store.
  * @returns {{id: string, username: string, name: string, email: string,
- * role: 'root_admin' | 'admin' | 'agent', status: 'active' | 'disabled',
+ * role: 'root_admin' | 'admin' | 'agent', status: 'active' | 'disabled' | 'pending_setup',
  * mfaEnabled: boolean, createdAt: string}}
  */
 export function toExistingUi(user) {
     return { id: user.userId, username: user.email, name: `${user.firstName} ${user.lastName}`, email: user.email,
         role: user.isRootAdmin ? 'root_admin' : user.role === 'Admin' ? 'admin' : 'agent',
-        status: user.status === 'Active' ? 'active' : 'disabled',
+        status: user.status === 'Active' ? 'active' : user.status === 'PendingRegistration' ? 'pending_setup' : 'disabled',
         mfaEnabled: user.mfaEnabled, createdAt: user.createdAt };
 }

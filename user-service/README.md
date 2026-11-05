@@ -173,7 +173,7 @@ Leave `WORKER_ENABLED=true`. It runs recoverable identity jobs and the event/mai
 | `PUT /api/users/me/password` | Signed-in user; `{currentPassword, newPassword}` | Change password; sign in again |
 | `POST /api/users` | Root/Admin; `{firstName,lastName,email,role}` and `Idempotency-Key` | 201 user or 202 pending operation |
 | `GET /api/users/operations/{jobId}` | The Admin who submitted it | Status and completed user |
-| `GET /api/users?page=1&pageSize=20&role=Agent&status=Active` | Root/Admin | Scoped, paginated list |
+| `GET /api/users?page=1&pageSize=20&role=Agent&status=Active&search=tan` | Root/Admin | Scoped, paginated list. `search` is optional (up to 100 characters) and matches part of the name or email, ignoring case |
 | `GET /api/users/{userId}` | Self/authorized manager | User profile |
 | Same GET with internal service token | Allowed client + `crm/internal` scope | Minimal status/revocation fields only |
 | `PUT /api/users/{userId}` | Self/authorized manager; name fields only | Updated profile and per-field audit |

@@ -15,7 +15,7 @@ import { ingestionRun } from './api/ingestion-run.js'
 import { AdminTransactionsPage } from './AdminTransactionsPage'
 import { EditClientForm } from './EditClientForm'
 import { ReasonDialog } from './ReasonDialog'
-import { canManageClient, canReactivateClient, canViewAllClients } from './client-actions.js'
+import { canManageClient, canReactivateClient, canViewAllClients, matchingAgents } from './client-actions.js'
 import * as userApi from './api/users.js'
 import { AutomatedOnboarding, OnboardingJobsSection } from './AutomatedOnboarding'
 import { discardOnboardingJob } from './api/onboarding.js'
@@ -130,9 +130,9 @@ export function AssignedClients({ agent, api = clientApi, snapshotApi, initialCl
   useEffect(() => {
     if (!allClients) return
     let cancelled = false
-    userApi.listUsers(new URLSearchParams({ role: 'Agent', status: 'Active', pageSize: '100' }).toString())
-      .then((result: { items: { userId: string; firstName: string; lastName: string }[] }) => {
-        if (!cancelled) setAgentOptions(result.items.map(u => ({ value: u.userId, label: `${u.firstName} ${u.lastName}` })))
+    userApi.listAllAgents()
+      .then((items: { userId: string; firstName: string; lastName: string }[]) => {
+        if (!cancelled) setAgentOptions(items.map(u => ({ value: u.userId, label: `${u.firstName} ${u.lastName}` })))
       })
       .catch(() => {})
     return () => { cancelled = true }
@@ -246,7 +246,7 @@ function ClientList({ api, admin, status, onStatus, agentFilter, onAgentFilter, 
           {!admin && <FilterCombobox label="Client" width="w-64" placeholder="All clients" value={selectedClientId || 'all'} onChange={v => setSelectedClientId(v === 'all' ? '' : v)} options={clients.map(c => ({ value: c.clientId, label: c.fullName }))} />}
           {/* The admin search box stays enabled while results load, so typing keeps focus. */}
           {admin && <div className="w-full max-w-md"><Field label="Search all clients"><Input placeholder="name / id / email…" value={query} maxLength={100} onChange={event => setQuery(event.target.value)} /></Field></div>}
-          {admin && <div className="w-64"><AgentCombobox value={agentFilter} onChange={onAgentFilter} /></div>}
+          {admin && <AgentCombobox value={agentFilter} onChange={onAgentFilter} />}
           {admin && <div className="w-44"><Field label="Status"><Select name="status" value={status} disabled={loading} onChange={event => onStatus(event.target.value as StatusFilter)}>
             <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
           </Select></Field></div>}
@@ -286,10 +286,12 @@ function ClientList({ api, admin, status, onStatus, agentFilter, onAgentFilter, 
 type AgentChoice = { userId: string; firstName: string; lastName: string; status: string }
 
 // Admin filter: type to narrow the agent list by name, pick one to filter by their UUID.
-// The list loads on first open and includes disabled agents, who may still have clients.
+// The list loads on first open and includes every status, because any agent may still have
+// clients. Agent status only narrows this list; the clients shown follow the agent picked.
 function AgentCombobox({ value, onChange }: { value: AgentFilter; onChange: (agent: AgentFilter) => void }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
+  const [agentStatus, setAgentStatus] = useState('')
   const [agents, setAgents] = useState<AgentChoice[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [active, setActive] = useState(0)
@@ -300,13 +302,12 @@ function AgentCombobox({ value, onChange }: { value: AgentFilter; onChange: (age
     if (requested.current) return
     requested.current = true
     setLoadError(false)
-    userApi.listUsers(new URLSearchParams({ role: 'Agent', pageSize: '100' }).toString())
-      .then((result: { items: AgentChoice[] }) => setAgents(result.items))
+    userApi.listAllAgents()
+      .then((items: AgentChoice[]) => setAgents(items))
       .catch(() => { requested.current = false; setLoadError(true) })
   }
   const name = (agent: AgentChoice) => `${agent.firstName} ${agent.lastName}`
-  const needle = typed.trim().toLowerCase()
-  const matches = (agents ?? []).filter(agent => name(agent).toLowerCase().includes(needle))
+  const matches: AgentChoice[] = matchingAgents(agents ?? [], typed, agentStatus)
   function choose(agent: AgentChoice) {
     onChange({ userId: agent.userId, name: name(agent) })
     setText(''); setOpen(false)
@@ -318,7 +319,7 @@ function AgentCombobox({ value, onChange }: { value: AgentFilter; onChange: (age
     else if (event.key === 'Escape') { setOpen(false); setText('') }
   }
 
-  return <div className="relative">
+  return <><div className="relative w-64">
     <Field label="Assigned agent">
       <div className="flex">
         <Input role="combobox" aria-expanded={open} aria-controls="agent-filter-options" aria-autocomplete="list"
@@ -337,10 +338,13 @@ function AgentCombobox({ value, onChange }: { value: AgentFilter; onChange: (age
         : matches.map((agent, index) => <li key={agent.userId} role="option" aria-selected={agent.userId === value?.userId}
           className={`px-3 py-2 cursor-pointer ${index === active ? 'bg-panel-2 text-fg' : 'text-fg-dim'}`}
           onMouseEnter={() => setActive(index)} onMouseDown={event => { event.preventDefault(); choose(agent) }}>
-          {name(agent)}{agent.status === 'Disabled' && <span className="ml-2 font-mono text-[10px] text-fg-faint">Disabled</span>}
+          {name(agent)}{agent.status !== 'Active' && <span className="ml-2 font-mono text-[10px] text-fg-faint">{agent.status === 'PendingRegistration' ? 'Pending registration' : agent.status}</span>}
         </li>)}
     </ul>}
   </div>
+  <div className="w-44"><Field label="Agent status"><Select name="agentStatus" value={agentStatus} onChange={event => { setAgentStatus(event.target.value); setActive(0) }}>
+    <option value="">All</option><option value="PendingRegistration">Pending registration</option><option value="Active">Active</option><option value="Disabled">Disabled</option>
+  </Select></Field></div></>
 }
 
 function Placeholder({ title }: { title: string }) {
@@ -1051,10 +1055,10 @@ function Profile({ clientId, agent, api, snapshotApi, onBack, onRetry, backLabel
   useEffect(() => {
     if (isAgent || !client) return
     let cancelled = false
-    userApi.listUsers(new URLSearchParams({ role: 'Agent', status: 'Active', pageSize: '100' }).toString())
-      .then((result: { items: { userId: string; firstName: string; lastName: string }[] }) => {
+    userApi.listAllAgents()
+      .then((items: { userId: string; firstName: string; lastName: string }[]) => {
         if (cancelled) return
-        const found = result.items.find(u => u.userId === client.assignedAgentId)
+        const found = items.find(u => u.userId === client.assignedAgentId)
         if (found) setAssignedAgentName(`${found.firstName} ${found.lastName}`)
       })
       .catch(() => {})
@@ -1126,8 +1130,8 @@ function ReactivateDialog({ client, api, users = userApi, onDone, onClose }: { c
   const [choice, setChoice] = useState('')
   useEffect(() => {
     let cancelled = false
-    users.listUsers(new URLSearchParams({ role: 'Agent', status: 'Active', pageSize: '100' }).toString())
-      .then((result: { items: ReactivateAgent[] }) => { if (!cancelled) setAgents(result.items) })
+    users.listAllAgents('Active')
+      .then((items: ReactivateAgent[]) => { if (!cancelled) setAgents(items) })
       .catch(() => { if (!cancelled) setAgentsError(true) })
     return () => { cancelled = true }
   }, [users])

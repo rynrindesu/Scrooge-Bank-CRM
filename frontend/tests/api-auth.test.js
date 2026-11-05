@@ -28,6 +28,12 @@ function callbackState(overrides = {}) {
     storage.set('crm.oauth', JSON.stringify({ state: 'expected-state', verifier: 'test-verifier', createdAt: Date.now(), ...overrides }));
 }
 
+test('pending registration remains distinct from disabled in the UI store', () => {
+    assert.equal(api.toExistingUi({ ...user, status: 'PendingRegistration' }).status, 'pending_setup');
+    assert.equal(api.toExistingUi(user).status, 'active');
+    assert.equal(api.toExistingUi({ ...user, status: 'Disabled' }).status, 'disabled');
+});
+
 test('login creates a matching PKCE challenge and redirects to the server-provided URL', async () => {
     response = { authorizationUrl: 'https://login.example.com/oauth2/authorize' };
     await api.login();
@@ -139,6 +145,47 @@ test('Agent management uses the same authenticated API with the Agent role', asy
     assert.deepEqual(calls[2].body, input);
     assert.equal(calls[2].headers['Idempotency-Key'], 'agent-invitation-key');
     assert.equal(calls[2].headers.Authorization, 'Bearer access-test');
+});
+
+test('listAllAgents reads every page, keeps the status filter and fails if any page fails', async () => {
+    const everyone = Array.from({ length: 250 }, (_, index) => ({ userId: `agent-${index}` }));
+    const serve = (url) => {
+        const page = Number(new URL(url, 'https://crm.test').searchParams.get('page'));
+        return { items: everyone.slice((page - 1) * 100, page * 100), page, pageSize: 100, totalItems: everyone.length };
+    };
+    globalThis.fetch = async (url, options) => {
+        calls.push({ url, ...options });
+        return { ok: true, json: async () => serve(url) };
+    };
+    assert.deepEqual(await api.listAllAgents(), everyone);
+    assert.deepEqual(calls.map(call => new URL(call.url, 'https://crm.test').searchParams.get('page')), ['1', '2', '3']);
+    assert.ok(calls.every(call => /role=Agent/.test(call.url) && /pageSize=100/.test(call.url) && !/status=/.test(call.url)));
+
+    calls.length = 0;
+    await api.listAllAgents('Active');
+    assert.ok(calls.every(call => /status=Active/.test(call.url)));
+
+    // An exact multiple of the page size must not request an extra page.
+    calls.length = 0;
+    everyone.length = 100;
+    assert.equal((await api.listAllAgents()).length, 100);
+    assert.equal(calls.length, 1);
+
+    // A list that shrinks mid-read stops at the empty page rather than looping.
+    calls.length = 0;
+    globalThis.fetch = async (url, options) => {
+        calls.push({ url, ...options });
+        return { ok: true, json: async () => ({ items: [], totalItems: 500 }) };
+    };
+    assert.deepEqual(await api.listAllAgents(), []);
+    assert.equal(calls.length, 1);
+
+    // A partial list would look complete, so a failed later page rejects the whole read.
+    globalThis.fetch = async (url) => {
+        if (/page=2/.test(url)) return { ok: false, status: 500, json: async () => ({ error: { code: 'INTERNAL_ERROR' } }) };
+        return { ok: true, json: async () => ({ items: [{ userId: 'first' }], totalItems: 2 }) };
+    };
+    await assert.rejects(api.listAllAgents());
 });
 
 test('audit requests use the shared endpoint, real session, filters and page-number metadata', async () => {

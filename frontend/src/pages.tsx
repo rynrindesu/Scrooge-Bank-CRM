@@ -92,7 +92,7 @@ export function Dashboard({ go, onReviewJob }: { go: (v: string) => void; onRevi
     return () => ctrl.abort()
   }, [isAgent, currentUser?.id])
 
-  // Live user counts — user-service returns role as 'Admin'/'Agent', status as 'Active'/'Disabled'
+  // Live user counts — user-service returns role as 'Admin'/'Agent', status as 'PendingRegistration'/'Active'/'Disabled'
   const [userCounts, setUserCounts] = useState<{ agents: number; activeAgents: number; admins?: number; activeAdmins?: number } | null>(null)
   useEffect(() => {
     if (isAgent || !currentUser) return
