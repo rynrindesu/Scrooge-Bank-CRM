@@ -162,7 +162,7 @@ function AuditActor({ entry }) {
             {role && <Badge tone="cyan">{role}</Badge>}
         </span>
         <span className="block font-mono text-[10px] text-fg-dim break-all">
-            {name === 'System' ? 'Actor ID' : 'User ID'}: {entry.agentId}
+            {name === 'System' || entry.agentId === 'unknown:cognito' ? 'Actor ID' : 'User ID'}: {entry.agentId}
         </span>
     </span>;
 }

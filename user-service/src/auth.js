@@ -46,9 +46,18 @@ function createAuth(db,identity,users,config) {
     return db.withTransaction(async tx => {
       const user = (await tx.query('SELECT * FROM "user" WHERE user_id=$1 FOR UPDATE',[claims.sub])).rows[0];
       const pending = (await tx.query("SELECT 1 FROM identity_job WHERE user_id=$1 AND kind IN ('DISABLE','SIGN_OUT') AND state='Pending' LIMIT 1",[claims.sub])).rowCount > 0;
-      if (pending || !accessAllowed(user,claims)) throw new AppError('UNAUTHENTICATED','Account unavailable or session revoked');
+      // Only a completed authorization-code login can finish registration.
+      // Apply every normal role/revocation check before changing the locked row.
+      const registering = isLogin && user?.status === 'PendingRegistration';
+      if (pending || !accessAllowed(registering ? {...user,status:'Active'} : user,claims))
+        throw new AppError('UNAUTHENTICATED','Account unavailable or session revoked');
       if (!mfa) throw new AppError('UNAUTHENTICATED','MFA setup is required');
-      if (!user.mfa_enabled) await tx.query('UPDATE "user" SET mfa_enabled=true WHERE user_id=$1',[claims.sub]);
+      if (registering) {
+        await tx.query('UPDATE "user" SET status=\'Active\',mfa_enabled=true WHERE user_id=$1',[claims.sub]);
+        await db.writeAudit(tx,{crudAction:'Update',entityId:claims.sub,agentId:claims.sub,
+          attributeName:'status',beforeValue:'PendingRegistration',afterValue:'Active'});
+        user.status = 'Active';
+      } else if (!user.mfa_enabled) await tx.query('UPDATE "user" SET mfa_enabled=true WHERE user_id=$1',[claims.sub]);
       user.mfa_enabled = true;
       if (isLogin) await event(claims.sub,'LOGIN','Success',tx);
       return { accessToken:tokens.access_token,refreshToken:tokens.refresh_token,

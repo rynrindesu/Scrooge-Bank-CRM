@@ -3,6 +3,13 @@
 
 export const REASON_MAX = 500;
 
+/** Agents whose name contains `search` and whose status matches `status` ('' means any). */
+export function matchingAgents(agents, search, status) {
+    const needle = search.trim().toLowerCase();
+    return agents.filter(agent => (!status || agent.status === status)
+        && `${agent.firstName} ${agent.lastName}`.toLowerCase().includes(needle));
+}
+
 /** The All clients view (every agent, any status) is for Admins and Root Admin. */
 export function canViewAllClients(user) {
     return user?.role === 'admin' || user?.role === 'root_admin';

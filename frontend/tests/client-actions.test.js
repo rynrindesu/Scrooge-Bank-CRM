@@ -1,8 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { REASON_MAX, canCloseAccount, canManageClient, canReactivateClient, canViewAllClients, reasonFailure, reasonReady } from '../src/client-actions.js';
+import { REASON_MAX, canCloseAccount, canManageClient, canReactivateClient, canViewAllClients, matchingAgents, reasonFailure, reasonReady } from '../src/client-actions.js';
 
 const agent = { id: 'a', role: 'agent' };
+
+test('the agent filter lists every status unless narrowed by status or name', () => {
+    const pending = { firstName: 'Pia', lastName: 'Tan', status: 'PendingRegistration' };
+    const active = { firstName: 'Alex', lastName: 'Tan', status: 'Active' };
+    const disabled = { firstName: 'Dana', lastName: 'Lim', status: 'Disabled' };
+    const agents = [pending, active, disabled];
+    assert.deepEqual(matchingAgents(agents, '', ''), agents);
+    assert.deepEqual(matchingAgents(agents, '', 'PendingRegistration'), [pending]);
+    assert.deepEqual(matchingAgents(agents, '', 'Disabled'), [disabled]);
+    assert.deepEqual(matchingAgents(agents, ' TAN ', ''), [pending, active]);
+    assert.deepEqual(matchingAgents(agents, 'tan', 'Active'), [active]);
+    assert.deepEqual(matchingAgents(agents, 'lim', 'Active'), []);
+});
 
 test('Edit and Deactivate are shown only to Agents on Active clients', () => {
     assert.equal(canManageClient(agent, { status: 'Active' }), true);

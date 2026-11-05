@@ -98,6 +98,9 @@ credentials and verified TLS. No local test records were imported.
 - Verification found exactly one Aurora user and matching identity IDs.
 
 Password replacement and TOTP enrollment still require the account holder.
+
+This records the original bootstrap. Since migration 004, a newly bootstrapped Root
+Admin starts as `PendingRegistration` and becomes `Active` at the first complete login.
 Inbox delivery and interactive login have not been verified. The Cognito browser
 client still allows only `http://localhost:5173/auth/callback` and logout to
 `http://localhost:5173/`. The CRM backend must point to Aurora for this new profile

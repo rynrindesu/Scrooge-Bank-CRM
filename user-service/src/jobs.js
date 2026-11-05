@@ -23,8 +23,8 @@ function createJobs(db,identity) {
           }
           const username = `crm-${job.job_id}`;
           const userId = await identity.provision(username,p);
-          const created = (await tx.query(`INSERT INTO "user"(user_id,cognito_username,first_name,last_name,email,role,is_root_admin,created_by)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+          const created = (await tx.query(`INSERT INTO "user"(user_id,cognito_username,first_name,last_name,email,role,is_root_admin,created_by,status)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,'PendingRegistration') RETURNING *`,
             [userId,username,p.firstName,p.lastName,p.email,p.role,!!p.isRootAdmin,job.actor_id])).rows[0];
           await db.writeAudit(tx,{crudAction:'Create',entityId:userId,agentId:job.actor_id || 'system:bootstrap',afterValue:publicUser(created)});
           await tx.query('UPDATE identity_job SET user_id=$2 WHERE job_id=$1',[id,userId]);
