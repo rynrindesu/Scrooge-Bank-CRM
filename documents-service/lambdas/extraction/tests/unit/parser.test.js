@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const {
     parseDocument,
     readIdDocument,
+    confirmGender,
+    EXPECTED_FIELDS,
     decideStatus,
     splitFullName,
     isValidNric,
@@ -437,6 +439,79 @@ for (const [name, missing] of [
     test(`Mock ${name}: still fails, with ${missing} missing`, () => {
         const result = readMockPassport(name);
         assert.equal(result.missing.length, missing);
+        assert.equal(result.overallConfidence, 0);
+    });
+}
+
+// ---------- NRIC gender second read ----------
+
+const NRIC_LINES = [
+    ["S1234567D", 99, 0.1, 0.3],
+    ["Name", 99, 0.2, 0.3],
+    ["TAN AH KOW", 99, 0.25, 0.3],
+    ["Date of birth", 99, 0.4, 0.3],
+    ["01-01-1990", 99, 0.45, 0.3],
+    ["Sex", 99, 0.4, 0.7],
+    ["M", 89.84, 0.45, 0.7],
+    ["Country/Place of birth", 99, 0.6, 0.3],
+    ["SINGAPORE", 99, 0.65, 0.3],
+];
+const answers = (...pairs) => ({ Blocks: pairs.map(([Text, Confidence]) => ({ BlockType: "QUERY_RESULT", Text, Confidence })) });
+const lowGenderNric = () => parseDocument("NRIC", responseOf(NRIC_LINES));
+const confirm = (query, parsed = lowGenderNric()) => confirmGender(parsed, query, EXPECTED_FIELDS.NRIC);
+
+test("NRIC gender: an agreeing query answer raises the field and the overall confidence", () => {
+    assert.equal(lowGenderNric().overallConfidence, 89.84);
+    const result = confirm(answers(["M", 100]));
+    assert.equal(result.fields.gender.value, "Male");
+    assert.equal(result.fields.gender.confidence, 100);
+    assert.equal(result.overallConfidence, 99);
+});
+
+test("NRIC gender: the overall confidence is still the lowest field", () => {
+    const lowName = NRIC_LINES.map((l) => (l[0] === "TAN AH KOW" ? ["TAN AH KOW", 87, l[2], l[3]] : l));
+    const result = confirm(answers(["M", 100]), parseDocument("NRIC", responseOf(lowName)));
+    assert.equal(result.overallConfidence, 87);
+});
+
+test("NRIC gender: a different answer changes nothing", () => {
+    const parsed = lowGenderNric();
+    assert.deepEqual(confirm(answers(["F", 100]), parsed), parsed);
+});
+
+test("NRIC gender: an unclear or conflicting answer changes nothing", () => {
+    const parsed = lowGenderNric();
+    assert.deepEqual(confirm(answers(["-", 100]), parsed), parsed);
+    assert.deepEqual(confirm(answers(["M", 100], ["F", 90]), parsed), parsed);
+    assert.deepEqual(confirm(answers(), parsed), parsed);
+    assert.deepEqual(confirm({}, parsed), parsed);
+});
+
+test("NRIC gender: a low-confidence answer never lowers or falsely raises the score", () => {
+    const result = confirm(answers(["M", 45]));
+    assert.equal(result.fields.gender.confidence, 89.84);
+    assert.equal(result.overallConfidence, 89.84);
+});
+
+for (const name of testIdsIn("ic")) {
+    test(`Mock ${name}: every field read, above the threshold`, () => {
+        const { detect, genderQuery } = savedTestId(name);
+        const first = parseDocument("NRIC", detect);
+        const result = genderQuery ? confirmGender(first, genderQuery, EXPECTED_FIELDS.NRIC) : first;
+        assert.deepEqual(result.missing, []);
+        assert.ok(result.overallConfidence >= 90, `overall ${result.overallConfidence}`);
+    });
+}
+
+for (const name of [
+    "fail/ic/ic-blurred.png",
+    "fail/ic/ic-cropped-bottom.png",
+    "fail/ic/ic-glare-over-number-and-name.png",
+    "fail/ic/ic-wrong-check-letter.png",
+]) {
+    test(`Mock ${name}: still fails`, () => {
+        const result = parseDocument("NRIC", savedTestId(name).detect);
+        assert.ok(result.missing.length > 0);
         assert.equal(result.overallConfidence, 0);
     });
 }

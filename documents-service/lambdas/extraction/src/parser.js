@@ -492,6 +492,22 @@ function readIdDocument(response) {
     return { mrzLines, lastName: part("LAST_NAME"), firstName: part("FIRST_NAME") };
 }
 
+/**
+ * Raises the gender's confidence when a direct question to Textract ("What is the sex?")
+ * gives the same value. A lone "M" scores low as a line whatever the image quality, but
+ * the answer's confidence still falls on bad images. A different or low answer changes nothing.
+ */
+function confirmGender(parsed, queryResponse, expected) {
+    const current = parsed.fields.gender;
+    const answers = ((queryResponse && queryResponse.Blocks) || []).filter((b) => b.BlockType === "QUERY_RESULT");
+    const agreeing = answers.filter((b) => GENDERS[String(b.Text).trim().toUpperCase()] === current.value);
+    if (!current.value || agreeing.length !== answers.length || answers.length === 0) return parsed;
+    const confidence = round2(Math.max(current.confidence, ...agreeing.map((b) => Number(b.Confidence) || 0)));
+    const fields = { ...parsed.fields, gender: { ...current, confidence } };
+    const overallConfidence = parsed.missing.length ? 0 : round2(Math.min(...expected.map((name) => fields[name].confidence)));
+    return { ...parsed, fields, overallConfidence };
+}
+
 /** ExtractionReady at or above the threshold, otherwise ManualReview (IDT-94). */
 function decideStatus(overallConfidence, threshold) {
     return overallConfidence >= threshold ? "ExtractionReady" : "ManualReview";
@@ -500,6 +516,7 @@ function decideStatus(overallConfidence, threshold) {
 module.exports = {
     parseDocument,
     readIdDocument,
+    confirmGender,
     parseNricBack,
     decideStatus,
     splitFullName,

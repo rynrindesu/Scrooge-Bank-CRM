@@ -21,7 +21,7 @@
 const { logger } = require("@crm/shared/logging");
 const { getSettings } = require("./settings");
 const { detectFileType, pdfPageCount } = require("./filetype");
-const { parseDocument, parseNricBack, decideStatus, readIdDocument } = require("./parser");
+const { parseDocument, parseNricBack, decideStatus, readIdDocument, confirmGender, EXPECTED_FIELDS } = require("./parser");
 
 const AGENT_ID = "system:extraction";
 const MAX_ATTEMPTS = 3; // must match the queue's maxReceiveCount in extraction.yaml
@@ -51,6 +51,7 @@ function defaultDeps() {
         getObjectBytes: (...args) => require("./s3").getObjectBytes(...args),
         detectDocumentText: (...args) => require("./textract").detectDocumentText(...args),
         analyzeId: (...args) => require("./textract").analyzeId(...args),
+        queryGender: (...args) => require("./textract").queryGender(...args),
         jobs: require("./jobs"),
         settings: getSettings(),
     };
@@ -88,16 +89,24 @@ async function readText(deps, bytes) {
 }
 
 /**
- * Parses the document. DetectDocumentText can skip MRZ lines, so a passport below the
- * threshold gets a second read with AnalyzeID. If that read fails, the first one stands
- * and the agent reviews the job as usual.
+ * Parses the document, with a second read when the first falls short. If that read
+ * fails, the first one stands and the agent reviews the job as usual.
+ * - DetectDocumentText can skip MRZ lines, so a passport below the threshold is read with AnalyzeID.
+ * - A lone "M" scores low as a line, so an NRIC whose gender is below the threshold, with
+ *   nothing missing, asks Textract for that field directly.
  */
 async function parseWithSecondRead(deps, job, bytes, response) {
     const parsed = parseDocument(job.doc_type, response);
-    if (job.doc_type !== "Passport" || parsed.overallConfidence >= deps.settings.confidenceThreshold) return parsed;
+    const threshold = deps.settings.confidenceThreshold;
     try {
-        const idDocument = readIdDocument(await deps.analyzeId(bytes));
-        return parseDocument(job.doc_type, response, { idDocument });
+        if (job.doc_type === "Passport" && parsed.overallConfidence < threshold) {
+            const idDocument = readIdDocument(await deps.analyzeId(bytes));
+            return parseDocument(job.doc_type, response, { idDocument });
+        }
+        if (job.doc_type === "NRIC" && parsed.missing.length === 0 && parsed.fields.gender.confidence < threshold) {
+            return confirmGender(parsed, await deps.queryGender(bytes), EXPECTED_FIELDS.NRIC);
+        }
+        return parsed;
     } catch (err) {
         logger.warn("Second read failed; keeping the first", { jobId: job.job_id, reason: err.name });
         return parsed;

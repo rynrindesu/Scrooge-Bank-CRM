@@ -1,6 +1,6 @@
 "use strict";
 /**
- * Textract DetectDocumentText and AnalyzeID, in one of two modes (TEXTRACT_MODE):
+ * Textract DetectDocumentText, AnalyzeID and a gender query, in one of two modes (TEXTRACT_MODE):
  *  - live:    calls Amazon Textract with the image bytes (used in AWS).
  *  - fixture: returns a saved response from fixtures/textract/<sha256 of the image><suffix>.json,
  *             so tests and local runs work offline and cost nothing. Save new ones with
@@ -16,6 +16,7 @@ const { getSettings } = require("./settings");
 
 const FIXTURE_DIR = path.join(__dirname, "..", "fixtures", "textract");
 const ANALYZE_ID_SUFFIX = ".analyze-id";
+const GENDER_QUERY_SUFFIX = ".gender-query";
 
 let client;
 
@@ -46,6 +47,18 @@ async function callTextract(bytes) {
 async function callAnalyzeId(bytes) {
     const { AnalyzeIDCommand } = require("@aws-sdk/client-textract");
     const { $metadata, ...response } = await getClient().send(new AnalyzeIDCommand({ DocumentPages: [{ Bytes: bytes }] }));
+    return response;
+}
+
+async function callGenderQuery(bytes) {
+    const { AnalyzeDocumentCommand } = require("@aws-sdk/client-textract");
+    const { $metadata, ...response } = await getClient().send(
+        new AnalyzeDocumentCommand({
+            Document: { Bytes: bytes },
+            FeatureTypes: ["QUERIES"],
+            QueriesConfig: { Queries: [{ Text: "What is the sex?", Alias: "GENDER" }] },
+        }),
+    );
     return response;
 }
 
@@ -80,4 +93,13 @@ async function analyzeId(bytes, { mode, fixtureDir } = {}) {
     return callAnalyzeId(bytes);
 }
 
-module.exports = { detectDocumentText, analyzeId, ANALYZE_ID_SUFFIX, fixturePath, imageFingerprint, FIXTURE_DIR };
+/** Returns the AnalyzeDocument response for "What is the sex?" on the image. */
+async function queryGender(bytes, { mode, fixtureDir } = {}) {
+    const settings = getSettings();
+    if ((mode || settings.textractMode) === "fixture") {
+        return readFixture(bytes, fixtureDir || settings.textractFixtureDir, GENDER_QUERY_SUFFIX);
+    }
+    return callGenderQuery(bytes);
+}
+
+module.exports = { detectDocumentText, analyzeId, queryGender, ANALYZE_ID_SUFFIX, GENDER_QUERY_SUFFIX, fixturePath, imageFingerprint, FIXTURE_DIR };

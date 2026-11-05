@@ -230,6 +230,7 @@ Resources:
                 Action:
                   - textract:DetectDocumentText
                   - textract:AnalyzeID
+                  - textract:AnalyzeDocument
                 Resource: '*' # Textract has no resource-level permissions for these actions
               - Sid: ReadOnboardingUploadsOnly
                 Effect: Allow

@@ -9,7 +9,8 @@ upload to s3://crm-client-documents-<acct>/onboarding/{jobId}/<file>
        2. download + check: JPEG / PNG / single-page PDF, max 5 MB
        3. Textract DetectDocumentText
        4. parse NRIC (labels) or passport (MRZ, confirmed against the printed page) into fields + confidence;
-          a passport below the threshold gets a second read with Textract AnalyzeID
+          a passport below the threshold gets a second read with Textract AnalyzeID, and an
+          NRIC whose gender is below it asks Textract for that field directly
        5. one transaction: draft + ExtractionReady (>= threshold) or ManualReview + audit
   unreadable file             -> ManualReview with extraction_error
   temporary error (throttling) -> SQS retries; on the 3rd attempt -> ManualReview
