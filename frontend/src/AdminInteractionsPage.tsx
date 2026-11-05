@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Panel, Button, Badge, Empty, Modal, KeyVal } from './ui'
 import { fmtTime } from './store'
 import { listAdminInteractions } from './api/interactions.js'
-import { listUsers } from './api/users.js'
+import { listAllAgents } from './api/users.js'
 import { getClient } from './api/clients.js'
 import { FilterCombobox } from './pages.js'
 
@@ -33,8 +33,8 @@ const loadError = (error: any) =>
 export function AdminInteractionsPage() {
   const [agents, setAgents] = useState<{ id: string; name: string }[]>([])
   useEffect(() => {
-    listUsers('role=Agent&pageSize=100')
-      .then((res: any) => setAgents((res.items ?? []).map((u: any) => ({ id: u.userId, name: `${u.firstName} ${u.lastName}` }))))
+    listAllAgents()
+      .then((items: any[]) => setAgents(items.map((u: any) => ({ id: u.userId, name: `${u.firstName} ${u.lastName}` }))))
       .catch(() => {})
   }, [])
 

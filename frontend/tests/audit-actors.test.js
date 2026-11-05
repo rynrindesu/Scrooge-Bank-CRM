@@ -13,8 +13,8 @@ test('actor labels show names separately from roles, with explicit system and un
     for (const agentId of ['system:ingestion', 'service:scoring', 'SYSTEM']) {
         assert.equal(actorLabel({ agentId, actor }), 'System');
     }
-    assert.equal(actorLabel({ agentId: 'unknown:cognito' }), 'Cognito');
-    assert.equal(actorLabel({ agentId: 'unknown:cognito', actor }), 'Cognito');
+    assert.equal(actorLabel({ agentId: 'unknown:cognito' }), 'Cognito (user not identified)');
+    assert.equal(actorLabel({ agentId: 'unknown:cognito', actor }), 'Cognito (user not identified)');
     for (const agentId of [id, 'unknown:aws-actor', 'unknown:auth', 'legacy-id', undefined]) {
         assert.equal(actorLabel({ agentId }), 'Unknown actor');
     }

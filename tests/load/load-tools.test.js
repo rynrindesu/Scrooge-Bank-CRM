@@ -45,6 +45,12 @@ test('every statement can be re-run without duplicating rows', () => {
   ]) assert.match(sql, /ON CONFLICT DO NOTHING/);
 });
 
+test('seeded users are Active, because get-tokens.js never runs the first-login activation', () => {
+  const sql = userSql({ userId: AGENT, username: 'loadtest-agent-1', email: 'loadtest-agent-1@example.invalid', role: 'Agent', number: 1 });
+  assert.match(sql, /role, status, mfa_enabled\)/);
+  assert.match(sql, /'Agent', 'Active', true\)/);
+});
+
 test('the JMeter write requests pass the real service validators', () => {
   const jmx = fs.readFileSync(path.join(__dirname, 'crm-load.jmx'), 'utf8');
   const unescape = (text) => text.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&amp;/g, '&');

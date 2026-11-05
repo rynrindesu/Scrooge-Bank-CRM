@@ -69,3 +69,32 @@ test('pending registration is a supported directory filter', async () => {
     assert.deepEqual(reads[1].args, ['PendingRegistration', 20, 0]);
     assert.equal(f.audits[0].afterValue.status, 'PendingRegistration');
 });
+
+test('directory search matches name or email in both the count and the page, and is audited', async () => {
+    const f = fixture();
+    await f.users.list(admin, { status: 'Active', search: '  Tan  ', page: '2', pageSize: '1' });
+    const reads = f.calls.filter(call => call.sql.startsWith('SELECT'));
+    for (const call of reads) {
+        assert.ok(call.sql.includes("first_name||' '||last_name ILIKE $2 OR email ILIKE $2"));
+        assert.ok(call.sql.includes("role='Agent'"), 'search stays inside the visibility scope');
+    }
+    assert.deepEqual(reads[0].args, ['Active', '%Tan%']);
+    assert.deepEqual(reads[1].args, ['Active', '%Tan%', 1, 1]);
+    assert.equal(f.audits[0].afterValue.search, 'Tan');
+});
+
+test('directory search treats wildcards as literal text, ignores blanks and rejects invalid values', async () => {
+    const f = fixture();
+    await f.users.list(admin, { search: '50%_a\\b' });
+    assert.deepEqual(f.calls.filter(call => call.sql.startsWith('SELECT'))[0].args, ['%50\\%\\_a\\\\b%']);
+
+    const blank = fixture();
+    await blank.users.list(admin, { search: '   ' });
+    const read = blank.calls.filter(call => call.sql.startsWith('SELECT'))[0];
+    assert.equal(read.sql.includes('ILIKE'), false);
+    assert.deepEqual(read.args, []);
+    assert.equal('search' in blank.audits[0].afterValue, false);
+
+    await assert.rejects(fixture().users.list(admin, { search: 'x'.repeat(101) }), { code: 'VALIDATION_FAILED' });
+    await assert.rejects(fixture().users.list(admin, { search: ['a', 'b'] }), { code: 'VALIDATION_FAILED' });
+});

@@ -34,6 +34,8 @@ function UserDirectory({ actor, actorId, role }) {
     const [total, setTotal] = useState(0);
     const [page, setPage] = useState(1);
     const [status, setStatus] = useState('');
+    const [searchText, setSearchText] = useState('');
+    const [search, setSearch] = useState('');
     const [reload, setReload] = useState(0);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
@@ -41,10 +43,15 @@ function UserDirectory({ actor, actorId, role }) {
     const [showCreate, setShowCreate] = useState(false);
     const [notice, setNotice] = useState('');
     const pageSize = 20;
+    // Wait for typing to stop, so one search sends one request.
+    useEffect(() => {
+        const timer = setTimeout(() => { setSearch(searchText.trim()); setPage(1); }, 300);
+        return () => clearTimeout(timer);
+    }, [searchText]);
     useEffect(() => {
         let cancelled = false;
         setLoading(true); setError(''); setItems([]);
-        const query = new URLSearchParams({ role, page: String(page), pageSize: String(pageSize), ...(status && { status }) });
+        const query = new URLSearchParams({ role, page: String(page), pageSize: String(pageSize), ...(status && { status }), ...(search && { search }) });
         api.listUsers(query.toString()).then(result => {
             if (cancelled) return;
             const lastPage = Math.max(1, Math.ceil(result.totalItems / pageSize));
@@ -53,11 +60,11 @@ function UserDirectory({ actor, actorId, role }) {
         }).catch(err => { if (!cancelled) setError(errorMessage(err)); })
             .finally(() => { if (!cancelled) setLoading(false); });
         return () => { cancelled = true; };
-    }, [page, status, reload, role]);
+    }, [page, status, search, reload, role]);
     const created = useCallback(user => {
         setShowCreate(false);
         setNotice(`${fullName(user)}'s ${role} account was created. Cognito accepted the invitation email request for ${user.email}; ask them to check their inbox and spam folder. The account stays pending registration until their first successful sign-in.`);
-        setStatus(''); setPage(1); setReload(value => value + 1);
+        setStatus(''); setSearchText(''); setSearch(''); setPage(1); setReload(value => value + 1);
     }, [role]);
     const changed = user => {
         setSelected(user);
@@ -70,9 +77,12 @@ function UserDirectory({ actor, actorId, role }) {
         {selected ? <UserDetails canEdit={canManageUser(actor, selected)} key={selected.userId} user={selected} onChange={changed} onBack={() => { setSelected(null); setReload(value => value + 1); }} /> :
             <Panel title={`${role}s`} right={canCreate && <Button size="sm" variant="primary" onClick={() => setShowCreate(true)}>+ New {role}</Button>}>
                 <div className="p-4 flex items-end justify-between gap-4">
+                    <div className="flex flex-wrap items-end gap-4">
+                    <div className="w-72"><Field label={`Search ${role}s`}><Input type="search" placeholder="name / email…" maxLength={100} value={searchText} onChange={event => setSearchText(event.target.value)} /></Field></div>
                     <Field label="Account Status"><Select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>
                         <option value="">All</option><option value="PendingRegistration">Pending registration</option><option value="Active">Active</option><option value="Disabled">Disabled</option>
                     </Select></Field>
+                    </div>
                     <Button size="sm" disabled={loading} onClick={() => setReload(value => value + 1)}>Refresh</Button>
                 </div>
                 {loading ? <p role="status" className="p-5 text-fg-dim">Loading {role}s…</p> : error ? <div className="p-4"><ErrorNotice message={error} /></div> : <>

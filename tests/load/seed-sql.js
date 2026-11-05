@@ -129,13 +129,16 @@ FROM generate_series(${first}, ${last}) AS n
 ON CONFLICT DO NOTHING`);
 }
 
-/** users.user row for one Cognito user. userId is the Cognito sub. */
+/**
+ * users.user row for one Cognito user. userId is the Cognito sub. Active is explicit because
+ * get-tokens.js signs in through Cognito directly, so the first-login activation never runs.
+ */
 function userSql({ userId, username, email, role, number }) {
   if (!UUID.test(userId)) throw new Error('userId must be a UUID');
   if (!/^[a-z0-9.@-]+$/.test(username) || !/^[a-z0-9.@-]+$/.test(email)) throw new Error('unexpected characters in user');
   if (!['Agent', 'Admin'].includes(role)) throw new Error('bad role');
-  return withAudit(userId, { entity: 'user', role }, `INSERT INTO "user" (user_id, cognito_username, first_name, last_name, email, role, mfa_enabled)
-VALUES ('${userId}', '${username}', 'Load Test', '${role} ${Number(number)}', '${email}', '${role}', true)
+  return withAudit(userId, { entity: 'user', role }, `INSERT INTO "user" (user_id, cognito_username, first_name, last_name, email, role, status, mfa_enabled)
+VALUES ('${userId}', '${username}', 'Load Test', '${role} ${Number(number)}', '${email}', '${role}', 'Active', true)
 ON CONFLICT DO NOTHING`);
 }
 
