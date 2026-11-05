@@ -15,7 +15,7 @@ test('the HTTPS listener sets the security headers and hides the Server header',
   assert.match(https, /strict_transport_security\.header_value, Value: max-age=31536000; includeSubDomains/);
   assert.match(https, /x_content_type_options\.header_value, Value: nosniff/);
   assert.match(https, /x_frame_options\.header_value, Value: DENY/);
-  assert.match(https, /content_security_policy\.header_value, Value: "default-src 'none'; frame-ancestors 'none'"/);
+  assert.match(https, /content_security_policy\.header_value, Value: "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"/);
 });
 
 test('the HTTP redirect listener hides the Server header too', () => {
