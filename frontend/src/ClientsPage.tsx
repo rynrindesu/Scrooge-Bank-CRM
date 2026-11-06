@@ -5,6 +5,7 @@ import * as clientApi from './api/clients.js'
 import { FilterCombobox } from './pages.js'
 import * as interactionApi from './api/interactions.js'
 import { formatMoney } from './money.js'
+import { goalCurrency } from './goal-rules.js'
 import { formatDateOnly } from './date-utils.js'
 import { needsFollowUpTask, sortOngoingTasks,taskDisplayTitle } from './interaction-rules.js'
 import { ComplaintLifecycleControls as SharedComplaintLifecycleControls, ComplaintStageFlow as SharedComplaintStageFlow, type ComplaintChange as SharedComplaintChange } from './ComplaintLifecycle'
@@ -358,7 +359,7 @@ type InteractionRecord = { interactionId: string; goalId: string | null; type: s
 type TaskRecord = { taskId: string; interactionId: string | null; interactionType: string | null; interactionOutcome: string | null; complaintStatus: string | null; dueDate: string; priority: string; status: string; source?: string; notes: string | null; createdAt: string; updatedAt: string }
 type OngoingTaskSort = 'nearest' | 'furthest'
 type OngoingTaskPriority = 'High' | 'Med' | 'Low'
-type AccountRecord = { accountId: string; type: string; status: string }
+type AccountRecord = { accountId: string; type: string; status: string; currency: string }
 type PageResult<T> = { items: T[] }
 type WorkspaceDetail = { kind: 'goal' | 'interaction' | 'task'; id: string }
 type ComplaintChange = SharedComplaintChange
@@ -428,6 +429,8 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
   const goalItems = goals.data?.items ?? []
   const availableGoals = goalItems.filter(goal => goal.status !== 'Cancelled')
   const activeAccounts = (accounts.data?.items ?? []).filter(account => account.status === 'Active')
+  // A goal's amounts are in its funding account's currency (closed accounts included), SGD when unlinked.
+  const currencyOf = (accountId: string | null | undefined) => goalCurrency(accountId, accounts.data?.items ?? [])
   const linkedGoal = availableGoals.find(goal => goal.goalId === selectedGoalId)
   const followUpRequired = needsFollowUpTask(interactionDraft)
   async function updateTaskStatus(status: 'In-progress' | 'Done') {
@@ -528,7 +531,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
       <WorkspaceList loading={goals.loading} error={goals.error} empty="No goals recorded." onRetry={() => refresh('goals')}>
         {goalItems.map(goal => <button key={goal.goalId} type="button" onClick={() => setDetail({ kind: 'goal', id: goal.goalId })} className="w-full border-b border-line-soft py-2.5 text-left transition-colors hover:bg-panel-2/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet last:border-0">
           <div className="flex justify-between gap-2"><strong className="text-[13px] font-medium text-fg break-words">{goal.goalName}</strong><Badge tone={goal.status === 'Active' ? 'signal' : 'neutral'}>{goal.status}</Badge></div>
-          <div className="mt-1 font-mono text-[10px] text-fg-faint">{goal.goalType} · {formatMoney(goal.currentAmount, 'SGD')} / {formatMoney(goal.targetAmount, 'SGD')} · by {dateText(goal.targetDate)}</div>
+          <div className="mt-1 font-mono text-[10px] text-fg-faint">{goal.goalType} · {formatMoney(goal.currentAmount, currencyOf(goal.accountId))} / {formatMoney(goal.targetAmount, currencyOf(goal.accountId))} · by {dateText(goal.targetDate)}</div>
           <div className="mt-1.5 h-1 bg-line-soft"><div className="h-full bg-violet" style={{ width: `${goalProgressPercent(goal.currentAmount, goal.targetAmount)}%` }} /></div>
         </button>)}
       </WorkspaceList>
@@ -585,8 +588,8 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
           <div className="grid sm:grid-cols-2 gap-x-8 border border-line-soft bg-panel-2 px-4 py-1">
             <KeyVal k="Goal Type" v={goal.goalType} mono={false} />
             <KeyVal k="Status" v={goal.status} mono={false} />
-            <KeyVal k="Current Amount" v={formatMoney(goal.currentAmount, 'SGD')} />
-            <KeyVal k="Target Amount" v={formatMoney(goal.targetAmount, 'SGD')} />
+            <KeyVal k="Current Amount" v={formatMoney(goal.currentAmount, currencyOf(goal.accountId))} />
+            <KeyVal k="Target Amount" v={formatMoney(goal.targetAmount, currencyOf(goal.accountId))} />
             <KeyVal k="Target Date" v={dateText(goal.targetDate)} />
             <KeyVal k="Funding Account" v={goal.accountId ?? 'Not linked'} />
           </div>
@@ -708,10 +711,10 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
           <div className="grid grid-cols-2 gap-4">
             <Field label="Goal Type"><Select value={goalDraft.goalType} onChange={event => setGoalDraft({ ...goalDraft, goalType: event.target.value })}><option>Property</option><option>Retirement</option><option>Education</option><option>Other</option></Select></Field>
             <Field label="Goal Name"><Input value={goalDraft.goalName} onChange={event => setGoalDraft({ ...goalDraft, goalName: event.target.value })} placeholder="e.g. HDB downpayment" maxLength={120} /></Field>
-            <Field label="Current Amount (SGD)"><Input type="number" min={0} step="0.01" value={goalDraft.currentAmount} onChange={event => setGoalDraft({ ...goalDraft, currentAmount: event.target.value })} /></Field>
-            <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step="0.01" value={goalDraft.targetAmount} onChange={event => setGoalDraft({ ...goalDraft, targetAmount: event.target.value })} /></Field>
+            <Field label={`Current Amount (${currencyOf(goalDraft.accountId)})`}><Input type="number" min={0} step="0.01" value={goalDraft.currentAmount} onChange={event => setGoalDraft({ ...goalDraft, currentAmount: event.target.value })} /></Field>
+            <Field label={`Target Amount (${currencyOf(goalDraft.accountId)})`}><Input type="number" min={0.01} step="0.01" value={goalDraft.targetAmount} onChange={event => setGoalDraft({ ...goalDraft, targetAmount: event.target.value })} /></Field>
             <Field label="Target Date"><Input type="date" value={goalDraft.targetDate} onChange={event => setGoalDraft({ ...goalDraft, targetDate: event.target.value })} /></Field>
-            <Field label="Funding Account" hint="optional"><Select value={goalDraft.accountId} onChange={event => setGoalDraft({ ...goalDraft, accountId: event.target.value })}><option value="">Not designated</option>{activeAccounts.map(account => <option key={account.accountId} value={account.accountId}>{account.accountId} · {account.type}</option>)}</Select></Field>
+            <Field label="Funding Account" hint="optional"><Select value={goalDraft.accountId} onChange={event => setGoalDraft({ ...goalDraft, accountId: event.target.value })}><option value="">Not designated</option>{activeAccounts.map(account => <option key={account.accountId} value={account.accountId}>{account.accountId} · {account.type} · {account.currency}</option>)}</Select></Field>
           </div>
           {accounts.error && <p className="text-xs text-amber">Funding accounts are unavailable; you can still create the goal without linking one.</p>}
         </fieldset>}
@@ -735,21 +738,21 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
                 {availableGoals.length === 0 ? <p className="font-mono text-[11px] text-fg-faint">This client has no active goals yet. Create one instead.</p> : <>
                   <Field label="Goal"><Select aria-label="Goal" value={selectedGoalId} onChange={event => { setSelectedGoalId(event.target.value); setUpdatedAmount('') }}>{availableGoals.map(goal => <option key={goal.goalId} value={goal.goalId}>{goal.goalName} · {goal.status}</option>)}</Select></Field>
                   {linkedGoal && <div className="grid grid-cols-3 gap-x-6 border border-line-soft bg-panel-2 px-4 py-1">
-                    <KeyVal k="Allocated to Goal" v={formatMoney(linkedGoal.currentAmount, 'SGD')} />
-                    <KeyVal k="Target Amount" v={formatMoney(linkedGoal.targetAmount, 'SGD')} />
+                    <KeyVal k="Allocated to Goal" v={formatMoney(linkedGoal.currentAmount, currencyOf(linkedGoal.accountId))} />
+                    <KeyVal k="Target Amount" v={formatMoney(linkedGoal.targetAmount, currencyOf(linkedGoal.accountId))} />
                     <KeyVal k="Progress" v={`${goalProgressPercent(updatedAmount || linkedGoal.currentAmount, linkedGoal.targetAmount)}%`} />
                     <KeyVal k="Target Date" v={dateText(linkedGoal.targetDate)} />
                     <div className="col-span-2"><KeyVal k="Funding Account" v={activeAccounts.find(account => account.accountId === linkedGoal.accountId)?.type ?? (linkedGoal.accountId ? linkedGoal.accountId : 'Not designated')} /></div>
                   </div>}
-                  <Field label="Update Amount Allocated to Goal (SGD)" hint="optional"><Input type="number" min={0} step="1000" value={updatedAmount} onChange={event => setUpdatedAmount(event.target.value)} /><span className="mt-1.5 block font-mono text-[10px] text-fg-faint">Enter the client's latest total allocated amount.</span></Field>
+                  <Field label={`Update Amount Allocated to Goal (${currencyOf(linkedGoal?.accountId)})`} hint="optional"><Input type="number" min={0} step="1000" value={updatedAmount} onChange={event => setUpdatedAmount(event.target.value)} /><span className="mt-1.5 block font-mono text-[10px] text-fg-faint">Enter the client's latest total allocated amount.</span></Field>
                 </>}
               </> : <>
                 <div className="grid grid-cols-2 items-end gap-4">
                   <Field label="Goal Type"><Select value={discussionGoal.goalType} onChange={event => setDiscussionGoal({ ...discussionGoal, goalType: event.target.value })}><option>Property</option><option>Retirement</option><option>Education</option><option>Other</option></Select></Field>
                   <Field label="Goal Name"><Input value={discussionGoal.goalName} onChange={event => setDiscussionGoal({ ...discussionGoal, goalName: event.target.value })} placeholder="e.g. HDB downpayment" maxLength={120} /></Field>
-                  <Field label="Funding Account" hint="optional"><Select value={discussionGoal.accountId} onChange={event => setDiscussionGoal({ ...discussionGoal, accountId: event.target.value })}><option value="">Not designated</option>{activeAccounts.map(account => <option key={account.accountId} value={account.accountId}>{account.accountId} · {account.type}</option>)}</Select></Field>
-                  <Field label="Amount Allocated to Goal (SGD)"><Input type="number" min={0} step="1000" value={discussionGoal.currentAmount} onChange={event => setDiscussionGoal({ ...discussionGoal, currentAmount: event.target.value })} /></Field>
-                  <Field label="Target Amount (SGD)"><Input type="number" min={0.01} step="1000" value={discussionGoal.targetAmount} onChange={event => setDiscussionGoal({ ...discussionGoal, targetAmount: event.target.value })} /></Field>
+                  <Field label="Funding Account" hint="optional"><Select value={discussionGoal.accountId} onChange={event => setDiscussionGoal({ ...discussionGoal, accountId: event.target.value })}><option value="">Not designated</option>{activeAccounts.map(account => <option key={account.accountId} value={account.accountId}>{account.accountId} · {account.type} · {account.currency}</option>)}</Select></Field>
+                  <Field label={`Amount Allocated to Goal (${currencyOf(discussionGoal.accountId)})`}><Input type="number" min={0} step="1000" value={discussionGoal.currentAmount} onChange={event => setDiscussionGoal({ ...discussionGoal, currentAmount: event.target.value })} /></Field>
+                  <Field label={`Target Amount (${currencyOf(discussionGoal.accountId)})`}><Input type="number" min={0.01} step="1000" value={discussionGoal.targetAmount} onChange={event => setDiscussionGoal({ ...discussionGoal, targetAmount: event.target.value })} /></Field>
                   <Field label="Target Date"><Input type="date" value={discussionGoal.targetDate} onChange={event => setDiscussionGoal({ ...discussionGoal, targetDate: event.target.value })} /></Field>
                 </div>
                 {Number(discussionGoal.targetAmount) > 0 && <div className="flex items-center justify-between font-mono text-[11px]"><span className="uppercase tracking-[0.12em] text-fg-faint">Progress</span><span className="text-violet">{goalProgressPercent(discussionGoal.currentAmount, discussionGoal.targetAmount)}%</span></div>}

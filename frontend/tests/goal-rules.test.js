@@ -34,3 +34,17 @@ test('goal validation rejects invalid amounts, types and dates', () => {
     assert.equal(validateGoalInput({ ...input, targetDate: 'not-a-date' }), 'Target date must use YYYY-MM-DD format.');
     assert.throws(() => updateGoalProgress(createGoalRecord(input, 'goal-1', '2026-10-15T00:00:00.000Z'), { currentAmount: -1 }), /Current amount cannot be negative/);
 });
+
+test('goal amounts use the funding account currency, SGD when not linked', async () => {
+    const { goalCurrency } = await import('../src/goal-rules.js');
+    const accounts = [
+        { accountId: 'a-usd', currency: 'USD', status: 'Active' },
+        { accountId: 'a-eur', currency: 'EUR', status: 'Closed' },
+    ];
+    assert.equal(goalCurrency('a-usd', accounts), 'USD');
+    assert.equal(goalCurrency('a-eur', accounts), 'EUR');
+    assert.equal(goalCurrency('', accounts), 'SGD');
+    assert.equal(goalCurrency(null, accounts), 'SGD');
+    assert.equal(goalCurrency('unknown', accounts), 'SGD');
+    assert.equal(goalCurrency('a-usd', []), 'SGD');
+});
