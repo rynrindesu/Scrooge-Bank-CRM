@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canCompleteTask, completeLinkedTasksOnComplaintClose, followUpTaskTitle, isComplaintTask, needsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction, taskDisplayTitle } from '../src/interaction-rules.js';
+import { canCompleteTask, completeLinkedTasksOnComplaintClose, followUpTaskTitle, isComplaintTask, needsFollowUpTask, nextComplaintStatus, resumeInvestigationStatus, shouldResolveLinkedInteraction, sortOngoingTasks, taskDisplayTitle } from '../src/interaction-rules.js';
 import { normalizeLegacyInteraction } from '../src/interaction-rules.js';
 
 test('follow-up tasks are created for required follow-ups and unresolved complaints', () => {
@@ -76,4 +76,26 @@ test('complaint-linked tasks use complaint lifecycle instead of direct completio
     assert.equal(canCompleteTask(complaintTask), false);
     assert.equal(isComplaintTask(regularTask), false);
     assert.equal(canCompleteTask(regularTask), true);
+});
+
+test('ongoing tasks sort by due date, whatever their priority', () => {
+    const tasks = [
+        { taskId: 'low-soon', priority: 'Low', dueDate: '2026-11-10' },
+        { taskId: 'high-late', priority: 'High', dueDate: '2026-12-20' },
+        { taskId: 'med-mid', priority: 'Med', dueDate: '2026-11-25' }
+    ];
+    assert.deepEqual(sortOngoingTasks(tasks, 'nearest').map(task => task.taskId), ['low-soon', 'med-mid', 'high-late']);
+    assert.deepEqual(sortOngoingTasks(tasks, 'furthest').map(task => task.taskId), ['high-late', 'med-mid', 'low-soon']);
+    assert.deepEqual(tasks.map(task => task.taskId), ['low-soon', 'high-late', 'med-mid'], 'the input list is not reordered');
+});
+
+test('tasks due on the same date put the higher priority first', () => {
+    const tasks = [
+        { taskId: 'low', priority: 'Low', dueDate: '2026-11-10' },
+        { taskId: 'high', priority: 'High', dueDate: '2026-11-10' },
+        { taskId: 'med', priority: 'Med', dueDate: '2026-11-10' }
+    ];
+    for (const sort of ['nearest', 'furthest']) {
+        assert.deepEqual(sortOngoingTasks(tasks, sort).map(task => task.taskId), ['high', 'med', 'low'], sort);
+    }
 });

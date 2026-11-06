@@ -56,3 +56,14 @@ export function completeLinkedTasksOnComplaintClose(tasks, interactionId, nextSt
 export function shouldResolveLinkedInteraction(task, linkedInteraction) {
     return Boolean(task?.interactionId && linkedInteraction);
 }
+
+const PRIORITY_ORDER = { High: 0, Med: 1, Low: 2 };
+
+// Ongoing tasks sort by due date ('nearest' or 'furthest' first). Priority only breaks ties on the same due date,
+// so changing the sort always reorders the list.
+export function sortOngoingTasks(tasks, sort) {
+    const direction = sort === 'furthest' ? -1 : 1;
+    return [...tasks].sort((left, right) =>
+        direction * (Date.parse(left.dueDate) - Date.parse(right.dueDate))
+        || (PRIORITY_ORDER[left.priority] ?? 1) - (PRIORITY_ORDER[right.priority] ?? 1));
+}
