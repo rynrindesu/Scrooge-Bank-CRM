@@ -32,6 +32,9 @@ function createApp({ db = shared, verifier, checkActive, clientAccess, accountCu
   app.use(shared.cors());
   app.use(shared.requestId());
   app.get('/health', shared.health());
+  // Signals carries up to 100 clients with up to 100 accounts each, about 400 KB, so it needs more than
+  // the default. The parser runs before authentication, so keep this to the one service route.
+  app.use('/api/transactions/signals', express.json({ limit: '512kb' }));
   app.use(express.json({ limit: '16kb' }));
   app.use(shared.authenticate({
     // Routes that accept service tokens: the client snapshot reads a client's transactions, and
