@@ -113,7 +113,7 @@ BEGIN
     -- NRIC birthplace is not nationality; passport nationality stays required.
     PERFORM pg_temp.new_client('{"nationality":null,"country_of_birth":"SINGAPORE"}');
     PERFORM pg_temp.new_client(
-        '{"identity_type":"Passport","nationality":"UTO","country_of_birth":null}');
+        '{"identity_type":"Passport","nationality":"Sweden","country_of_birth":null}');
     PERFORM pg_temp.expect_error(
         $$SELECT pg_temp.new_client('{"identity_type":"Passport","nationality":null}')$$, '23514');
     PERFORM pg_temp.expect_error(
