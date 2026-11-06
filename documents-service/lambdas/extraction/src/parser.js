@@ -329,7 +329,12 @@ function confirmFromPrintedPage(fields, printed) {
 /**
  * Surname and given names from MRZ line 1 (P<UTOERIKSSON<<ANNA<MARIA<<<...), or from the
  * printed page without it. Each part takes the best confidence of the reads that agree.
- * AnalyzeID's FIRST_NAME is only the first given name, so it confirms that word.
+ * AnalyzeID confirms a part only when:
+ * - its whole value matches. FIRST_NAME plus MIDDLE_NAME must give all the given names,
+ *   so a match on the first word alone can't vouch for a misread second name.
+ * - DetectDocumentText also read that value, from its own MRZ line 1 or the printed page.
+ *   An MRZ line 1 that came from AnalyzeID has no check digit, so AnalyzeID's own
+ *   LAST_NAME agreeing with it is not a second read.
  */
 function readPassportName(line1, onPage, idDocument) {
     let surname = onPage && onPage.surname;
@@ -347,16 +352,20 @@ function readPassportName(line1, onPage, idDocument) {
     }
     if (!surname) return null;
     const agreeing = (value, read, confidence) => (read === value ? confidence : 0);
+    const mrzReadByDetect = fromMrz > 0 && !line1.fromAnalyzeId;
+    const readByDetect = (value, onPageValue) => mrzReadByDetect || (onPage && onPageValue === value);
+    const idConfirms = (value, onPageValue, read) =>
+        read && readByDetect(value, onPageValue) ? agreeing(value, read.value, read.confidence) : 0;
     const surnameConfidence = Math.max(
         fromMrz,
         onPage ? agreeing(surname, onPage.surname, onPage.surnameConfidence) : 0,
-        idDocument && idDocument.lastName ? agreeing(surname, idDocument.lastName.value, idDocument.lastName.confidence) : 0,
+        idConfirms(surname, onPage && onPage.surname, idDocument && idDocument.lastName),
     );
     if (!given) return { surname, given: "", confidence: round2(surnameConfidence) };
     const givenConfidence = Math.max(
         fromMrz,
         onPage ? agreeing(given, onPage.given, onPage.givenConfidence) : 0,
-        idDocument && idDocument.firstName ? agreeing(given.split(" ")[0], idDocument.firstName.value, idDocument.firstName.confidence) : 0,
+        idConfirms(given, onPage && onPage.given, idDocument && idDocument.givenNames),
     );
     return { surname, given, confidence: round2(Math.min(surnameConfidence, givenConfidence)) };
 }
@@ -487,9 +496,16 @@ function readIdDocument(response) {
     }
     const part = (name) => found[name] && { ...found[name], value: collapse(found[name].value).toUpperCase() };
     const mrzLines = found.MRZ_CODE
-        ? found.MRZ_CODE.value.split(/\r?\n/).map((text) => ({ text, confidence: found.MRZ_CODE.confidence, top: 1, left: 0 }))
+        ? found.MRZ_CODE.value
+              .split(/\r?\n/)
+              .map((text) => ({ text, confidence: found.MRZ_CODE.confidence, top: 1, left: 0, fromAnalyzeId: true }))
         : [];
-    return { mrzLines, lastName: part("LAST_NAME"), firstName: part("FIRST_NAME") };
+    // All the given names: FIRST_NAME, plus MIDDLE_NAME when AnalyzeID splits them.
+    const names = [part("FIRST_NAME"), part("MIDDLE_NAME")].filter(Boolean);
+    const givenNames = names.length
+        ? { value: names.map((n) => n.value).join(" "), confidence: Math.min(...names.map((n) => n.confidence)) }
+        : undefined;
+    return { mrzLines, lastName: part("LAST_NAME"), givenNames };
 }
 
 /**

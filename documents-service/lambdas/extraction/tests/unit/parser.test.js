@@ -409,8 +409,55 @@ test("Passport second read: an AnalyzeID MRZ that fails its check digits is not 
     assert.equal(result.overallConfidence, 0);
 });
 
+const pageWith = (text, replacement, confidence) =>
+    PRINTED_PAGE.map((line) => (line[0] === text ? [replacement, confidence, line[2], line[3]] : line));
+
+test("Passport second read: FIRST_NAME alone can't confirm a misread second given name", () => {
+    const lines = responseOf([...pageWith("ANNA MARIA", "ANNA MARLA", 60), [MRZ_2, 97, 0.88, 0.03]]);
+    const result = parseDocument("Passport", lines, { idDocument: idDocument({ LAST_NAME: ["ERIKSSON", 98], FIRST_NAME: ["ANNA", 97] }) });
+    assert.equal(result.fields.fullName.value, "ANNA MARLA ERIKSSON");
+    assert.equal(result.fields.fullName.confidence, 60);
+    assert.equal(result.overallConfidence, 60);
+});
+
+test("Passport second read: FIRST_NAME plus MIDDLE_NAME confirm all the given names", () => {
+    const lines = responseOf([...pageWith("ANNA MARIA", "ANNA MARIA", 60), [MRZ_2, 97, 0.88, 0.03]]);
+    const split = parseDocument("Passport", lines, {
+        idDocument: idDocument({ LAST_NAME: ["ERIKSSON", 98], FIRST_NAME: ["ANNA", 97], MIDDLE_NAME: ["MARIA", 96] }),
+    });
+    assert.equal(split.fields.fullName.confidence, 96);
+    const together = parseDocument("Passport", lines, { idDocument: idDocument({ LAST_NAME: ["ERIKSSON", 98], FIRST_NAME: ["ANNA MARIA", 97] }) });
+    assert.equal(together.fields.fullName.confidence, 97);
+});
+
+test("Passport second read: AnalyzeID's name can't confirm its own MRZ line 1", () => {
+    const unreadName = PRINTED_PAGE.filter((line) => line[0] !== "ERIKSSON" && line[0] !== "ANNA MARIA");
+    const second = idDocument({
+        MRZ_CODE: [`${MRZ_1.replace("ERIKSSON", "ERIKSSUN")}\n${MRZ_2}`, 75],
+        LAST_NAME: ["ERIKSSUN", 98],
+        FIRST_NAME: ["ANNA", 97],
+        MIDDLE_NAME: ["MARIA", 97],
+    });
+    const result = parseDocument("Passport", responseOf(unreadName), { idDocument: second });
+    assert.equal(result.fields.fullName.value, "ANNA MARIA ERIKSSUN");
+    assert.equal(result.fields.fullName.confidence, 75);
+    assert.equal(result.overallConfidence, 75);
+});
+
+test("Passport second read: AnalyzeID confirms its MRZ line 1 when the printed page reads the same name", () => {
+    const second = idDocument({
+        MRZ_CODE: [`${MRZ_1}\n${MRZ_2}`, 75],
+        LAST_NAME: ["ERIKSSON", 98],
+        FIRST_NAME: ["ANNA", 97],
+        MIDDLE_NAME: ["MARIA", 97],
+    });
+    const result = parseDocument("Passport", responseOf(pageWith("ERIKSSON", "ERIKSSON", 60)), { idDocument: second });
+    assert.equal(result.fields.fullName.value, "ANNA MARIA ERIKSSON");
+    assert.equal(result.fields.fullName.confidence, 98);
+});
+
 test("readIdDocument copes with an empty response", () => {
-    assert.deepEqual(readIdDocument({}), { mrzLines: [], lastName: undefined, firstName: undefined });
+    assert.deepEqual(readIdDocument({}), { mrzLines: [], lastName: undefined, givenNames: undefined });
 });
 
 // ---------- Mock IDs, with responses saved from live Textract on 2026-11-05 ----------
