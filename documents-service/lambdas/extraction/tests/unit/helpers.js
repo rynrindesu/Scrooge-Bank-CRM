@@ -1,14 +1,14 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
-const { fixturePath, ANALYZE_ID_SUFFIX, GENDER_QUERY_SUFFIX } = require("../../src/textract");
+const { fixturePath, ANALYZE_ID_SUFFIX, NRIC_QUERY_SUFFIX } = require("../../src/textract");
 
 const IMAGES = path.join(__dirname, "..", "..", "fixtures", "images");
 
 /** The saved Textract response for one of the specimen images in fixtures/images. */
-function savedResponse(imageName) {
+function savedResponse(imageName, suffix = "") {
     const bytes = fs.readFileSync(path.join(IMAGES, imageName));
-    return JSON.parse(fs.readFileSync(fixturePath(bytes), "utf8"));
+    return JSON.parse(fs.readFileSync(fixturePath(bytes, undefined, suffix), "utf8"));
 }
 
 /**
@@ -64,12 +64,12 @@ function turned(response, degrees, { reverse = false } = {}) {
 
 const TEST_IDS = path.join(__dirname, "..", "..", "fixtures", "test-ids");
 
-/** The saved responses for a mock ID in fixtures/test-ids: { detect, analyzeId, genderQuery }. A second read not saved is null. */
+/** The saved responses for a mock ID in fixtures/test-ids: { detect, analyzeId, nricQuery }. A second read not saved is null. */
 function savedTestId(name) {
     const bytes = fs.readFileSync(path.join(TEST_IDS, name));
     const read = (suffix) => JSON.parse(fs.readFileSync(fixturePath(bytes, undefined, suffix), "utf8"));
     const optional = (suffix) => (fs.existsSync(fixturePath(bytes, undefined, suffix)) ? read(suffix) : null);
-    return { detect: read(""), analyzeId: optional(ANALYZE_ID_SUFFIX), genderQuery: optional(GENDER_QUERY_SUFFIX) };
+    return { detect: read(""), analyzeId: optional(ANALYZE_ID_SUFFIX), nricQuery: optional(NRIC_QUERY_SUFFIX) };
 }
 
 /** Every mock ID in one folder of fixtures/test-ids, as "folder/file.png". */

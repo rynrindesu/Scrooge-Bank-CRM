@@ -508,19 +508,51 @@ function readIdDocument(response) {
     return { mrzLines, lastName: part("LAST_NAME"), givenNames };
 }
 
+/** The QUERY_RESULT answers to the query with this alias. */
+function queryAnswers(response, alias) {
+    const blocks = (response && response.Blocks) || [];
+    const byId = new Map(blocks.map((b) => [b.Id, b]));
+    return blocks
+        .filter((b) => b.BlockType === "QUERY" && b.Query && b.Query.Alias === alias)
+        .flatMap((q) => (q.Relationships || []).filter((r) => r.Type === "ANSWER").flatMap((r) => r.Ids || []))
+        .map((id) => byId.get(id))
+        .filter((b) => b && b.BlockType === "QUERY_RESULT");
+}
+
+/** The confirmed confidence when every answer gives the field's value, otherwise null. */
+function confirmedConfidence(current, answers, sameValue) {
+    if (!current || !current.value || answers.length === 0 || !answers.every(sameValue)) return null;
+    return round2(Math.max(current.confidence, ...answers.map((b) => Number(b.Confidence) || 0)));
+}
+
 /**
- * Raises the gender's confidence when a direct question to Textract ("What is the sex?")
- * gives the same value. A lone "M" scores low as a line whatever the image quality, but
- * the answer's confidence still falls on bad images. A different or low answer changes nothing.
+ * Raises the gender's and the name's confidence when direct questions to Textract
+ * ("What is the sex?", "What is the name?") give the same value. This is a separate call
+ * from DetectDocumentText, so it is an independent read. A lone "M", and some name lines,
+ * score low as a line whatever the image quality, but the answers' confidence still falls
+ * on bad images. The name must match in full. A different, partial or missing answer
+ * changes nothing for that field.
  */
-function confirmGender(parsed, queryResponse, expected) {
-    const current = parsed.fields.gender;
-    const answers = ((queryResponse && queryResponse.Blocks) || []).filter((b) => b.BlockType === "QUERY_RESULT");
-    const agreeing = answers.filter((b) => GENDERS[String(b.Text).trim().toUpperCase()] === current.value);
-    if (!current.value || agreeing.length !== answers.length || answers.length === 0) return parsed;
-    const confidence = round2(Math.max(current.confidence, ...agreeing.map((b) => Number(b.Confidence) || 0)));
-    const fields = { ...parsed.fields, gender: { ...current, confidence } };
-    const overallConfidence = parsed.missing.length ? 0 : round2(Math.min(...expected.map((name) => fields[name].confidence)));
+function confirmNric(parsed, queryResponse, expected) {
+    const fields = { ...parsed.fields };
+    const gender = confirmedConfidence(
+        fields.gender,
+        queryAnswers(queryResponse, "GENDER"),
+        (b) => GENDERS[String(b.Text).trim().toUpperCase()] === fields.gender.value,
+    );
+    if (gender !== null) fields.gender = { ...fields.gender, confidence: gender };
+    const name = confirmedConfidence(
+        fields.fullName,
+        queryAnswers(queryResponse, "NAME"),
+        (b) => collapse(String(b.Text)).toUpperCase() === fields.fullName.value,
+    );
+    if (name !== null) {
+        for (const key of ["fullName", "firstName", "lastName"]) {
+            if (fields[key]) fields[key] = { ...fields[key], confidence: name };
+        }
+    }
+    if (gender === null && name === null) return parsed;
+    const overallConfidence = parsed.missing.length ? 0 : round2(Math.min(...expected.map((key) => fields[key].confidence)));
     return { ...parsed, fields, overallConfidence };
 }
 
@@ -532,7 +564,7 @@ function decideStatus(overallConfidence, threshold) {
 module.exports = {
     parseDocument,
     readIdDocument,
-    confirmGender,
+    confirmNric,
     parseNricBack,
     decideStatus,
     splitFullName,

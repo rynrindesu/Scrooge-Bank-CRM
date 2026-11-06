@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const {
     parseDocument,
     readIdDocument,
-    confirmGender,
+    confirmNric,
     EXPECTED_FIELDS,
     decideStatus,
     splitFullName,
@@ -13,6 +13,7 @@ const {
     parseNricBack,
 } = require("../../src/parser");
 const { savedResponse, savedTestId, testIdsIn, responseOf, turned } = require("./helpers");
+const { NRIC_QUERY_SUFFIX } = require("../../src/textract");
 
 const values = (fields) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value]));
 
@@ -30,11 +31,23 @@ test("NRIC specimen: extracts every field with its line's confidence", () => {
         firstName: "AH KOW",
         lastName: "TAN",
     });
-    assert.equal(result.fields.fullName.confidence, 94.03);
-    assert.equal(result.fields.idNumber.confidence, 99.93);
+    assert.equal(result.fields.fullName.confidence, 87.88);
+    assert.equal(result.fields.idNumber.confidence, 99.96);
     assert.deepEqual(result.missing, []);
-    // Lowest expected field: the name line (94.03).
-    assert.equal(result.overallConfidence, 94.03);
+    // Lowest expected field: the name line (87.88 since Textract's November change).
+    assert.equal(result.overallConfidence, 87.88);
+});
+
+test("NRIC specimen: the NRIC query confirms the low name and gender lines", () => {
+    const first = parseDocument("NRIC", savedResponse("nric-specimen-front.png"));
+    const result = confirmNric(first, savedResponse("nric-specimen-front.png", NRIC_QUERY_SUFFIX), EXPECTED_FIELDS.NRIC);
+
+    assert.deepEqual(values(result.fields), values(first.fields));
+    assert.equal(result.fields.fullName.confidence, 98);
+    assert.equal(result.fields.firstName.confidence, 98);
+    assert.equal(result.fields.lastName.confidence, 98);
+    assert.equal(result.fields.gender.confidence, 100);
+    assert.equal(result.overallConfidence, 98);
 });
 
 test("Passport specimen: reads the MRZ and fixes Textract's UT0 (zero) misread", () => {
@@ -58,12 +71,14 @@ test("Passport specimen: reads the MRZ and fixes Textract's UT0 (zero) misread",
     assert.ok(result.overallConfidence > 90);
 });
 
-test("NRIC specimen photographed sideways: same values as upright, still ExtractionReady", () => {
+test("NRIC specimen photographed sideways: same values as upright, ExtractionReady after the NRIC query", () => {
     const upright = parseDocument("NRIC", savedResponse("nric-specimen-front.png"));
-    const result = parseDocument("NRIC", savedResponse("nric-specimen-sideways.png"));
+    const first = parseDocument("NRIC", savedResponse("nric-specimen-sideways.png"));
+    const result = confirmNric(first, savedResponse("nric-specimen-sideways.png", NRIC_QUERY_SUFFIX), EXPECTED_FIELDS.NRIC);
 
     assert.deepEqual(values(result.fields), values(upright.fields));
     assert.deepEqual(result.missing, []);
+    assert.equal(decideStatus(first.overallConfidence, 90), "ManualReview");
     assert.equal(decideStatus(result.overallConfidence, 90), "ExtractionReady");
 });
 
@@ -503,9 +518,16 @@ const NRIC_LINES = [
     ["Country/Place of birth", 99, 0.6, 0.3],
     ["SINGAPORE", 99, 0.65, 0.3],
 ];
-const answers = (...pairs) => ({ Blocks: pairs.map(([Text, Confidence]) => ({ BlockType: "QUERY_RESULT", Text, Confidence })) });
+/** A query response with these answers to one alias (GENDER by default), as Textract links them. */
+const aliasAnswers = (alias, pairs) => {
+    const results = pairs.map(([Text, Confidence], i) => ({ BlockType: "QUERY_RESULT", Id: `${alias}-${i}`, Text, Confidence }));
+    const query = { BlockType: "QUERY", Id: `${alias}-q`, Query: { Alias: alias }, Relationships: results.length ? [{ Type: "ANSWER", Ids: results.map((r) => r.Id) }] : [] };
+    return [query, ...results];
+};
+const answers = (...pairs) => ({ Blocks: aliasAnswers("GENDER", pairs) });
+const query = (byAlias) => ({ Blocks: Object.entries(byAlias).flatMap(([alias, pairs]) => aliasAnswers(alias, pairs)) });
 const lowGenderNric = () => parseDocument("NRIC", responseOf(NRIC_LINES));
-const confirm = (query, parsed = lowGenderNric()) => confirmGender(parsed, query, EXPECTED_FIELDS.NRIC);
+const confirm = (query, parsed = lowGenderNric()) => confirmNric(parsed, query, EXPECTED_FIELDS.NRIC);
 
 test("NRIC gender: an agreeing query answer raises the field and the overall confidence", () => {
     assert.equal(lowGenderNric().overallConfidence, 89.84);
@@ -540,11 +562,49 @@ test("NRIC gender: a low-confidence answer never lowers or falsely raises the sc
     assert.equal(result.overallConfidence, 89.84);
 });
 
+const lowNameNric = () =>
+    parseDocument("NRIC", responseOf(NRIC_LINES.map((l) => (l[0] === "TAN AH KOW" ? ["TAN AH KOW", 87.88, l[2], l[3]] : l === NRIC_LINES[6] ? ["M", 99, l[2], l[3]] : l))));
+
+test("NRIC name: an answer with the whole name raises the name parts and the overall confidence", () => {
+    const parsed = lowNameNric();
+    assert.equal(parsed.overallConfidence, 87.88);
+    const result = confirmNric(parsed, query({ NAME: [["Tan  Ah Kow", 98]] }), EXPECTED_FIELDS.NRIC);
+    for (const key of ["fullName", "firstName", "lastName"]) assert.equal(result.fields[key].confidence, 98);
+    assert.equal(result.fields.gender.confidence, 99);
+    assert.equal(result.overallConfidence, 98);
+});
+
+test("NRIC name: a partial, different or conflicting answer changes nothing", () => {
+    const parsed = lowNameNric();
+    const check = (pairs) => assert.deepEqual(confirmNric(parsed, query({ NAME: pairs }), EXPECTED_FIELDS.NRIC), parsed);
+    check([["TAN", 99]]);
+    check([["TAN AH KOW 01-01-1990", 99]]);
+    check([["TAN AH KAW", 99]]);
+    check([["TAN AH KOW", 99], ["TAN AH KAW", 90]]);
+    check([]);
+});
+
+test("NRIC name: an answer to the sex question never confirms the name", () => {
+    const parsed = lowNameNric();
+    const result = confirmNric(parsed, query({ GENDER: [["TAN AH KOW", 99]] }), EXPECTED_FIELDS.NRIC);
+    assert.equal(result.fields.fullName.confidence, 87.88);
+    assert.equal(result.overallConfidence, 87.88);
+});
+
+test("NRIC query: name and gender are confirmed together, each on its own answer", () => {
+    const parsed = parseDocument("NRIC", responseOf(NRIC_LINES.map((l) => (l[0] === "TAN AH KOW" ? ["TAN AH KOW", 87.88, l[2], l[3]] : l))));
+    const both = confirmNric(parsed, query({ GENDER: [["M", 100]], NAME: [["TAN AH KOW", 98]] }), EXPECTED_FIELDS.NRIC);
+    assert.equal(both.overallConfidence, 98);
+    const genderOnly = confirmNric(parsed, query({ GENDER: [["M", 100]], NAME: [["TAN", 98]] }), EXPECTED_FIELDS.NRIC);
+    assert.equal(genderOnly.fields.gender.confidence, 100);
+    assert.equal(genderOnly.overallConfidence, 87.88);
+});
+
 for (const name of testIdsIn("ic")) {
     test(`Mock ${name}: every field read, above the threshold`, () => {
-        const { detect, genderQuery } = savedTestId(name);
+        const { detect, nricQuery } = savedTestId(name);
         const first = parseDocument("NRIC", detect);
-        const result = genderQuery ? confirmGender(first, genderQuery, EXPECTED_FIELDS.NRIC) : first;
+        const result = nricQuery ? confirmNric(first, nricQuery, EXPECTED_FIELDS.NRIC) : first;
         assert.deepEqual(result.missing, []);
         assert.ok(result.overallConfidence >= 90, `overall ${result.overallConfidence}`);
     });

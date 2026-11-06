@@ -21,7 +21,7 @@
 const { logger } = require("@crm/shared/logging");
 const { getSettings } = require("./settings");
 const { detectFileType, pdfPageCount } = require("./filetype");
-const { parseDocument, parseNricBack, decideStatus, readIdDocument, confirmGender, EXPECTED_FIELDS } = require("./parser");
+const { parseDocument, parseNricBack, decideStatus, readIdDocument, confirmNric, EXPECTED_FIELDS } = require("./parser");
 
 const AGENT_ID = "system:extraction";
 const MAX_ATTEMPTS = 3; // must match the queue's maxReceiveCount in extraction.yaml
@@ -65,7 +65,7 @@ function defaultDeps() {
         getObjectBytes: (...args) => require("./s3").getObjectBytes(...args),
         detectDocumentText: (...args) => require("./textract").detectDocumentText(...args),
         analyzeId: (...args) => require("./textract").analyzeId(...args),
-        queryGender: (...args) => require("./textract").queryGender(...args),
+        queryNric: (...args) => require("./textract").queryNric(...args),
         jobs: require("./jobs"),
         settings: getSettings(),
     };
@@ -140,8 +140,8 @@ function applySecondRead(job, parsed, apply) {
  * Parses the document, with a second read when the first falls short. If that read
  * fails, the first one stands and the agent reviews the job as usual.
  * - DetectDocumentText can skip MRZ lines, so a passport below the threshold is read with AnalyzeID.
- * - A lone "M" scores low as a line, so an NRIC whose gender is below the threshold, with
- *   nothing missing, asks Textract for that field directly.
+ * - A lone "M", and some name lines, score low as a line, so an NRIC whose gender or name is
+ *   below the threshold, with nothing missing, asks Textract for both fields directly.
  */
 async function parseWithSecondRead(deps, job, bytes, response, receiveCount) {
     const parsed = parseDocument(job.doc_type, response);
@@ -153,10 +153,11 @@ async function parseWithSecondRead(deps, job, bytes, response, receiveCount) {
             parseDocument(job.doc_type, response, { idDocument: readIdDocument(second) }),
         );
     }
-    if (job.doc_type === "NRIC" && parsed.missing.length === 0 && parsed.fields.gender.confidence < threshold) {
-        const second = await callSecondRead(deps.queryGender, bytes, job, receiveCount);
+    const low = (name) => parsed.fields[name].confidence < threshold;
+    if (job.doc_type === "NRIC" && parsed.missing.length === 0 && (low("gender") || low("fullName"))) {
+        const second = await callSecondRead(deps.queryNric, bytes, job, receiveCount);
         if (!second) return parsed;
-        return applySecondRead(job, parsed, () => confirmGender(parsed, second, EXPECTED_FIELDS.NRIC));
+        return applySecondRead(job, parsed, () => confirmNric(parsed, second, EXPECTED_FIELDS.NRIC));
     }
     return parsed;
 }

@@ -8,7 +8,7 @@
  *   AWS_PROFILE=<your profile> node scripts/capture-textract-fixture.js fixtures/images/*.png
  *
  * With --analyze-id, saves the AnalyzeID response instead (about US$0.025 per image).
- * With --gender-query, saves the gender query response instead (about US$0.015 per image).
+ * With --nric-query, saves the NRIC query response (sex and name) instead (about US$0.015 per image).
  */
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -16,19 +16,19 @@ const { logger } = require("@crm/shared");
 const {
     detectDocumentText,
     analyzeId,
-    queryGender,
+    queryNric,
     ANALYZE_ID_SUFFIX,
-    GENDER_QUERY_SUFFIX,
+    NRIC_QUERY_SUFFIX,
     fixturePath,
     FIXTURE_DIR,
 } = require("../src/textract");
 
 async function main(args) {
     const useAnalyzeId = args.includes("--analyze-id");
-    const useGenderQuery = args.includes("--gender-query");
+    const useNricQuery = args.includes("--nric-query");
     const files = args.filter((arg) => !arg.startsWith("--"));
-    const read = useAnalyzeId ? analyzeId : useGenderQuery ? queryGender : detectDocumentText;
-    const suffix = useAnalyzeId ? ANALYZE_ID_SUFFIX : useGenderQuery ? GENDER_QUERY_SUFFIX : "";
+    const read = useAnalyzeId ? analyzeId : useNricQuery ? queryNric : detectDocumentText;
+    const suffix = useAnalyzeId ? ANALYZE_ID_SUFFIX : useNricQuery ? NRIC_QUERY_SUFFIX : "";
     if (files.length === 0) {
         throw new Error("Usage: node scripts/capture-textract-fixture.js <image> [<image> ...]");
     }

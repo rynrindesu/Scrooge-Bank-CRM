@@ -31,28 +31,30 @@
           }
         ]
       },
-      "Id": "7d60c3d3-e43a-4297-bcde-97837f8ac584",
+      "Id": "4477ed2d-c642-4319-8e6c-1a8a21b5270d",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "37c75da5-0adb-4ff6-b8f2-3d7cd8a71802",
-            "1c815316-a3cc-4392-88ca-285710e45319",
-            "a2d4b5b7-6ee5-41b0-aa33-83775a942e05",
-            "4518eba8-8382-4f37-b58d-235ddeff0d9f",
-            "766d3f74-a398-42f8-9069-1981ca8f4477",
-            "c69cf314-e1fa-4c27-bdd2-dd81ca524302",
-            "86643d2a-a16d-4bb0-9881-4a28cfcd44ab",
-            "94007f36-9fb3-41d1-a9fd-b5044bd8306e",
-            "305bf958-e8a6-4889-9e8e-14e5ac5d4f78",
-            "1fefd0fa-7bec-4a60-b085-a84e1ee2325e",
-            "4ab45022-e918-4dbe-a0c9-319a853299db",
-            "1f1a5c0f-09d1-46e2-862f-d66094eb458a",
-            "c9f2ea5d-eb1c-4e91-9031-5b9b7083fd5b",
-            "ab89c94a-b147-4699-b63b-a2e41007896d",
-            "c9a8eec5-a22a-4262-8aec-26befc8721c0",
-            "1109a595-fa5f-4d82-9e99-99c1ca9ae736",
-            "cfabce45-695e-465e-b0aa-075826d805dc"
+            "642434a4-e961-491f-842d-f8eebd84f6cc",
+            "7a96390b-ef53-403c-a11b-62b0a7642eeb",
+            "c5325431-a2ab-4049-8988-a5776499fc4c",
+            "e8e0f895-a669-4b02-9468-c136642f38f8",
+            "6fbd40fe-c190-44c6-8422-db1c1cb5408a",
+            "59f27c18-1e6a-482e-8cce-2aa73d9ae49c",
+            "37ae8981-ec84-4967-b868-ac86661d37f1",
+            "537249de-b432-4ba2-b0d1-23e1adf8375b",
+            "0ce0f60a-24fb-4ecc-9d30-9c9748c2bd9b",
+            "14976068-0b62-4a47-b662-77e2957a5c1b",
+            "c4951b3a-ab91-4218-8d78-d4691ee41d97",
+            "39e70928-b558-41d4-8a29-66ba11b91d31",
+            "a674db32-c93e-49c9-8b06-bdae2b18f89d",
+            "521d3f42-d9dd-4e0a-98d6-c884d643036d",
+            "b61cda40-926b-4096-89fa-b2304c8d3040",
+            "c16c5d05-1390-43cd-aa3f-ad890512093e",
+            "1d10fbf1-6bff-497e-9413-270237e6d713",
+            "f4a80700-e095-4bf9-839e-268bab6324dd",
+            "c0f849a4-3612-4180-8945-399114dfd190"
           ]
         }
       ]
@@ -87,14 +89,14 @@
           }
         ]
       },
-      "Id": "37c75da5-0adb-4ff6-b8f2-3d7cd8a71802",
+      "Id": "642434a4-e961-491f-842d-f8eebd84f6cc",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "81a654c0-7d54-4da7-a9a4-b4930b06655a",
-            "3bc08261-c4df-415f-9d78-3f5e3eaed921",
-            "0fa7b08e-a4c2-4c0e-8f2e-8c7d1768d9e7"
+            "5bee4a1b-ce25-435b-9daf-391833cd24f5",
+            "91fdef91-e59d-423a-bae8-afa514c46eb2",
+            "93df420a-0675-4711-aef5-d13efb5163c1"
           ]
         }
       ]
@@ -129,14 +131,14 @@
           }
         ]
       },
-      "Id": "1c815316-a3cc-4392-88ca-285710e45319",
+      "Id": "7a96390b-ef53-403c-a11b-62b0a7642eeb",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "80139e60-595b-4261-a1bb-8bd5ec885b1b",
-            "b54aa281-7499-4b86-b572-896c9d180fdf",
-            "1df6658b-ccde-4988-8949-8234f29f35f3"
+            "ac3ef1bc-575c-45d2-817b-d39acff41747",
+            "71618bd7-17a2-4698-9d5c-c76c0c9a8e61",
+            "a4aab041-56c9-4c47-886a-09a73c266e8f"
           ]
         }
       ]
@@ -171,12 +173,12 @@
           }
         ]
       },
-      "Id": "a2d4b5b7-6ee5-41b0-aa33-83775a942e05",
+      "Id": "c5325431-a2ab-4049-8988-a5776499fc4c",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "860c3410-c6d7-495e-a32d-f46f58860aa9"
+            "05fb4246-c950-433a-aca4-5c7849e4720f"
           ]
         }
       ]
@@ -211,12 +213,12 @@
           }
         ]
       },
-      "Id": "4518eba8-8382-4f37-b58d-235ddeff0d9f",
+      "Id": "e8e0f895-a669-4b02-9468-c136642f38f8",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "4635d789-7374-4add-b7ff-783a2e4e6667"
+            "8d562143-ac8c-48f8-aa9b-5b84c1057174"
           ]
         }
       ]
@@ -251,13 +253,13 @@
           }
         ]
       },
-      "Id": "766d3f74-a398-42f8-9069-1981ca8f4477",
+      "Id": "6fbd40fe-c190-44c6-8422-db1c1cb5408a",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "d3d4f82e-c756-4cf5-a898-17acf2187265",
-            "bf91e43d-62c3-4030-94b6-6c473c435618"
+            "a186dd52-1790-4d58-805f-bd4b05c65fc6",
+            "7353c533-b94b-49ef-9026-2f5a49d59688"
           ]
         }
       ]
@@ -292,12 +294,12 @@
           }
         ]
       },
-      "Id": "c69cf314-e1fa-4c27-bdd2-dd81ca524302",
+      "Id": "59f27c18-1e6a-482e-8cce-2aa73d9ae49c",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "c54fdeca-c4a2-46fd-9eda-419b8b72f8c6"
+            "114b9f06-d34c-4540-8cbd-ad44dc8ac9d5"
           ]
         }
       ]
@@ -332,12 +334,12 @@
           }
         ]
       },
-      "Id": "86643d2a-a16d-4bb0-9881-4a28cfcd44ab",
+      "Id": "37ae8981-ec84-4967-b868-ac86661d37f1",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "d53216e4-9d6b-49c9-b600-ac7f4d9b3475"
+            "5677a1b3-c385-49cc-aece-97964a3ab67b"
           ]
         }
       ]
@@ -372,12 +374,12 @@
           }
         ]
       },
-      "Id": "94007f36-9fb3-41d1-a9fd-b5044bd8306e",
+      "Id": "537249de-b432-4ba2-b0d1-23e1adf8375b",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "f6003f9e-47c0-40ad-9f0e-6c274d2c0ff9"
+            "7b044bdd-c7f6-48ab-a67e-998370547f12"
           ]
         }
       ]
@@ -412,14 +414,14 @@
           }
         ]
       },
-      "Id": "305bf958-e8a6-4889-9e8e-14e5ac5d4f78",
+      "Id": "0ce0f60a-24fb-4ecc-9d30-9c9748c2bd9b",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "a4af838a-0fc2-49bc-a5da-203132d2769c",
-            "5beb25e0-be41-4d9a-9140-dc034a0b2102",
-            "15d05180-d67c-44c4-bbb0-bd0073200831"
+            "1682971b-de60-421e-b6fb-7e45090d3124",
+            "a5c06cd1-9f42-4262-99cb-40f1f32739da",
+            "1169bffc-b7c0-407f-a2cb-110ab39e5678"
           ]
         }
       ]
@@ -454,12 +456,12 @@
           }
         ]
       },
-      "Id": "1fefd0fa-7bec-4a60-b085-a84e1ee2325e",
+      "Id": "14976068-0b62-4a47-b662-77e2957a5c1b",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "92064481-196f-46a2-911f-29fb71c02aa6"
+            "aecd6dd5-e56b-4eb4-8355-5c0b31fdcbba"
           ]
         }
       ]
@@ -494,12 +496,12 @@
           }
         ]
       },
-      "Id": "4ab45022-e918-4dbe-a0c9-319a853299db",
+      "Id": "c4951b3a-ab91-4218-8d78-d4691ee41d97",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "33196c6b-3ed1-49ad-b642-18d48ac8784c"
+            "92faf4e9-aaf7-4f01-910a-5c424494bb74"
           ]
         }
       ]
@@ -534,12 +536,12 @@
           }
         ]
       },
-      "Id": "1f1a5c0f-09d1-46e2-862f-d66094eb458a",
+      "Id": "39e70928-b558-41d4-8a29-66ba11b91d31",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "05b07118-fb54-446a-9e6b-5570d5f50668"
+            "38e47e9f-8b73-49c7-b3fb-1b0b64a6d7e9"
           ]
         }
       ]
@@ -574,14 +576,14 @@
           }
         ]
       },
-      "Id": "c9f2ea5d-eb1c-4e91-9031-5b9b7083fd5b",
+      "Id": "a674db32-c93e-49c9-8b06-bdae2b18f89d",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "1d1b7288-fee4-4a86-bc1a-6261b068f16b",
-            "6900e968-899a-4d68-b62f-b3ff7729d883",
-            "694ee344-0f40-4758-bb36-c0a7aa2b7b4a"
+            "0398ed2e-c512-44fc-8902-3734da1d8d9e",
+            "f7395d71-99f1-4aa5-9561-c43ae1e36063",
+            "72f5f7e9-9551-491a-9440-689c47ba8dbc"
           ]
         }
       ]
@@ -616,12 +618,12 @@
           }
         ]
       },
-      "Id": "ab89c94a-b147-4699-b63b-a2e41007896d",
+      "Id": "521d3f42-d9dd-4e0a-98d6-c884d643036d",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "ef0f460c-ec64-4e3a-9240-9568b2ed59de"
+            "91861777-9ad4-43bd-82ab-c60bde3ac863"
           ]
         }
       ]
@@ -656,17 +658,17 @@
           }
         ]
       },
-      "Id": "c9a8eec5-a22a-4262-8aec-26befc8721c0",
+      "Id": "b61cda40-926b-4096-89fa-b2304c8d3040",
       "Relationships": [
         {
           "Type": "CHILD",
           "Ids": [
-            "f7dfe86b-fbd7-40d9-b611-2efecc485f3c",
-            "67cf8c3c-a7e6-4331-8c8b-eaa1c80e1610",
-            "14d719df-6202-4bd7-b2d3-089ea4532e3f",
-            "ff01b305-e3c4-4baa-8f70-d0055e22d954",
-            "53f2d526-47f0-45e0-8680-2593245d505b",
-            "044959b8-c2f5-42a6-b794-3223a7669a88"
+            "c554fad3-ff75-4e70-a1e9-5882276c31c4",
+            "1a2ccecd-9e42-449e-9f26-e224a043bd88",
+            "4ce0ccc0-01e8-4099-8739-283e239a86b8",
+            "d4e73ff1-b1fa-4e79-9f47-f1e5aca85e38",
+            "5bb3abdd-991d-427d-9e17-f79b37ebba72",
+            "21d8b19f-7ffc-4c0c-b0c1-314f191c1dc6"
           ]
         }
       ]
@@ -703,7 +705,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "81a654c0-7d54-4da7-a9a4-b4930b06655a"
+      "Id": "5bee4a1b-ce25-435b-9daf-391833cd24f5"
     },
     {
       "BlockType": "WORD",
@@ -737,7 +739,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "3bc08261-c4df-415f-9d78-3f5e3eaed921"
+      "Id": "91fdef91-e59d-423a-bae8-afa514c46eb2"
     },
     {
       "BlockType": "WORD",
@@ -771,7 +773,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "0fa7b08e-a4c2-4c0e-8f2e-8c7d1768d9e7"
+      "Id": "93df420a-0675-4711-aef5-d13efb5163c1"
     },
     {
       "BlockType": "WORD",
@@ -805,7 +807,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "80139e60-595b-4261-a1bb-8bd5ec885b1b"
+      "Id": "ac3ef1bc-575c-45d2-817b-d39acff41747"
     },
     {
       "BlockType": "WORD",
@@ -839,7 +841,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "b54aa281-7499-4b86-b572-896c9d180fdf"
+      "Id": "71618bd7-17a2-4698-9d5c-c76c0c9a8e61"
     },
     {
       "BlockType": "WORD",
@@ -873,7 +875,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "1df6658b-ccde-4988-8949-8234f29f35f3"
+      "Id": "a4aab041-56c9-4c47-886a-09a73c266e8f"
     },
     {
       "BlockType": "WORD",
@@ -907,7 +909,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "860c3410-c6d7-495e-a32d-f46f58860aa9"
+      "Id": "05fb4246-c950-433a-aca4-5c7849e4720f"
     },
     {
       "BlockType": "WORD",
@@ -941,7 +943,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "4635d789-7374-4add-b7ff-783a2e4e6667"
+      "Id": "8d562143-ac8c-48f8-aa9b-5b84c1057174"
     },
     {
       "BlockType": "WORD",
@@ -975,7 +977,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "d3d4f82e-c756-4cf5-a898-17acf2187265"
+      "Id": "a186dd52-1790-4d58-805f-bd4b05c65fc6"
     },
     {
       "BlockType": "WORD",
@@ -1009,7 +1011,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "bf91e43d-62c3-4030-94b6-6c473c435618"
+      "Id": "7353c533-b94b-49ef-9026-2f5a49d59688"
     },
     {
       "BlockType": "WORD",
@@ -1043,7 +1045,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "c54fdeca-c4a2-46fd-9eda-419b8b72f8c6"
+      "Id": "114b9f06-d34c-4540-8cbd-ad44dc8ac9d5"
     },
     {
       "BlockType": "WORD",
@@ -1077,7 +1079,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "d53216e4-9d6b-49c9-b600-ac7f4d9b3475"
+      "Id": "5677a1b3-c385-49cc-aece-97964a3ab67b"
     },
     {
       "BlockType": "WORD",
@@ -1111,7 +1113,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "f6003f9e-47c0-40ad-9f0e-6c274d2c0ff9"
+      "Id": "7b044bdd-c7f6-48ab-a67e-998370547f12"
     },
     {
       "BlockType": "WORD",
@@ -1145,7 +1147,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "a4af838a-0fc2-49bc-a5da-203132d2769c"
+      "Id": "1682971b-de60-421e-b6fb-7e45090d3124"
     },
     {
       "BlockType": "WORD",
@@ -1179,7 +1181,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "5beb25e0-be41-4d9a-9140-dc034a0b2102"
+      "Id": "a5c06cd1-9f42-4262-99cb-40f1f32739da"
     },
     {
       "BlockType": "WORD",
@@ -1213,7 +1215,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "15d05180-d67c-44c4-bbb0-bd0073200831"
+      "Id": "1169bffc-b7c0-407f-a2cb-110ab39e5678"
     },
     {
       "BlockType": "WORD",
@@ -1247,7 +1249,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "92064481-196f-46a2-911f-29fb71c02aa6"
+      "Id": "aecd6dd5-e56b-4eb4-8355-5c0b31fdcbba"
     },
     {
       "BlockType": "WORD",
@@ -1281,7 +1283,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "33196c6b-3ed1-49ad-b642-18d48ac8784c"
+      "Id": "92faf4e9-aaf7-4f01-910a-5c424494bb74"
     },
     {
       "BlockType": "WORD",
@@ -1315,7 +1317,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "05b07118-fb54-446a-9e6b-5570d5f50668"
+      "Id": "38e47e9f-8b73-49c7-b3fb-1b0b64a6d7e9"
     },
     {
       "BlockType": "WORD",
@@ -1349,7 +1351,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "1d1b7288-fee4-4a86-bc1a-6261b068f16b"
+      "Id": "0398ed2e-c512-44fc-8902-3734da1d8d9e"
     },
     {
       "BlockType": "WORD",
@@ -1383,7 +1385,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "6900e968-899a-4d68-b62f-b3ff7729d883"
+      "Id": "f7395d71-99f1-4aa5-9561-c43ae1e36063"
     },
     {
       "BlockType": "WORD",
@@ -1417,7 +1419,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "694ee344-0f40-4758-bb36-c0a7aa2b7b4a"
+      "Id": "72f5f7e9-9551-491a-9440-689c47ba8dbc"
     },
     {
       "BlockType": "WORD",
@@ -1451,7 +1453,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "ef0f460c-ec64-4e3a-9240-9568b2ed59de"
+      "Id": "91861777-9ad4-43bd-82ab-c60bde3ac863"
     },
     {
       "BlockType": "WORD",
@@ -1485,7 +1487,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "f7dfe86b-fbd7-40d9-b611-2efecc485f3c"
+      "Id": "c554fad3-ff75-4e70-a1e9-5882276c31c4"
     },
     {
       "BlockType": "WORD",
@@ -1519,7 +1521,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "67cf8c3c-a7e6-4331-8c8b-eaa1c80e1610"
+      "Id": "1a2ccecd-9e42-449e-9f26-e224a043bd88"
     },
     {
       "BlockType": "WORD",
@@ -1553,7 +1555,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "14d719df-6202-4bd7-b2d3-089ea4532e3f"
+      "Id": "4ce0ccc0-01e8-4099-8739-283e239a86b8"
     },
     {
       "BlockType": "WORD",
@@ -1587,7 +1589,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "ff01b305-e3c4-4baa-8f70-d0055e22d954"
+      "Id": "d4e73ff1-b1fa-4e79-9f47-f1e5aca85e38"
     },
     {
       "BlockType": "WORD",
@@ -1621,7 +1623,7 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "53f2d526-47f0-45e0-8680-2593245d505b"
+      "Id": "5bb3abdd-991d-427d-9e17-f79b37ebba72"
     },
     {
       "BlockType": "WORD",
@@ -1655,16 +1657,16 @@
         ],
         "RotationAngle": 0
       },
-      "Id": "044959b8-c2f5-42a6-b794-3223a7669a88"
+      "Id": "21d8b19f-7ffc-4c0c-b0c1-314f191c1dc6"
     },
     {
       "BlockType": "QUERY",
-      "Id": "1109a595-fa5f-4d82-9e99-99c1ca9ae736",
+      "Id": "c16c5d05-1390-43cd-aa3f-ad890512093e",
       "Relationships": [
         {
           "Type": "ANSWER",
           "Ids": [
-            "cfabce45-695e-465e-b0aa-075826d805dc"
+            "1d10fbf1-6bff-497e-9413-270237e6d713"
           ]
         }
       ],
@@ -1703,7 +1705,55 @@
           }
         ]
       },
-      "Id": "cfabce45-695e-465e-b0aa-075826d805dc"
+      "Id": "1d10fbf1-6bff-497e-9413-270237e6d713"
+    },
+    {
+      "BlockType": "QUERY",
+      "Id": "f4a80700-e095-4bf9-839e-268bab6324dd",
+      "Relationships": [
+        {
+          "Type": "ANSWER",
+          "Ids": [
+            "c0f849a4-3612-4180-8945-399114dfd190"
+          ]
+        }
+      ],
+      "Query": {
+        "Text": "What is the name?",
+        "Alias": "NAME"
+      }
+    },
+    {
+      "BlockType": "QUERY_RESULT",
+      "Confidence": 99,
+      "Text": "BEN SHAPIRO",
+      "Geometry": {
+        "BoundingBox": {
+          "Width": 0.2549407184123993,
+          "Height": 0.04231974855065346,
+          "Left": 0.3083004057407379,
+          "Top": 0.2695924639701843
+        },
+        "Polygon": [
+          {
+            "X": 0.3083004057407379,
+            "Y": 0.2695924639701843
+          },
+          {
+            "X": 0.5632411241531372,
+            "Y": 0.2695924639701843
+          },
+          {
+            "X": 0.5632411241531372,
+            "Y": 0.3119122385978699
+          },
+          {
+            "X": 0.3083004057407379,
+            "Y": 0.3119122385978699
+          }
+        ]
+      },
+      "Id": "c0f849a4-3612-4180-8945-399114dfd190"
     }
   ],
   "AnalyzeDocumentModelVersion": "1.0"

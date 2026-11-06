@@ -6,7 +6,7 @@ names as test labels; every other detail on them is made up.
 NRICs in `ic/` and passports in `passport/` extract as ExtractionReady. Textract can skip
 MRZ lines on these images, so passports confirm the MRZ against the printed page and use
 AnalyzeID as a second read (see `src/parser.js`). A lone "M" scores about 89.84% as a line,
-so NRICs confirm it with a direct Textract query.
+and some name lines score below 90%, so NRICs confirm both with a direct Textract query.
 
 Each NRIC in `ic/` has its back (address side) in `ic-back/`, e.g. `ic-01.png` with
 `ic-01-back.png`. Upload it as the optional back to fill in the address and postal code.
