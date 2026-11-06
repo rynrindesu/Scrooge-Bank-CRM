@@ -6,7 +6,7 @@ import { FilterCombobox } from './pages.js'
 import * as interactionApi from './api/interactions.js'
 import { formatMoney } from './money.js'
 import { formatDateOnly } from './date-utils.js'
-import { needsFollowUpTask, taskDisplayTitle } from './interaction-rules.js'
+import { needsFollowUpTask, sortOngoingTasks,taskDisplayTitle } from './interaction-rules.js'
 import { ComplaintLifecycleControls as SharedComplaintLifecycleControls, ComplaintStageFlow as SharedComplaintStageFlow, type ComplaintChange as SharedComplaintChange } from './ComplaintLifecycle'
 import { NewClientForm } from './NewClientForm'
 import { ClientAccounts } from './ClientAccounts'
@@ -367,17 +367,6 @@ function priorityLabel(priority: string) {
   return priority === 'Med' ? 'Medium' : priority
 }
 
-function sortOngoingTasks(tasks: TaskRecord[], sort: OngoingTaskSort) {
-  const priority = { High: 0, Med: 1, Low: 2 }
-  return [...tasks].sort((left, right) => {
-    const leftDueTime = Date.parse(left.dueDate)
-    const rightDueTime = Date.parse(right.dueDate)
-    const priorityOrder = (priority[left.priority as keyof typeof priority] ?? 1) - (priority[right.priority as keyof typeof priority] ?? 1)
-    if (sort === 'nearest') return priorityOrder || leftDueTime - rightDueTime
-    return priorityOrder || rightDueTime - leftDueTime
-  })
-}
-
 // A churn (System) task shows a short title and description; its full notes are in Task Details.
 function TaskCardTitle({ task }: { task: TaskRecord }) {
   if (!isChurnTask(task)) return <strong className="min-w-0 text-[13px] font-medium text-fg break-words">{taskDisplayTitle(task)}</strong>
@@ -428,7 +417,10 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
   const loadGoals = useCallback((signal: AbortSignal) => interactionApi.listClientGoals(clientId, { signal }), [clientId, revisions.goals])
   const loadInteractions = useCallback((signal: AbortSignal) => interactionApi.listClientInteractions(clientId, { signal }), [clientId, revisions.interactions])
   const loadTasks = useCallback((signal: AbortSignal) => interactionApi.listClientTasks(clientId, { signal }), [clientId, revisions.tasks])
-  const loadAccounts = useCallback((signal: AbortSignal) => clientApi.listAccounts(clientId, { signal }), [clientId])
+  // Accounts are opened in a separate panel, so they reload each time a goal form opens; otherwise an account
+  // opened after the page loaded is missing from the Funding Account list.
+  const [accountsRevision, setAccountsRevision] = useState(0)
+  const loadAccounts = useCallback((signal: AbortSignal) => clientApi.listAccounts(clientId, { signal }), [clientId, accountsRevision])
   const goals = useClientResource<PageResult<GoalRecord>>(loadGoals)
   const interactions = useClientResource<PageResult<InteractionRecord>>(loadInteractions)
   const tasks = useClientResource<PageResult<TaskRecord>>(loadTasks)
@@ -527,6 +519,7 @@ function ClientWorkspace({ clientId, clientName = clientId, canCreate }: { clien
     setSelectedGoalId(goalId ?? availableGoals[0]?.goalId ?? '')
     setUpdatedAmount('')
     setDetail(null)
+    if (kind !== 'task') setAccountsRevision(value => value + 1)
     setForm(kind)
   }
 

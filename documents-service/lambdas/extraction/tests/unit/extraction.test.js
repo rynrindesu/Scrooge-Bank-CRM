@@ -11,7 +11,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { auditChanges, writeAudit } = require("@crm/shared");
 const { runExtraction } = require("../../src/extraction");
-const { detectDocumentText } = require("../../src/textract");
+const { detectDocumentText, analyzeId, queryNric } = require("../../src/textract");
+const { responseOf, savedTestId } = require("./helpers");
 
 const IMAGES = path.join(__dirname, "..", "..", "fixtures", "images");
 const JOB_ID = "0a7c2f10-5d3e-4b8a-9c61-2e4f7a9b1c3d";
@@ -83,6 +84,8 @@ function world({ status = "Open", docType = "NRIC", image = "nric-specimen-front
             return fs.readFileSync(path.join(IMAGES, back));
         },
         detectDocumentText: textract ?? ((b) => detectDocumentText(b, { mode: "fixture" })),
+        analyzeId: (b) => analyzeId(b, { mode: "fixture" }),
+        queryNric: (b) => queryNric(b, { mode: "fixture" }),
         settings: { confidenceThreshold: threshold },
     };
     return { db, deps, key };
@@ -107,18 +110,18 @@ test("NRIC: Open -> ExtractionPending -> ExtractionReady, with the draft and aud
 
     assert.deepEqual(result, { outcome: "ExtractionReady", jobId: JOB_ID });
     assert.equal(w.db.job.status, "ExtractionReady");
-    assert.equal(w.db.job.overall_confidence, 94.03);
+    assert.equal(w.db.job.overall_confidence, 98);
     assert.equal(w.db.job.extracted_fields.idNumber.value, "S1234567D");
     assert.equal(w.db.job.extraction_error, null);
     assert.deepEqual(auditSummary(w.db), [
         "status: Open -> ExtractionPending",
         "status: ExtractionPending -> ExtractionReady",
-        "overall_confidence: null -> 94.03",
+        "overall_confidence: null -> 98",
     ]);
     const [entry, ...more] = extractionEntries(w.db);
     assert.equal(more.length, 0);
     const { extractedAt, ...rest } = entry;
-    assert.deepEqual(rest, { uploadedBy: AGENT, confidenceScore: 94.03, status: "ExtractionReady" });
+    assert.deepEqual(rest, { uploadedBy: AGENT, confidenceScore: 98, status: "ExtractionReady" });
     assert.ok(!Number.isNaN(Date.parse(extractedAt)) && extractedAt.endsWith("Z"));
     for (const a of w.db.audit) {
         assert.equal(a.crud_action, "Update");
@@ -127,8 +130,14 @@ test("NRIC: Open -> ExtractionPending -> ExtractionReady, with the draft and aud
     }
 });
 
+const LOW_PASSPORT = responseOf([
+    ["P<SWEERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<", 82.55],
+    ["L898902C36SWE7408122F1204159ZE184226B<<<<<10", 91],
+]);
+
 test("Passport: below the threshold ends in ManualReview with the draft kept", async () => {
-    const w = world({ docType: "Passport", image: "passport-specimen.png" });
+    const w = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    w.deps.analyzeId = async () => ({});
     const result = await run(w);
 
     assert.equal(result.outcome, "ManualReview");
@@ -141,6 +150,115 @@ test("Passport: below the threshold ends in ManualReview with the draft kept", a
     );
 });
 
+const LOW_GENDER_NRIC = () => savedTestId("ic/ic-01.png");
+
+test("NRIC: a low gender line confirmed by the query reaches ExtractionReady", async () => {
+    const { detect, nricQuery } = LOW_GENDER_NRIC();
+    const w = world({ textract: async () => detect });
+    w.deps.queryNric = async () => nricQuery;
+
+    assert.equal((await run(w)).outcome, "ExtractionReady");
+    assert.equal(w.db.job.extracted_fields.gender.value, "Male");
+    assert.ok(w.db.job.overall_confidence >= 90);
+});
+
+test("NRIC: if the query fails, the first read stands in ManualReview", async () => {
+    const { detect } = LOW_GENDER_NRIC();
+    const w = world({ textract: async () => detect });
+    w.deps.queryNric = async () => { throw awsError("AccessDeniedException"); };
+
+    assert.equal((await run(w)).outcome, "ManualReview");
+    assert.equal(w.db.job.overall_confidence, 89.84);
+    assert.equal(w.db.job.extraction_error, null);
+});
+
+test("NRIC: no query when the gender and name are already above the threshold or a field is missing", async () => {
+    let calls = 0;
+    const count = async () => { calls += 1; return {}; };
+    const ready = world({ textract: async () => savedTestId("ic/ic-02.png").detect });
+    ready.deps.queryNric = count;
+    await run(ready);
+    const missing = world({ textract: async () => savedTestId("fail/ic/ic-wrong-check-letter.png").detect });
+    missing.deps.queryNric = count;
+    await run(missing);
+    assert.equal(calls, 0);
+});
+
+test("Passport: above the threshold needs no second read", async () => {
+    let calls = 0;
+    const w = world({ docType: "Passport", image: "passport-specimen.png" });
+    w.deps.analyzeId = async () => { calls += 1; return {}; };
+
+    assert.equal((await run(w)).outcome, "ExtractionReady");
+    assert.equal(calls, 0);
+});
+
+test("Passport: a skipped MRZ is read by AnalyzeID and reaches ExtractionReady", async () => {
+    const { detect, analyzeId } = savedTestId("passport/passport-16.png");
+    const w = world({ docType: "Passport", textract: async () => detect });
+    w.deps.analyzeId = async () => analyzeId;
+
+    assert.equal((await run(w)).outcome, "ExtractionReady");
+    assert.equal(w.db.job.extracted_fields.passportNumber.value, "A7339031L");
+    assert.ok(w.db.job.overall_confidence >= 90);
+});
+
+test("Passport: if the second read fails, the first read stands in ManualReview", async () => {
+    const w = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    w.deps.analyzeId = async () => { throw awsError("AccessDeniedException"); };
+
+    assert.equal((await run(w)).outcome, "ManualReview");
+    assert.equal(w.db.job.overall_confidence, 82.55);
+    assert.equal(w.db.job.extraction_error, null);
+});
+
+test("a throttled second read is thrown for SQS to retry", async () => {
+    const passport = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    passport.deps.analyzeId = async () => { throw awsError("ThrottlingException"); };
+    await assert.rejects(run(passport, 1), { name: "ThrottlingException" });
+    assert.equal(passport.db.job.status, "ExtractionPending");
+    assert.equal(passport.db.job.extracted_fields, null);
+
+    const nric = world({ textract: async () => LOW_GENDER_NRIC().detect });
+    nric.deps.queryNric = async () => { throw awsError("ProvisionedThroughputExceededException"); };
+    await assert.rejects(run(nric, 2), { name: "ProvisionedThroughputExceededException" });
+    assert.equal(nric.db.job.status, "ExtractionPending");
+});
+
+test("a throttled second read on the final attempt keeps the first read's draft in ManualReview", async () => {
+    const w = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    w.deps.analyzeId = async () => { throw awsError("ThrottlingException"); };
+
+    assert.equal((await run(w, 3)).outcome, "ManualReview");
+    assert.equal(w.db.job.overall_confidence, 82.55);
+    assert.equal(w.db.job.extracted_fields.passportNumber.value, "L898902C3");
+    assert.equal(w.db.job.extraction_error, null);
+});
+
+test("a second read the parser can't handle keeps the first read and is logged as an error", async (t) => {
+    const lines = [];
+    const write = process.stdout.write.bind(process.stdout);
+    t.mock.method(process.stdout, "write", (chunk, ...rest) => {
+        lines.push(String(chunk));
+        return write(chunk, ...rest);
+    });
+    const w = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    w.deps.analyzeId = async () => ({ IdentityDocuments: [{ IdentityDocumentFields: [null] }] });
+
+    const result = await run(w, 1);
+    t.mock.restoreAll();
+
+    assert.equal(result.outcome, "ManualReview");
+    assert.equal(w.db.job.overall_confidence, 82.55);
+    assert.equal(w.db.job.extracted_fields.passportNumber.value, "L898902C3");
+    const errors = lines.flatMap((l) => l.split("\n")).filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.level === "error");
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].message, "Second read could not be parsed; keeping the first");
+    assert.equal(errors[0].errorName, "TypeError");
+    assert.match(errors[0].errorMessage, /Cannot read properties of null/);
+    assert.ok(errors[0].stack);
+});
+
 test("the threshold comes from settings (EXTRACTION_CONFIDENCE_THRESHOLD)", async () => {
     const w = world({ docType: "Passport", image: "passport-specimen.png", threshold: 80 });
     assert.equal((await run(w)).outcome, "ExtractionReady");
@@ -151,7 +269,7 @@ test("an ExtractionPending job (an SQS retry) continues without a second pending
     assert.equal((await run(w)).outcome, "ExtractionReady");
     assert.deepEqual(auditSummary(w.db), [
         "status: ExtractionPending -> ExtractionReady",
-        "overall_confidence: null -> 94.03",
+        "overall_confidence: null -> 98",
     ]);
 });
 
@@ -332,8 +450,8 @@ test("NRIC with its back: the address and postal code join the draft; the status
     assert.equal(w.db.job.extracted_fields.address.value, "BLK 123 EXAMPLE AVENUE 4, #05-67");
     assert.equal(w.db.job.extracted_fields.postalCode.value, "123456");
     assert.equal(w.db.job.extracted_fields.fullName.value, "TAN AH KOW");
-    // The front's confidence (94.03) decides the status; the address doesn't lower or raise it.
-    assert.equal(w.db.job.overall_confidence, 94.03);
+    // The front's confidence (98, after the NRIC query) decides the status; the address doesn't lower or raise it.
+    assert.equal(w.db.job.overall_confidence, 98);
     assert.equal(extractionEntry(w.db).backRead, true);
     assert.doesNotMatch(JSON.stringify(w.db.audit), /EXAMPLE AVENUE|123456/);
 });

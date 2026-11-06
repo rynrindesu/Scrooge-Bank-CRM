@@ -166,7 +166,7 @@ test('cross-field rules are checked against the stored client', async t => {
     assert.equal(state.audits.length, 0);
   }
   // Nationality cannot be cleared, for a passport client or any other.
-  const passport = clientDb(storedClient({ identityType: 'Passport', identityNumber: 'A1234567', nationality: 'UTO' }));
+  const passport = clientDb(storedClient({ identityType: 'Passport', identityNumber: 'A1234567', nationality: 'Sweden' }));
   const call = await serve(t, createApp({ ...auth, db: passport.db }));
   assert.equal((await put(call, { nationality: '' })).body.error.details[0].field, 'nationality');
 });
