@@ -6,21 +6,37 @@
  * Only for specimen or mock IDs, never real documents. Costs about US$0.0015 per image.
  *
  *   AWS_PROFILE=<your profile> node scripts/capture-textract-fixture.js fixtures/images/*.png
+ *
+ * With --analyze-id, saves the AnalyzeID response instead (about US$0.025 per image).
+ * With --nric-query, saves the NRIC query response (sex and name) instead (about US$0.015 per image).
  */
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { logger } = require("@crm/shared");
-const { detectDocumentText, fixturePath, FIXTURE_DIR } = require("../src/textract");
+const {
+    detectDocumentText,
+    analyzeId,
+    queryNric,
+    ANALYZE_ID_SUFFIX,
+    NRIC_QUERY_SUFFIX,
+    fixturePath,
+    FIXTURE_DIR,
+} = require("../src/textract");
 
-async function main(files) {
+async function main(args) {
+    const useAnalyzeId = args.includes("--analyze-id");
+    const useNricQuery = args.includes("--nric-query");
+    const files = args.filter((arg) => !arg.startsWith("--"));
+    const read = useAnalyzeId ? analyzeId : useNricQuery ? queryNric : detectDocumentText;
+    const suffix = useAnalyzeId ? ANALYZE_ID_SUFFIX : useNricQuery ? NRIC_QUERY_SUFFIX : "";
     if (files.length === 0) {
         throw new Error("Usage: node scripts/capture-textract-fixture.js <image> [<image> ...]");
     }
     await fs.mkdir(FIXTURE_DIR, { recursive: true });
     for (const file of files) {
         const bytes = await fs.readFile(file);
-        const response = await detectDocumentText(bytes, { mode: "live" });
-        const out = fixturePath(bytes);
+        const response = await read(bytes, { mode: "live" });
+        const out = fixturePath(bytes, undefined, suffix);
         await fs.writeFile(out, `${JSON.stringify(response, null, 2)}\n`);
         const lines = (response.Blocks || []).filter((b) => b.BlockType === "LINE").length;
         logger.info("Saved Textract fixture", {

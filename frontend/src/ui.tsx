@@ -91,9 +91,9 @@ const toneMap: Record<Tone, string> = {
   violet: 'text-violet border-violet/40 bg-violet/10',
 }
 
-export function Badge({ children, tone = 'neutral', dot }: { children: React.ReactNode; tone?: Tone; dot?: boolean }) {
+export function Badge({ children, tone = 'neutral', dot, title }: { children: React.ReactNode; tone?: Tone; dot?: boolean; title?: string }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] px-2 py-0.5 border ${toneMap[tone]}`}>
+    <span title={title} className={`inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] px-2 py-0.5 border ${toneMap[tone]}`}>
       {dot && <span className="w-1.5 h-1.5 rounded-full bg-current" />}
       {children}
     </span>

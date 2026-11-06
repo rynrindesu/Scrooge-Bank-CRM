@@ -8,7 +8,9 @@ upload to s3://crm-client-documents-<acct>/onboarding/{jobId}/<file>
        1. job Open -> ExtractionPending             (committed with its audit entry)
        2. download + check: JPEG / PNG / single-page PDF, max 5 MB
        3. Textract DetectDocumentText
-       4. parse NRIC (labels) or passport (MRZ) into fields + confidence
+       4. parse NRIC (labels) or passport (MRZ, confirmed against the printed page) into fields + confidence;
+          a passport below the threshold gets a second read with Textract AnalyzeID, and an
+          NRIC whose gender or name is below it asks Textract for both fields directly
        5. one transaction: draft + ExtractionReady (>= threshold) or ManualReview + audit
   unreadable file             -> ManualReview with extraction_error
   temporary error (throttling) -> SQS retries; on the 3rd attempt -> ManualReview
@@ -28,7 +30,7 @@ The job only ever moves forward: every update checks the current status, so dupl
 | `src/s3.js`, `src/textract.js`, `src/filetype.js`, `src/settings.js` | Download, Textract (`live` / `fixture`), file type check, settings |
 | `../../migrations/001_onboarding_job.sql` | The `onboarding_job` table |
 | `../../../infrastructure/extraction.yaml` | CloudFormation stack `crm-extraction` |
-| `fixtures/images/` | Specimen IDs only: a mock NRIC and the ICAO 9303 "Utopia" passport, plus test variants (NRIC sideways, passport upside down, NRIC with glare that goes to ManualReview). Never real documents |
+| `fixtures/images/` | Specimen IDs only: a mock NRIC and a mock Swedish passport built on the ICAO 9303 specimen (ERIKSSON ANNA MARIA), plus test variants (NRIC sideways, passport upside down, NRIC with glare that goes to ManualReview). Never real documents |
 | `fixtures/textract/` | Real Textract responses for those images, named by the image's sha256 |
 | `test-env/` | Local Postgres + S3 stand-in for integration tests |
 

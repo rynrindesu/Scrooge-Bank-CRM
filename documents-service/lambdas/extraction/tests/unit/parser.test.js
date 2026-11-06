@@ -3,13 +3,17 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
     parseDocument,
+    readIdDocument,
+    confirmNric,
+    EXPECTED_FIELDS,
     decideStatus,
     splitFullName,
     isValidNric,
     mrzCheckDigit,
     parseNricBack,
 } = require("../../src/parser");
-const { savedResponse, responseOf, turned } = require("./helpers");
+const { savedResponse, savedTestId, testIdsIn, responseOf, turned } = require("./helpers");
+const { NRIC_QUERY_SUFFIX } = require("../../src/textract");
 
 const values = (fields) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value]));
 
@@ -27,11 +31,23 @@ test("NRIC specimen: extracts every field with its line's confidence", () => {
         firstName: "AH KOW",
         lastName: "TAN",
     });
-    assert.equal(result.fields.fullName.confidence, 94.03);
-    assert.equal(result.fields.idNumber.confidence, 99.93);
+    assert.equal(result.fields.fullName.confidence, 87.88);
+    assert.equal(result.fields.idNumber.confidence, 99.96);
     assert.deepEqual(result.missing, []);
-    // Lowest expected field: the name line (94.03).
-    assert.equal(result.overallConfidence, 94.03);
+    // Lowest expected field: the name line (87.88 since Textract's November change).
+    assert.equal(result.overallConfidence, 87.88);
+});
+
+test("NRIC specimen: the NRIC query confirms the low name and gender lines", () => {
+    const first = parseDocument("NRIC", savedResponse("nric-specimen-front.png"));
+    const result = confirmNric(first, savedResponse("nric-specimen-front.png", NRIC_QUERY_SUFFIX), EXPECTED_FIELDS.NRIC);
+
+    assert.deepEqual(values(result.fields), values(first.fields));
+    assert.equal(result.fields.fullName.confidence, 98);
+    assert.equal(result.fields.firstName.confidence, 98);
+    assert.equal(result.fields.lastName.confidence, 98);
+    assert.equal(result.fields.gender.confidence, 100);
+    assert.equal(result.overallConfidence, 98);
 });
 
 test("Passport specimen: reads the MRZ and fixes Textract's UT0 (zero) misread", () => {
@@ -44,23 +60,25 @@ test("Passport specimen: reads the MRZ and fixes Textract's UT0 (zero) misread",
         passportNumber: "L898902C3",
         dateOfBirth: "1974-08-12",
         gender: "Female",
-        nationality: "UTO",
+        nationality: "SWE",
         expiryDate: "2012-04-15",
         firstName: "ANNA MARIA",
         lastName: "ERIKSSON",
     });
     assert.deepEqual(result.missing, []);
-    // MRZ line 1 was read at 82.55%: lowest field, below the default threshold of 90.
-    assert.equal(result.fields.fullName.confidence, 82.55);
-    assert.equal(result.overallConfidence, 82.55);
+    // The MRZ lines were read at 82.55% and 91.07%, but the printed page agrees with them at a higher confidence.
+    assert.ok(result.fields.fullName.confidence > 90);
+    assert.ok(result.overallConfidence > 90);
 });
 
-test("NRIC specimen photographed sideways: same values as upright, still ExtractionReady", () => {
+test("NRIC specimen photographed sideways: same values as upright, ExtractionReady after the NRIC query", () => {
     const upright = parseDocument("NRIC", savedResponse("nric-specimen-front.png"));
-    const result = parseDocument("NRIC", savedResponse("nric-specimen-sideways.png"));
+    const first = parseDocument("NRIC", savedResponse("nric-specimen-sideways.png"));
+    const result = confirmNric(first, savedResponse("nric-specimen-sideways.png", NRIC_QUERY_SUFFIX), EXPECTED_FIELDS.NRIC);
 
     assert.deepEqual(values(result.fields), values(upright.fields));
     assert.deepEqual(result.missing, []);
+    assert.equal(decideStatus(first.overallConfidence, 90), "ManualReview");
     assert.equal(decideStatus(result.overallConfidence, 90), "ExtractionReady");
 });
 
@@ -272,8 +290,8 @@ test("Passport: a misread passport number (check digit fails) counts as missing"
     const result = parseDocument(
         "Passport",
         responseOf([
-            ["P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<"],
-            ["L898902C46UTO7408122F1204159ZE184226B<<<<<10"],
+            ["P<SWEERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<"],
+            ["L898902C46SWE7408122F1204159ZE184226B<<<<<10"],
         ]),
     );
     assert.equal(result.fields.passportNumber.value, null);
@@ -286,7 +304,7 @@ test("Passport: spaces and letter/digit swaps inside the MRZ are tolerated", () 
         "Passport",
         responseOf([
             ["P<UT0 ERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<"],
-            ["L898902C36UTO74O8122F12O4159ZE184226B<<<<<10"],
+            ["L898902C36SWE74O8122F12O4159ZE184226B<<<<<10"],
         ]),
     );
     assert.equal(result.fields.lastName.value, "ERIKSSON");
@@ -294,8 +312,319 @@ test("Passport: spaces and letter/digit swaps inside the MRZ are tolerated", () 
     assert.equal(result.fields.expiryDate.value, "2012-04-15");
 });
 
+const PRINTED_PAGE = [
+    ["Type / Code / Passport No.", 99, 0.13, 0.29],
+    ["P SWE L898902C3", 99.5, 0.16, 0.29],
+    ["Surname", 99, 0.21, 0.29],
+    ["ERIKSSON", 99.4, 0.25, 0.29],
+    ["Given names", 99, 0.3, 0.29],
+    ["ANNA MARIA", 99.3, 0.33, 0.29],
+    ["Nationality", 99, 0.38, 0.29],
+    ["SWEDISH", 99, 0.42, 0.29],
+    ["Date of birth / Sex", 99, 0.47, 0.29],
+    ["12 AUG 1974 F", 99.2, 0.5, 0.29],
+    ["Date of expiry", 99, 0.55, 0.29],
+    ["15 APR 2012", 99.1, 0.59, 0.29],
+];
+const MRZ_1 = "P<SWEERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<";
+const MRZ_2 = "L898902C36SWE7408122F1204159ZE184226B<<<<<10";
+const idDocument = (fields) =>
+    readIdDocument({
+        IdentityDocuments: [
+            {
+                IdentityDocumentFields: Object.entries(fields).map(([type, [text, confidence]]) => ({
+                    Type: { Text: type },
+                    ValueDetection: { Text: text, Confidence: confidence },
+                })),
+            },
+        ],
+    });
+
+test("Passport: MRZ fields the printed page agrees with take the printed page's higher confidence", () => {
+    const result = parseDocument("Passport", responseOf([...PRINTED_PAGE, [MRZ_1, 70, 0.8, 0.03], [MRZ_2, 75, 0.88, 0.03]]));
+    assert.deepEqual(result.missing, []);
+    assert.equal(result.fields.fullName.confidence, 99.3);
+    assert.equal(result.fields.passportNumber.confidence, 99.5);
+    assert.equal(result.fields.nationality.confidence, 99.5);
+    assert.equal(result.fields.dateOfBirth.confidence, 99.2);
+    assert.equal(result.fields.gender.confidence, 99.2);
+    assert.equal(result.fields.expiryDate.confidence, 99.1);
+    assert.equal(result.overallConfidence, 99.1);
+});
+
+test("Passport: printed values that disagree with the MRZ don't raise its confidence", () => {
+    const wrong = PRINTED_PAGE.map((line) => {
+        const text = { "P SWE L898902C3": "P ABC X1234567", ERIKSSON: "ERIKSON", "12 AUG 1974 F": "13 AUG 1974 M", "15 APR 2012": "16 APR 2012" }[line[0]];
+        return text ? [text, ...line.slice(1)] : line;
+    });
+    const result = parseDocument("Passport", responseOf([...wrong, [MRZ_1, 70, 0.8, 0.03], [MRZ_2, 75, 0.88, 0.03]]));
+    assert.equal(result.fields.fullName.value, "ANNA MARIA ERIKSSON");
+    assert.equal(result.fields.fullName.confidence, 70);
+    assert.equal(result.fields.passportNumber.confidence, 75);
+    assert.equal(result.fields.nationality.confidence, 75);
+    assert.equal(result.fields.dateOfBirth.confidence, 75);
+    assert.equal(result.fields.gender.confidence, 75);
+    assert.equal(result.fields.expiryDate.confidence, 75);
+    assert.equal(result.overallConfidence, 70);
+});
+
+test("Passport: without MRZ line 1, the name comes from the printed page", () => {
+    const result = parseDocument("Passport", responseOf([...PRINTED_PAGE, [MRZ_2, 97, 0.88, 0.03]]));
+    assert.deepEqual(result.missing, []);
+    assert.equal(result.fields.fullName.value, "ANNA MARIA ERIKSSON");
+    assert.equal(result.fields.firstName.value, "ANNA MARIA");
+    assert.equal(result.fields.lastName.value, "ERIKSSON");
+});
+
+test("Passport: without MRZ line 1, a label with no value under it leaves the name missing", () => {
+    const noSurname = PRINTED_PAGE.filter((line) => line[0] !== "ERIKSSON");
+    const result = parseDocument("Passport", responseOf([...noSurname, [MRZ_2, 97, 0.88, 0.03]]));
+    assert.deepEqual(result.missing, ["fullName"]);
+    assert.equal(result.overallConfidence, 0);
+});
+
+test("Passport: MRZ line 2 of a number starting with P isn't mistaken for line 1", () => {
+    const line2 = "P7314353E9PHL9403280F3203271ZE7314353<<<<<18";
+    const result = parseDocument("Passport", responseOf([[line2, 97]]));
+    assert.equal(result.fields.passportNumber.value, "P7314353E");
+    assert.equal(result.fields.dateOfBirth.value, "1994-03-28");
+    assert.equal(result.fields.fullName.value, null);
+});
+
+test("Passport: the printed page alone is not enough, so no MRZ still means every field is missing", () => {
+    const result = parseDocument("Passport", responseOf(PRINTED_PAGE));
+    assert.equal(result.missing.length, 6);
+    assert.equal(result.overallConfidence, 0);
+});
+
+test("Passport second read: AnalyzeID's MRZ fills in lines DetectDocumentText skipped", () => {
+    const second = idDocument({ MRZ_CODE: [`${MRZ_1}\n${MRZ_2}`, 75], LAST_NAME: ["ERIKSSON", 98], FIRST_NAME: ["ANNA", 97] });
+    const result = parseDocument("Passport", responseOf(PRINTED_PAGE), { idDocument: second });
+    assert.deepEqual(result.missing, []);
+    assert.equal(result.fields.passportNumber.value, "L898902C3");
+    assert.equal(result.overallConfidence, 99.1);
+});
+
+test("Passport second read: a low name read rises only if AnalyzeID agrees with it", () => {
+    const lowSurname = PRINTED_PAGE.map((line) => (line[0] === "ERIKSSON" ? ["ERIKSSON", 60, line[2], line[3]] : line));
+    const lines = responseOf([...lowSurname, [MRZ_2, 97, 0.88, 0.03]]);
+    const agrees = parseDocument("Passport", lines, { idDocument: idDocument({ LAST_NAME: ["ERIKSSON", 98], FIRST_NAME: ["ANNA", 97] }) });
+    assert.equal(agrees.fields.fullName.confidence, 98);
+    const disagrees = parseDocument("Passport", lines, { idDocument: idDocument({ LAST_NAME: ["ERICSON", 98], FIRST_NAME: ["ANNA", 97] }) });
+    assert.equal(disagrees.fields.fullName.confidence, 60);
+    assert.equal(disagrees.overallConfidence, 60);
+});
+
+test("Passport second read: an AnalyzeID MRZ that fails its check digits is not trusted", () => {
+    const badLine2 = "L898902C46SWE7408123F1204158ZE184226B<<<<<10";
+    const second = idDocument({ MRZ_CODE: [`${MRZ_1}\n${badLine2}`, 75] });
+    const result = parseDocument("Passport", responseOf(PRINTED_PAGE), { idDocument: second });
+    assert.ok(result.missing.includes("passportNumber"));
+    assert.ok(result.missing.includes("dateOfBirth"));
+    assert.equal(result.overallConfidence, 0);
+});
+
+const pageWith = (text, replacement, confidence) =>
+    PRINTED_PAGE.map((line) => (line[0] === text ? [replacement, confidence, line[2], line[3]] : line));
+
+test("Passport second read: FIRST_NAME alone can't confirm a misread second given name", () => {
+    const lines = responseOf([...pageWith("ANNA MARIA", "ANNA MARLA", 60), [MRZ_2, 97, 0.88, 0.03]]);
+    const result = parseDocument("Passport", lines, { idDocument: idDocument({ LAST_NAME: ["ERIKSSON", 98], FIRST_NAME: ["ANNA", 97] }) });
+    assert.equal(result.fields.fullName.value, "ANNA MARLA ERIKSSON");
+    assert.equal(result.fields.fullName.confidence, 60);
+    assert.equal(result.overallConfidence, 60);
+});
+
+test("Passport second read: FIRST_NAME plus MIDDLE_NAME confirm all the given names", () => {
+    const lines = responseOf([...pageWith("ANNA MARIA", "ANNA MARIA", 60), [MRZ_2, 97, 0.88, 0.03]]);
+    const split = parseDocument("Passport", lines, {
+        idDocument: idDocument({ LAST_NAME: ["ERIKSSON", 98], FIRST_NAME: ["ANNA", 97], MIDDLE_NAME: ["MARIA", 96] }),
+    });
+    assert.equal(split.fields.fullName.confidence, 96);
+    const together = parseDocument("Passport", lines, { idDocument: idDocument({ LAST_NAME: ["ERIKSSON", 98], FIRST_NAME: ["ANNA MARIA", 97] }) });
+    assert.equal(together.fields.fullName.confidence, 97);
+});
+
+test("Passport second read: AnalyzeID's name can't confirm its own MRZ line 1", () => {
+    const unreadName = PRINTED_PAGE.filter((line) => line[0] !== "ERIKSSON" && line[0] !== "ANNA MARIA");
+    const second = idDocument({
+        MRZ_CODE: [`${MRZ_1.replace("ERIKSSON", "ERIKSSUN")}\n${MRZ_2}`, 75],
+        LAST_NAME: ["ERIKSSUN", 98],
+        FIRST_NAME: ["ANNA", 97],
+        MIDDLE_NAME: ["MARIA", 97],
+    });
+    const result = parseDocument("Passport", responseOf(unreadName), { idDocument: second });
+    assert.equal(result.fields.fullName.value, "ANNA MARIA ERIKSSUN");
+    assert.equal(result.fields.fullName.confidence, 75);
+    assert.equal(result.overallConfidence, 75);
+});
+
+test("Passport second read: AnalyzeID confirms its MRZ line 1 when the printed page reads the same name", () => {
+    const second = idDocument({
+        MRZ_CODE: [`${MRZ_1}\n${MRZ_2}`, 75],
+        LAST_NAME: ["ERIKSSON", 98],
+        FIRST_NAME: ["ANNA", 97],
+        MIDDLE_NAME: ["MARIA", 97],
+    });
+    const result = parseDocument("Passport", responseOf(pageWith("ERIKSSON", "ERIKSSON", 60)), { idDocument: second });
+    assert.equal(result.fields.fullName.value, "ANNA MARIA ERIKSSON");
+    assert.equal(result.fields.fullName.confidence, 98);
+});
+
+test("readIdDocument copes with an empty response", () => {
+    assert.deepEqual(readIdDocument({}), { mrzLines: [], lastName: undefined, givenNames: undefined });
+});
+
+// ---------- Mock IDs, with responses saved from live Textract on 2026-11-05 ----------
+
+const readMockPassport = (name) => {
+    const { detect, analyzeId } = savedTestId(name);
+    const first = parseDocument("Passport", detect);
+    return first.overallConfidence >= 90 || !analyzeId
+        ? first
+        : parseDocument("Passport", detect, { idDocument: readIdDocument(analyzeId) });
+};
+
+for (const name of testIdsIn("passport")) {
+    test(`Mock ${name}: every field read, above the threshold`, () => {
+        const result = readMockPassport(name);
+        assert.deepEqual(result.missing, []);
+        assert.ok(result.overallConfidence >= 90, `overall ${result.overallConfidence}`);
+    });
+}
+
+for (const [name, missing] of [
+    ["fail/passport/passport-blurred.png", 6],
+    ["fail/passport/passport-glare-over-mrz.png", 6],
+    ["fail/passport/passport-wrong-mrz-check-digit.png", 1],
+]) {
+    test(`Mock ${name}: still fails, with ${missing} missing`, () => {
+        const result = readMockPassport(name);
+        assert.equal(result.missing.length, missing);
+        assert.equal(result.overallConfidence, 0);
+    });
+}
+
+// ---------- NRIC gender second read ----------
+
+const NRIC_LINES = [
+    ["S1234567D", 99, 0.1, 0.3],
+    ["Name", 99, 0.2, 0.3],
+    ["TAN AH KOW", 99, 0.25, 0.3],
+    ["Date of birth", 99, 0.4, 0.3],
+    ["01-01-1990", 99, 0.45, 0.3],
+    ["Sex", 99, 0.4, 0.7],
+    ["M", 89.84, 0.45, 0.7],
+    ["Country/Place of birth", 99, 0.6, 0.3],
+    ["SINGAPORE", 99, 0.65, 0.3],
+];
+/** A query response with these answers to one alias (GENDER by default), as Textract links them. */
+const aliasAnswers = (alias, pairs) => {
+    const results = pairs.map(([Text, Confidence], i) => ({ BlockType: "QUERY_RESULT", Id: `${alias}-${i}`, Text, Confidence }));
+    const query = { BlockType: "QUERY", Id: `${alias}-q`, Query: { Alias: alias }, Relationships: results.length ? [{ Type: "ANSWER", Ids: results.map((r) => r.Id) }] : [] };
+    return [query, ...results];
+};
+const answers = (...pairs) => ({ Blocks: aliasAnswers("GENDER", pairs) });
+const query = (byAlias) => ({ Blocks: Object.entries(byAlias).flatMap(([alias, pairs]) => aliasAnswers(alias, pairs)) });
+const lowGenderNric = () => parseDocument("NRIC", responseOf(NRIC_LINES));
+const confirm = (query, parsed = lowGenderNric()) => confirmNric(parsed, query, EXPECTED_FIELDS.NRIC);
+
+test("NRIC gender: an agreeing query answer raises the field and the overall confidence", () => {
+    assert.equal(lowGenderNric().overallConfidence, 89.84);
+    const result = confirm(answers(["M", 100]));
+    assert.equal(result.fields.gender.value, "Male");
+    assert.equal(result.fields.gender.confidence, 100);
+    assert.equal(result.overallConfidence, 99);
+});
+
+test("NRIC gender: the overall confidence is still the lowest field", () => {
+    const lowName = NRIC_LINES.map((l) => (l[0] === "TAN AH KOW" ? ["TAN AH KOW", 87, l[2], l[3]] : l));
+    const result = confirm(answers(["M", 100]), parseDocument("NRIC", responseOf(lowName)));
+    assert.equal(result.overallConfidence, 87);
+});
+
+test("NRIC gender: a different answer changes nothing", () => {
+    const parsed = lowGenderNric();
+    assert.deepEqual(confirm(answers(["F", 100]), parsed), parsed);
+});
+
+test("NRIC gender: an unclear or conflicting answer changes nothing", () => {
+    const parsed = lowGenderNric();
+    assert.deepEqual(confirm(answers(["-", 100]), parsed), parsed);
+    assert.deepEqual(confirm(answers(["M", 100], ["F", 90]), parsed), parsed);
+    assert.deepEqual(confirm(answers(), parsed), parsed);
+    assert.deepEqual(confirm({}, parsed), parsed);
+});
+
+test("NRIC gender: a low-confidence answer never lowers or falsely raises the score", () => {
+    const result = confirm(answers(["M", 45]));
+    assert.equal(result.fields.gender.confidence, 89.84);
+    assert.equal(result.overallConfidence, 89.84);
+});
+
+const lowNameNric = () =>
+    parseDocument("NRIC", responseOf(NRIC_LINES.map((l) => (l[0] === "TAN AH KOW" ? ["TAN AH KOW", 87.88, l[2], l[3]] : l === NRIC_LINES[6] ? ["M", 99, l[2], l[3]] : l))));
+
+test("NRIC name: an answer with the whole name raises the name parts and the overall confidence", () => {
+    const parsed = lowNameNric();
+    assert.equal(parsed.overallConfidence, 87.88);
+    const result = confirmNric(parsed, query({ NAME: [["Tan  Ah Kow", 98]] }), EXPECTED_FIELDS.NRIC);
+    for (const key of ["fullName", "firstName", "lastName"]) assert.equal(result.fields[key].confidence, 98);
+    assert.equal(result.fields.gender.confidence, 99);
+    assert.equal(result.overallConfidence, 98);
+});
+
+test("NRIC name: a partial, different or conflicting answer changes nothing", () => {
+    const parsed = lowNameNric();
+    const check = (pairs) => assert.deepEqual(confirmNric(parsed, query({ NAME: pairs }), EXPECTED_FIELDS.NRIC), parsed);
+    check([["TAN", 99]]);
+    check([["TAN AH KOW 01-01-1990", 99]]);
+    check([["TAN AH KAW", 99]]);
+    check([["TAN AH KOW", 99], ["TAN AH KAW", 90]]);
+    check([]);
+});
+
+test("NRIC name: an answer to the sex question never confirms the name", () => {
+    const parsed = lowNameNric();
+    const result = confirmNric(parsed, query({ GENDER: [["TAN AH KOW", 99]] }), EXPECTED_FIELDS.NRIC);
+    assert.equal(result.fields.fullName.confidence, 87.88);
+    assert.equal(result.overallConfidence, 87.88);
+});
+
+test("NRIC query: name and gender are confirmed together, each on its own answer", () => {
+    const parsed = parseDocument("NRIC", responseOf(NRIC_LINES.map((l) => (l[0] === "TAN AH KOW" ? ["TAN AH KOW", 87.88, l[2], l[3]] : l))));
+    const both = confirmNric(parsed, query({ GENDER: [["M", 100]], NAME: [["TAN AH KOW", 98]] }), EXPECTED_FIELDS.NRIC);
+    assert.equal(both.overallConfidence, 98);
+    const genderOnly = confirmNric(parsed, query({ GENDER: [["M", 100]], NAME: [["TAN", 98]] }), EXPECTED_FIELDS.NRIC);
+    assert.equal(genderOnly.fields.gender.confidence, 100);
+    assert.equal(genderOnly.overallConfidence, 87.88);
+});
+
+for (const name of testIdsIn("ic")) {
+    test(`Mock ${name}: every field read, above the threshold`, () => {
+        const { detect, nricQuery } = savedTestId(name);
+        const first = parseDocument("NRIC", detect);
+        const result = nricQuery ? confirmNric(first, nricQuery, EXPECTED_FIELDS.NRIC) : first;
+        assert.deepEqual(result.missing, []);
+        assert.ok(result.overallConfidence >= 90, `overall ${result.overallConfidence}`);
+    });
+}
+
+for (const name of [
+    "fail/ic/ic-blurred.png",
+    "fail/ic/ic-cropped-bottom.png",
+    "fail/ic/ic-glare-over-number-and-name.png",
+    "fail/ic/ic-wrong-check-letter.png",
+]) {
+    test(`Mock ${name}: still fails`, () => {
+        const result = parseDocument("NRIC", savedTestId(name).detect);
+        assert.ok(result.missing.length > 0);
+        assert.equal(result.overallConfidence, 0);
+    });
+}
+
 test("Passport: no MRZ found means every field is missing", () => {
-    const result = parseDocument("Passport", responseOf([["UTOPIA"], ["PASSPORT"]]));
+    const result = parseDocument("Passport", responseOf([["SWEDEN"], ["PASSPORT"]]));
     assert.equal(result.missing.length, 6);
     assert.equal(result.overallConfidence, 0);
 });

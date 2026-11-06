@@ -1,7 +1,7 @@
 import { canViewClient } from './client-access.js'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useHighRiskWatchlist, ChurnTaskCompleteModal, ChurnTaskRiskDetail } from './ChurnRisk'
-import { isChurnTask, CHURN_TASK_TITLE, churnTaskSummary } from './churn-view.js'
+import { isChurnTask, CHURN_TASK_TITLE, churnTaskSummary, riskLabel as sharedRiskLabel, UNSCORED_HINT } from './churn-view.js'
 import { useStore, type IngestionBatch, fmtMoney, fmtDate, fmtTime, userName, RISK_ANALYSIS_DURATION_MS, COMPLAINT_STATUSES, type ComplaintStatus, type Account, type TaskCompletionResult, type UpdateClientResult, validateClientField, singaporeLocation, GENDER_OPTIONS, type ClientFieldKey, needsFollowUpTask, EXTRACTION_THRESHOLD, type OnboardingJob, type OnboardingJobStatus, goalProgress, type GoalDiscussionInput, type ClientGoal, type InteractionInput, type Client, type RiskLevel, type Task, type Interaction, type Transaction, type User } from './store'
 import { Panel, Button, Field, Input, Select, Textarea, Badge, Modal, Drawer, ConfirmDialog, Empty, KeyVal, Toast, DashCard } from './ui'
 import { ReasonDialog } from './ReasonDialog'
@@ -27,7 +27,7 @@ function useVisibleClients() {
 type Tone = 'signal' | 'amber' | 'danger' | 'neutral' | 'cyan' | 'violet'
 const verifyTone = (s: Client['verificationStatus']): Tone => (s === 'Verified' ? 'signal' : s === 'Rejected' ? 'danger' : 'amber')
 const riskTone = (l: RiskLevel): Tone => (l === 'High' ? 'danger' : l === 'Med' ? 'amber' : l === 'Unscored' ? 'neutral' : 'signal')
-const riskLabel = (l: RiskLevel) => (l === 'Med' ? 'Medium' : l)
+const riskLabel = (l: RiskLevel): string => sharedRiskLabel(l)
 // Unscored clients have no score, so show a dash instead of a number
 const riskScoreText = (score: number | null) => (score === null ? '—' : (score * 100).toFixed(0))
 const basedOnText = (count: number) => `Based on ${count} active account${count === 1 ? '' : 's'}`
@@ -313,7 +313,7 @@ function AgentOverview({ agent, onBack, backLabel = 'All Agents', onViewAllRisk,
   if (viewedClient) return <ClientDetail client={viewedClient} readOnly backLabel={agent.name} onBack={() => setViewClientId(null)} onViewChurnDetails={onViewChurnDetails} />
 
   const byDueDate = (a: Task, b: Task) => +new Date(a.dueDate) - +new Date(b.dueDate)
-  const riskGroups = ([['High', 'High Risk'], ['Med', 'Medium Risk'], ['Low', 'Low Risk'], ['Unscored', 'Unscored']] as const).map(([level, label]) => ({
+  const riskGroups = ([['High', 'High Risk'], ['Med', 'Medium Risk'], ['Low', 'Low Risk'], ['Unscored', riskLabel('Unscored')]] as const).map(([level, label]) => ({
     level,
     label,
     rows: risks.filter((risk) => risk.riskLevel === level).sort((a, b) => (b.riskScore ?? -1) - (a.riskScore ?? -1)),
@@ -415,7 +415,7 @@ function AgentOverview({ agent, onBack, backLabel = 'All Agents', onViewAllRisk,
                       <div className="min-w-0">
                         <div className="text-[13px] text-fg">{client.firstName} {client.lastName} <span className="font-mono text-[11px] text-fg-faint">· {client.id}</span></div>
                         <div className="font-mono text-[10px] text-fg-faint mt-0.5 line-clamp-1">
-                          {risk.riskLevel === 'Unscored' ? 'Not scored yet' : `${basedOnText(risk.basedOnAccountCount)}${risk.reasons[0] ? ` · ${risk.reasons[0]}` : ''}`}
+                          {risk.riskLevel === 'Unscored' ? UNSCORED_HINT : `${basedOnText(risk.basedOnAccountCount)}${risk.reasons[0] ? ` · ${risk.reasons[0]}` : ''}`}
                         </div>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
