@@ -23,3 +23,8 @@ test('disabled auditing or workers do not require unused queues; local developme
   assert.doesNotThrow(()=>configured({WORKER_ENABLED:'false',MAINTENANCE_QUEUE_URL:'',AUTH_AUDIT_QUEUE_URL:''}));
   assert.doesNotThrow(()=>configured({NODE_ENV:'development',MAINTENANCE_QUEUE_URL:'',AUTH_AUDIT_QUEUE_URL:''}));
 });
+test('MFA exemptions default to empty and parse comma-separated subjects',()=>{
+  assert.deepEqual(configured({MFA_EXEMPT_SUBJECTS:''}).mfaExemptSubjects,new Set());
+  const config=configured({MFA_EXEMPT_SUBJECTS:' user-1, ,user-2,user-1 '});
+  assert.deepEqual(config.mfaExemptSubjects,new Set(['user-1','user-2']));
+});
