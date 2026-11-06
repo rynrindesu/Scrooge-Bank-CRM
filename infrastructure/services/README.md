@@ -157,6 +157,30 @@ and `certs/global-bundle.pem` must exist. The Docker build now fails immediately
 that public bundle is missing. The file remains ignored in Git; automated builds
 download it, rather than depending on a developer's untracked file.
 
+## Assessor MFA exemptions
+
+The `MfaExemptSubjects` stack parameter supplies the User Service's
+`MFA_EXEMPT_SUBJECTS` environment variable and defaults to empty. To enable the
+exemption for `admin@crm.com` and `agent1@crm.com`, add this option to the deploy
+helper command above:
+
+```sh
+--mfa-exempt-subjects 'd90a356c-f021-70de-0926-2fa4fc667424,399ad5ac-3081-70f2-60e0-7d6dbeec88f9'
+```
+
+For a direct CloudFormation deployment, pass the same comma-separated value as
+`MfaExemptSubjects`. The helper and routine CI deployments preserve the stack
+value when they omit the parameter. Pass `--mfa-exempt-subjects ''` to clear it.
+For local use, set `MFA_EXEMPT_SUBJECTS` in the ignored `user-service/.env`.
+
+The service matches the verified Cognito `sub` during code exchange and refresh.
+An exempt account can complete registration with `mfa_enabled=false` if it has
+never enrolled. Cognito controls token issuance before the CRM callback. The
+pool template currently requires TOTP, so enabling the User Service exemption
+also requires a separate Cognito change before assessors can sign in without TOTP.
+After both changes, verify first sign-in and refresh for the assessor accounts
+and confirm an ordinary unenrolled account still cannot get a CRM session.
+
 ## Acceptance
 
 ```sh
