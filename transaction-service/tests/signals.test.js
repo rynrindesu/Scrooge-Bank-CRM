@@ -130,3 +130,38 @@ test('only service tokens get in: no token 401, Agents and Admins 403', async (t
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).items[0].clientId, C1);
 });
+
+test('a full page of clients fits the body limit, and other routes keep the smaller limit', async (t) => {
+  const payloads = { service: { client_id: 'internal', scope: 'crm/internal' } };
+  const verifier = { verify: async (token) => { if (!payloads[token]) throw new Error('bad'); return payloads[token]; } };
+  const db = fakeDb();
+  const app = createApp({ db, verifier, checkActive: async () => true });
+  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const post = (path, body) => fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer service' },
+    body: JSON.stringify(body),
+  });
+  const id = (prefix, n) => `${prefix}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const page = (clients, accounts) => ({
+    windowDays: 30,
+    clients: Array.from({ length: clients }, (_, c) => ({
+      clientId: id('aaaaaaaa', c),
+      accountIds: Array.from({ length: accounts }, (_unused, a) => id('bbbbbbbb', c * 1000 + a)),
+    })),
+  });
+
+  // 100 clients with 3 accounts is the required workload and about 18 KB: it used to fail with a 400.
+  const workload = page(100, 3);
+  assert.ok(Buffer.byteLength(JSON.stringify(workload)) > 16 * 1024);
+  assert.equal((await post('/api/transactions/signals', workload)).status, 200);
+  // The most the route accepts must also fit.
+  assert.equal((await post('/api/transactions/signals', page(100, 100))).status, 200);
+  // Anything larger is refused before it reaches the route.
+  assert.equal((await post('/api/transactions/signals', { windowDays: 30, padding: 'x'.repeat(600 * 1024) })).status, 400);
+  // Other routes keep their limit.
+  const big = await post('/api/transactions/account-summaries', { padding: 'x'.repeat(20 * 1024) });
+  assert.equal(big.status, 400);
+  assert.match((await big.json()).error.message, /too large/i);
+});
