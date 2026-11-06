@@ -177,3 +177,13 @@ test('documents-service rows get readable events and targets',async()=>{
     // Other services' rows are untouched.
     assert.equal(onboardingTarget({service:'interactions',crudAction:'Read',entityId:'x'}),null);
 });
+test('P15-03: Changed field suggestions follow the chosen service',async()=>{
+    const {auditFieldSuggestions,AUDIT_FIELDS}=await import('../src/api/audit-view.js');
+    assert.ok(auditFieldSuggestions('clients').includes('address'));
+    assert.ok(auditFieldSuggestions('users').includes('disabledReason'));
+    assert.ok(!auditFieldSuggestions('users').includes('address'));
+    assert.deepEqual(auditFieldSuggestions('transactions'),[]);
+    const all=auditFieldSuggestions('');
+    assert.equal(all.length,new Set(all).size);
+    for(const names of Object.values(AUDIT_FIELDS))for(const name of names)assert.ok(all.includes(name));
+});

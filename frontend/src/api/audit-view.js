@@ -109,7 +109,7 @@ export function readDescription(entry) {
     return null;
 }
 // Documents-service rows (onboarding jobs), labelled the same way as the transaction reads above.
-const fieldName = field => field.replace(/_/g, ' ').replace(/([A-Z])/g, ' $1').toLowerCase().trim();
+export const fieldName = field => field.replace(/_/g, ' ').replace(/([A-Z])/g, ' $1').toLowerCase().trim();
 const JOB_STATUSES = new Map([
     ['ExtractionPending', 'Extraction started'], ['ManualReview', 'Sent to manual review'],
     ['ExtractionReady', 'Extraction ready for review'], ['Confirmed', 'Onboarding confirmed'], ['Discarded', 'Onboarding job discarded'],
@@ -233,4 +233,28 @@ export function mergeAuditRows(state) {
     if (!frontiers.length) return rows;
     const cutoff = frontiers[0];
     return rows.filter(row => compareAuditRows(row, cutoff) <= 0);
+}
+
+// "Changed field" suggestions for the Audit Trail filter (P15-03). The filter matches
+// attributeName exactly, so these are the names each service writes on its Update rows.
+// Keep in step with the auditChanges()/writeAudit() calls in each service.
+const CLIENT_PROFILE_FIELDS = ['fullName', 'firstName', 'lastName', 'dateOfBirth', 'gender',
+    'countryOfBirth', 'nationality', 'email', 'phoneNumber', 'address', 'city', 'state',
+    'country', 'postalCode', 'employmentStatus', 'occupation', 'employerName',
+    'sourceOfIncome', 'annualIncomeBracket'];
+export const AUDIT_FIELDS = {
+    users: ['firstName', 'lastName', 'status', 'disabledReason'],
+    clients: [...CLIENT_PROFILE_FIELDS, 'status', 'assignedAgentId', 'deactivationReason',
+        'reactivationReason', 'accountStatus', 'closureReason'],
+    transactions: [],
+    scoring: ['riskLevel', 'reasoning', 'followUpTask', 'status'],
+    interactions: ['status', 'notes', 'outcome', 'complaint_status', 'current_amount'],
+    documents: [...CLIENT_PROFILE_FIELDS, 'identityNumber', 'expiryDate', 'status',
+        'confirmation', 'extraction', 'extraction_error', 'overall_confidence'],
+};
+
+/** Field names to suggest for one service, or for every service when none is chosen. */
+export function auditFieldSuggestions(service) {
+    const names = service ? AUDIT_FIELDS[service] || [] : Object.values(AUDIT_FIELDS).flat();
+    return [...new Set(names)].sort((a, b) => a.localeCompare(b));
 }
