@@ -44,3 +44,10 @@ export function updateGoalProgress(goal, patch) {
         ...(patch.status === undefined ? {} : { status: patch.status }),
     };
 }
+
+/** Goals have no currency of their own; they use the funding account's currency, SGD when none is linked. */
+export const DEFAULT_GOAL_CURRENCY = 'SGD';
+export function goalCurrency(accountId, accounts = []) {
+    const account = accountId ? accounts.find((item) => item.accountId === accountId) : undefined;
+    return account?.currency || DEFAULT_GOAL_CURRENCY;
+}
