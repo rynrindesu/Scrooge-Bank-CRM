@@ -51,14 +51,17 @@ function createAuth(db,identity,users,config) {
       const registering = isLogin && user?.status === 'PendingRegistration';
       if (pending || !accessAllowed(registering ? {...user,status:'Active'} : user,claims))
         throw new AppError('UNAUTHENTICATED','Account unavailable or session revoked');
-      if (!mfa) throw new AppError('UNAUTHENTICATED','MFA setup is required');
+      if (!mfa && !config.mfaExemptSubjects?.has(claims.sub))
+        throw new AppError('UNAUTHENTICATED','MFA setup is required');
       if (registering) {
-        await tx.query('UPDATE "user" SET status=\'Active\',mfa_enabled=true WHERE user_id=$1',[claims.sub]);
+        await tx.query('UPDATE "user" SET status=\'Active\',mfa_enabled=$2 WHERE user_id=$1',[claims.sub,mfa]);
         await db.writeAudit(tx,{crudAction:'Update',entityId:claims.sub,agentId:claims.sub,
           attributeName:'status',beforeValue:'PendingRegistration',afterValue:'Active'});
         user.status = 'Active';
-      } else if (!user.mfa_enabled) await tx.query('UPDATE "user" SET mfa_enabled=true WHERE user_id=$1',[claims.sub]);
-      user.mfa_enabled = true;
+      } else if (user.mfa_enabled !== mfa) {
+        await tx.query('UPDATE "user" SET mfa_enabled=$2 WHERE user_id=$1',[claims.sub,mfa]);
+      }
+      user.mfa_enabled = mfa;
       if (isLogin) await event(claims.sub,'LOGIN','Success',tx);
       return { accessToken:tokens.access_token,refreshToken:tokens.refresh_token,
         expiresIn:tokens.expires_in,user:publicUser(user) };

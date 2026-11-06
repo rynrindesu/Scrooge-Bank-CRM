@@ -159,12 +159,14 @@ class Deployment:
             print(f'Reusing existing immutable image {image}')
         schedule = ([f'MaintenanceSchedule={self.options.maintenance_schedule}']
                     if self.options.maintenance_schedule else [])
+        mfa_exemptions = ([f'MfaExemptSubjects={self.options.mfa_exempt_subjects}']
+                          if self.options.mfa_exempt_subjects is not None else [])
         command(self.cli + ['cloudformation', 'deploy', '--template-file', str(TEMPLATE),
                            '--stack-name', 'crm-user-service', '--capabilities', 'CAPABILITY_NAMED_IAM',
                            '--role-arn', self.export('crm-iam-DeployRoleArn'), '--no-fail-on-empty-changeset',
                            '--parameter-overrides', f'ImageTag={sha}', f'CpuArchitecture={self.cpu}',
                            f'FrontendOrigin={self.options.frontend_origin}', f'TrustedProxyCidrs={self.proxy_cidrs}',
-                           f'RecoveryAuditStackName={self.options.recovery_stack}'] + schedule)
+                           f'RecoveryAuditStackName={self.options.recovery_stack}'] + schedule + mfa_exemptions)
         self.verify()
 
     def verify(self):
@@ -246,6 +248,8 @@ def main():
     parser.add_argument('--recovery-stack', default='')
     parser.add_argument('--maintenance-schedule', default=None,
                         help='Optional EventBridge UTC cron expression. New stacks default to 03:00 Singapore daily; omission preserves the existing value.')
+    parser.add_argument('--mfa-exempt-subjects',
+                        help='Comma-separated Cognito subs. Omit to preserve the stack value or pass an empty string to clear it.')
     options = parser.parse_args()
     require(options.frontend_origin.startswith('https://') and not options.frontend_origin.endswith('/'),
             'Frontend origin must be HTTPS without a trailing slash.')
