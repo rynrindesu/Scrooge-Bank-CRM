@@ -5,7 +5,7 @@ import { canRecalculate, createRiskController, type RiskSnapshot } from './risk-
 import * as scoringApi from './api/scoring.js'
 import * as clientsApi from './api/clients.js'
 import { useAgentNames, useFlags, useTaskStatuses, ActionsTakenColumn, OversightSummary } from './ChurnRisk'
-import { agentName, formatSgt, taskState } from './churn-view.js'
+import { agentName, formatSgt, taskState, riskLabel, UNSCORED_HINT, PENDING_LABEL, PENDING_HINT } from './churn-view.js'
 
 type Props = {
   onViewClient?: (clientId: string) => void
@@ -17,7 +17,7 @@ type Props = {
 type Actor = { id: string; role: string }
 const LEVELS = ['High', 'Med', 'Low', 'Unscored'] as const
 const tone = (level: RiskLevel) => level === 'High' ? 'danger' : level === 'Med' ? 'amber' : level === 'Low' ? 'signal' : 'neutral'
-const label = (level: RiskLevel) => level === 'Med' ? 'Medium' : level
+const label = (level: RiskLevel): string => riskLabel(level)
 
 export function RiskPage(props: Props) {
   const { currentUser } = useStore()
@@ -102,9 +102,9 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
           {(['all', ...LEVELS, 'pending'] as const).map(value => {
             const count = value === 'all' ? selected.length : selected.filter(client => value === 'pending'
               ? !scores.has(client.clientId) : scores.get(client.clientId)?.riskLevel === value).length
-            return <Button key={value} size="sm" aria-pressed={filter === value} onClick={() => setFilter(value)}>
-              {filter === value && '● '}{value === 'all' ? 'All' : value === 'pending' ? 'Not scored yet' : label(value)} · {count}
-            </Button>
+            return <span key={value} title={value === 'pending' ? PENDING_HINT : value === 'Unscored' ? UNSCORED_HINT : undefined}><Button size="sm" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+              {filter === value && '● '}{value === 'all' ? 'All' : value === 'pending' ? PENDING_LABEL : label(value)} · {count}
+            </Button></span>
           })}
         </div>
         {admin && <div className="flex items-center gap-2">
@@ -148,12 +148,13 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
               <div className="border border-line-soft bg-panel-2 p-4 text-center">
                 <div className="font-mono text-[10px] uppercase text-fg-faint">Risk Score</div>
                 <div className={`mt-2 text-4xl font-mono font-bold ${score?.riskLevel === 'High' ? 'text-danger' : score?.riskLevel === 'Med' ? 'text-amber' : score?.riskLevel === 'Low' ? 'text-signal' : 'text-fg-dim'}`}>{score?.riskScore == null ? '—' : (score.riskScore * 100).toFixed(0)}</div>
-                <div className="mt-2"><Badge tone={score ? tone(score.riskLevel) : 'neutral'} dot>
-                  {score ? score.riskLevel === 'Unscored' ? 'Unscored' : `${label(score.riskLevel)} Risk` : 'Not scored yet'}
+                <div className="mt-2"><Badge tone={score ? tone(score.riskLevel) : 'neutral'} dot
+                  title={!score ? PENDING_HINT : score.riskLevel === 'Unscored' ? UNSCORED_HINT : undefined}>
+                  {score ? score.riskLevel === 'Unscored' ? label(score.riskLevel) : `${label(score.riskLevel)} Risk` : PENDING_LABEL}
                 </Badge></div>
                 <div className="mt-3 h-1 bg-line-soft"><div className={`h-full ${score?.riskLevel === 'High' ? 'bg-danger' : score?.riskLevel === 'Med' ? 'bg-amber' : 'bg-signal'}`} style={{ width: `${(score?.riskScore ?? 0) * 100}%` }} /></div>
                 <div className="mt-2 text-[10px] text-fg-faint">{score
-                  ? score.riskLevel === 'Unscored' ? 'Not scored yet'
+                  ? score.riskLevel === 'Unscored' ? 'Nothing to score yet'
                     : `Based on ${score.basedOnAccountCount} active account${score.basedOnAccountCount === 1 ? '' : 's'}`
                   : 'No saved calculation available.'}</div>
               </div>
@@ -161,8 +162,8 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
                 {/* reasons are the model's top factors; reasoning is the AI-written (Bedrock) explanation */}
                 <div className="mb-2 font-mono text-[10px] uppercase text-fg-faint">Reasons · from the model's signals</div>
                 {high && score.reasons.length ? <ul className="space-y-1.5">{score.reasons.map((reason, i) => <li key={i} className="text-[13px]">▸ {reason}</li>)}</ul>
-                  : <p className="text-[12px] text-fg-dim">{!score ? 'Waiting for the first saved score.'
-                    : score.riskLevel === 'Unscored' ? 'No active accounts, or a new account with no transactions yet.' : high ? 'No saved reasons available.' : '—'}</p>}
+                  : <p className="text-[12px] text-fg-dim">{!score ? PENDING_HINT
+                    : score.riskLevel === 'Unscored' ? UNSCORED_HINT : high ? 'No saved reasons available.' : '—'}</p>}
                 {high && <div className="mt-3 border-t border-line-soft pt-3">
                   <div className="mb-1 font-mono text-[10px] uppercase text-fg-faint">AI reasoning{score.reasoningGeneratedAt ? ` · written ${formatSgt(score.reasoningGeneratedAt, { time: false })}` : ''}</div>
                   <p className={`text-[13px] leading-relaxed ${score.reasoning ? 'text-fg' : 'text-fg-dim'}`}>{score.reasoning || 'AI reasoning is not available for this score.'}</p>

@@ -41,7 +41,7 @@ test('account wording, Singapore times and empty-reasoning text', () => {
     assert.equal(formatSgt('2026-10-23T19:00:00Z'), '24 Oct 2026, 03:00');
     assert.equal(formatSgt('2026-10-23T19:00:00Z', { time: false }), '24 Oct 2026');
     assert.equal(formatSgt(null), '—');
-    assert.equal(noReasoningText(null), 'Not scored yet.');
+    assert.equal(noReasoningText(null), 'Awaiting first score.');
     assert.match(noReasoningText({ riskLevel: 'Unscored' }), /no active accounts/);
     assert.match(noReasoningText({ riskLevel: 'Low' }), /only generated for High/);
 });
@@ -135,4 +135,9 @@ test('clientsAtRisk keeps one level from every page, highest score first', () =>
     assert.deepEqual(clientsAtRisk(clients, risks, 'Unscored').map((c) => c.clientId), ['d']);
     assert.deepEqual(clientsAtRisk(clients, risks, 'none').map((c) => c.clientId), ['e']);
     assert.deepEqual(clientsAtRisk(clients, null, 'High'), []);
+});
+
+test('P11-02: the two no-score states have distinct labels', () => {
+    assert.equal(riskLabel('Unscored'), 'No activity');
+    assert.equal(noReasoningText({ riskLevel: 'Unscored' }).startsWith('No activity: no active accounts'), true);
 });
