@@ -28,6 +28,20 @@ const MAX_ATTEMPTS = 3; // must match the queue's maxReceiveCount in extraction.
 const MAX_BYTES = 5 * 1024 * 1024;
 const KEY_PATTERN = /^onboarding\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[^/]+$/i;
 
+// Errors that a retry may fix. A second read that fails with one of these is thrown so
+// SQS retries the job, except on the final attempt.
+const TEMPORARY_ERRORS = new Set([
+    "ThrottlingException",
+    "ProvisionedThroughputExceededException",
+    "LimitExceededException",
+    "InternalServerError",
+    "ServiceUnavailableException",
+    "TimeoutError",
+]);
+const NETWORK_ERROR_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE", "ENOTFOUND", "EAI_AGAIN"]);
+const isTemporary = (err) =>
+    TEMPORARY_ERRORS.has(err.name) || NETWORK_ERROR_CODES.has(err.code) || (err.$metadata && err.$metadata.httpStatusCode >= 500);
+
 // Textract errors that retrying won't fix: the file itself is the problem.
 const UNREADABLE_DOCUMENT_ERRORS = new Set([
     "UnsupportedDocumentException",
@@ -89,28 +103,62 @@ async function readText(deps, bytes) {
 }
 
 /**
+ * One Textract call for a second read. A temporary error is thrown so SQS retries the
+ * job, unless this is the final attempt. There, and for any other error, it returns
+ * null so the first read stands: the final-attempt fallback would save no draft.
+ */
+async function callSecondRead(call, bytes, job, receiveCount) {
+    try {
+        return await call(bytes);
+    } catch (err) {
+        if (isTemporary(err) && receiveCount < MAX_ATTEMPTS) throw err;
+        logger.warn("Second read failed; keeping the first", { jobId: job.job_id, reason: err.name, attempt: receiveCount });
+        return null;
+    }
+}
+
+/**
+ * Applies a second read. A parsing error here is a bug, not a bad photo: it keeps the
+ * first read, as a draft for the agent, and is logged at error level so it is noticed.
+ * It is not retried, since every attempt would hit the same bug.
+ */
+function applySecondRead(job, parsed, apply) {
+    try {
+        return apply();
+    } catch (err) {
+        logger.error("Second read could not be parsed; keeping the first", {
+            jobId: job.job_id,
+            errorName: err.name,
+            errorMessage: err.message,
+            stack: err.stack,
+        });
+        return parsed;
+    }
+}
+
+/**
  * Parses the document, with a second read when the first falls short. If that read
  * fails, the first one stands and the agent reviews the job as usual.
  * - DetectDocumentText can skip MRZ lines, so a passport below the threshold is read with AnalyzeID.
  * - A lone "M" scores low as a line, so an NRIC whose gender is below the threshold, with
  *   nothing missing, asks Textract for that field directly.
  */
-async function parseWithSecondRead(deps, job, bytes, response) {
+async function parseWithSecondRead(deps, job, bytes, response, receiveCount) {
     const parsed = parseDocument(job.doc_type, response);
     const threshold = deps.settings.confidenceThreshold;
-    try {
-        if (job.doc_type === "Passport" && parsed.overallConfidence < threshold) {
-            const idDocument = readIdDocument(await deps.analyzeId(bytes));
-            return parseDocument(job.doc_type, response, { idDocument });
-        }
-        if (job.doc_type === "NRIC" && parsed.missing.length === 0 && parsed.fields.gender.confidence < threshold) {
-            return confirmGender(parsed, await deps.queryGender(bytes), EXPECTED_FIELDS.NRIC);
-        }
-        return parsed;
-    } catch (err) {
-        logger.warn("Second read failed; keeping the first", { jobId: job.job_id, reason: err.name });
-        return parsed;
+    if (job.doc_type === "Passport" && parsed.overallConfidence < threshold) {
+        const second = await callSecondRead(deps.analyzeId, bytes, job, receiveCount);
+        if (!second) return parsed;
+        return applySecondRead(job, parsed, () =>
+            parseDocument(job.doc_type, response, { idDocument: readIdDocument(second) }),
+        );
     }
+    if (job.doc_type === "NRIC" && parsed.missing.length === 0 && parsed.fields.gender.confidence < threshold) {
+        const second = await callSecondRead(deps.queryGender, bytes, job, receiveCount);
+        if (!second) return parsed;
+        return applySecondRead(job, parsed, () => confirmGender(parsed, second, EXPECTED_FIELDS.NRIC));
+    }
+    return parsed;
 }
 
 /**
@@ -203,7 +251,7 @@ async function runExtraction(bucket, key, { receiveCount = 1, deps = defaultDeps
         // 4-6. Download, read, parse.
         const bytes = await downloadImage(deps, bucket, key);
         const response = await readText(deps, bytes);
-        const parsed = await parseWithSecondRead(deps, job, bytes, response);
+        const parsed = await parseWithSecondRead(deps, job, bytes, response, receiveCount);
         const { overallConfidence, missing } = parsed;
         const status = decideStatus(overallConfidence, deps.settings.confidenceThreshold);
         // The address is checked on review like any field, but doesn't change the status.

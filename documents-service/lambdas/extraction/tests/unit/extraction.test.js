@@ -212,6 +212,53 @@ test("Passport: if the second read fails, the first read stands in ManualReview"
     assert.equal(w.db.job.extraction_error, null);
 });
 
+test("a throttled second read is thrown for SQS to retry", async () => {
+    const passport = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    passport.deps.analyzeId = async () => { throw awsError("ThrottlingException"); };
+    await assert.rejects(run(passport, 1), { name: "ThrottlingException" });
+    assert.equal(passport.db.job.status, "ExtractionPending");
+    assert.equal(passport.db.job.extracted_fields, null);
+
+    const nric = world({ textract: async () => LOW_GENDER_NRIC().detect });
+    nric.deps.queryGender = async () => { throw awsError("ProvisionedThroughputExceededException"); };
+    await assert.rejects(run(nric, 2), { name: "ProvisionedThroughputExceededException" });
+    assert.equal(nric.db.job.status, "ExtractionPending");
+});
+
+test("a throttled second read on the final attempt keeps the first read's draft in ManualReview", async () => {
+    const w = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    w.deps.analyzeId = async () => { throw awsError("ThrottlingException"); };
+
+    assert.equal((await run(w, 3)).outcome, "ManualReview");
+    assert.equal(w.db.job.overall_confidence, 82.55);
+    assert.equal(w.db.job.extracted_fields.passportNumber.value, "L898902C3");
+    assert.equal(w.db.job.extraction_error, null);
+});
+
+test("a second read the parser can't handle keeps the first read and is logged as an error", async (t) => {
+    const lines = [];
+    const write = process.stdout.write.bind(process.stdout);
+    t.mock.method(process.stdout, "write", (chunk, ...rest) => {
+        lines.push(String(chunk));
+        return write(chunk, ...rest);
+    });
+    const w = world({ docType: "Passport", textract: async () => LOW_PASSPORT });
+    w.deps.analyzeId = async () => ({ IdentityDocuments: [{ IdentityDocumentFields: [null] }] });
+
+    const result = await run(w, 1);
+    t.mock.restoreAll();
+
+    assert.equal(result.outcome, "ManualReview");
+    assert.equal(w.db.job.overall_confidence, 82.55);
+    assert.equal(w.db.job.extracted_fields.passportNumber.value, "L898902C3");
+    const errors = lines.flatMap((l) => l.split("\n")).filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.level === "error");
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].message, "Second read could not be parsed; keeping the first");
+    assert.equal(errors[0].errorName, "TypeError");
+    assert.match(errors[0].errorMessage, /Cannot read properties of null/);
+    assert.ok(errors[0].stack);
+});
+
 test("the threshold comes from settings (EXTRACTION_CONFIDENCE_THRESHOLD)", async () => {
     const w = world({ docType: "Passport", image: "passport-specimen.png", threshold: 80 });
     assert.equal((await run(w)).outcome, "ExtractionReady");
