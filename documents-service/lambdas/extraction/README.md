@@ -30,7 +30,7 @@ The job only ever moves forward: every update checks the current status, so dupl
 | `src/s3.js`, `src/textract.js`, `src/filetype.js`, `src/settings.js` | Download, Textract (`live` / `fixture`), file type check, settings |
 | `../../migrations/001_onboarding_job.sql` | The `onboarding_job` table |
 | `../../../infrastructure/extraction.yaml` | CloudFormation stack `crm-extraction` |
-| `fixtures/images/` | Specimen IDs only: a mock NRIC and the ICAO 9303 "Utopia" passport, plus test variants (NRIC sideways, passport upside down, NRIC with glare that goes to ManualReview). Never real documents |
+| `fixtures/images/` | Specimen IDs only: a mock NRIC and a mock Swedish passport built on the ICAO 9303 specimen (ERIKSSON ANNA MARIA), plus test variants (NRIC sideways, passport upside down, NRIC with glare that goes to ManualReview). Never real documents |
 | `fixtures/textract/` | Real Textract responses for those images, named by the image's sha256 |
 | `test-env/` | Local Postgres + S3 stand-in for integration tests |
 

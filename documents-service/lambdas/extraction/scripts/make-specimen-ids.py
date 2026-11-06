@@ -2,7 +2,8 @@
 
 Never use real NRICs or passports in fixtures. These images contain only:
   - NRIC: placeholder details (TAN AH KOW, S1234567D, the textbook example number)
-  - Passport: ICAO Doc 9303's published specimen (fictional state Utopia, "UTO")
+  - Passport: ICAO Doc 9303's specimen holder and number (ERIKSSON ANNA MARIA, L898902C3),
+    issued by a real country (Sweden, "SWE") so the nationality is on the country list
 
 Variants for testing the extraction path:
   - nric-specimen-sideways.png: the NRIC turned 90 degrees (should still extract)
@@ -59,23 +60,24 @@ def nric():
     return img
 
 
-# ICAO Doc 9303 Part 4 specimen TD3 machine-readable zone.
+# ICAO Doc 9303 Part 4 specimen TD3 machine-readable zone, with the fictional state "UTO"
+# replaced by "SWE". No check digit covers the issuing state or nationality, so they all still hold.
 MRZ = (
-    "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<",
-    "L898902C36UTO7408122F1204159ZE184226B<<<<<10",
+    "P<SWEERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<",
+    "L898902C36SWE7408122F1204159ZE184226B<<<<<10",
 )
 
 
 def passport():
     img = Image.new("RGB", (1250, 880), (246, 242, 232))
     d = ImageDraw.Draw(img)
-    d.text((40, 30), "UTOPIA", font=font(BOLD, 36), fill=(30, 60, 120))
+    d.text((40, 30), "SWEDEN", font=font(BOLD, 36), fill=(30, 60, 120))
     d.text((300, 36), "PASSPORT", font=font(BOLD, 30), fill=(30, 60, 120))
     photo_box(d, 40, 110, 280, 360)
-    labelled(d, 360, 110, "Type / Code / Passport No.", "P   UTO   L898902C3", 30)
+    labelled(d, 360, 110, "Type / Code / Passport No.", "P   SWE   L898902C3", 30)
     labelled(d, 360, 185, "Surname", "ERIKSSON", 30)
     labelled(d, 360, 260, "Given names", "ANNA MARIA", 30)
-    labelled(d, 360, 335, "Nationality", "UTOPIAN", 30)
+    labelled(d, 360, 335, "Nationality", "SWEDISH", 30)
     labelled(d, 360, 410, "Date of birth / Sex", "12 AUG 1974   F", 30)
     labelled(d, 360, 485, "Date of expiry", "15 APR 2012", 30)
     d.text((40, 560), "SPECIMEN - NOT A REAL DOCUMENT", font=font(SANS, 20), fill=GREY)

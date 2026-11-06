@@ -131,8 +131,8 @@ test("NRIC: Open -> ExtractionPending -> ExtractionReady, with the draft and aud
 });
 
 const LOW_PASSPORT = responseOf([
-    ["P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<", 82.55],
-    ["L898902C36UTO7408122F1204159ZE184226B<<<<<10", 91],
+    ["P<SWEERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<", 82.55],
+    ["L898902C36SWE7408122F1204159ZE184226B<<<<<10", 91],
 ]);
 
 test("Passport: below the threshold ends in ManualReview with the draft kept", async () => {

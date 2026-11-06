@@ -47,7 +47,7 @@ test("Passport specimen: reads the MRZ and fixes Textract's UT0 (zero) misread",
         passportNumber: "L898902C3",
         dateOfBirth: "1974-08-12",
         gender: "Female",
-        nationality: "UTO",
+        nationality: "SWE",
         expiryDate: "2012-04-15",
         firstName: "ANNA MARIA",
         lastName: "ERIKSSON",
@@ -275,8 +275,8 @@ test("Passport: a misread passport number (check digit fails) counts as missing"
     const result = parseDocument(
         "Passport",
         responseOf([
-            ["P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<"],
-            ["L898902C46UTO7408122F1204159ZE184226B<<<<<10"],
+            ["P<SWEERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<"],
+            ["L898902C46SWE7408122F1204159ZE184226B<<<<<10"],
         ]),
     );
     assert.equal(result.fields.passportNumber.value, null);
@@ -289,7 +289,7 @@ test("Passport: spaces and letter/digit swaps inside the MRZ are tolerated", () 
         "Passport",
         responseOf([
             ["P<UT0 ERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<"],
-            ["L898902C36UTO74O8122F12O4159ZE184226B<<<<<10"],
+            ["L898902C36SWE74O8122F12O4159ZE184226B<<<<<10"],
         ]),
     );
     assert.equal(result.fields.lastName.value, "ERIKSSON");
@@ -299,20 +299,20 @@ test("Passport: spaces and letter/digit swaps inside the MRZ are tolerated", () 
 
 const PRINTED_PAGE = [
     ["Type / Code / Passport No.", 99, 0.13, 0.29],
-    ["P UTO L898902C3", 99.5, 0.16, 0.29],
+    ["P SWE L898902C3", 99.5, 0.16, 0.29],
     ["Surname", 99, 0.21, 0.29],
     ["ERIKSSON", 99.4, 0.25, 0.29],
     ["Given names", 99, 0.3, 0.29],
     ["ANNA MARIA", 99.3, 0.33, 0.29],
     ["Nationality", 99, 0.38, 0.29],
-    ["UTOPIAN", 99, 0.42, 0.29],
+    ["SWEDISH", 99, 0.42, 0.29],
     ["Date of birth / Sex", 99, 0.47, 0.29],
     ["12 AUG 1974 F", 99.2, 0.5, 0.29],
     ["Date of expiry", 99, 0.55, 0.29],
     ["15 APR 2012", 99.1, 0.59, 0.29],
 ];
-const MRZ_1 = "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<";
-const MRZ_2 = "L898902C36UTO7408122F1204159ZE184226B<<<<<10";
+const MRZ_1 = "P<SWEERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<";
+const MRZ_2 = "L898902C36SWE7408122F1204159ZE184226B<<<<<10";
 const idDocument = (fields) =>
     readIdDocument({
         IdentityDocuments: [
@@ -339,7 +339,7 @@ test("Passport: MRZ fields the printed page agrees with take the printed page's 
 
 test("Passport: printed values that disagree with the MRZ don't raise its confidence", () => {
     const wrong = PRINTED_PAGE.map((line) => {
-        const text = { "P UTO L898902C3": "P ABC X1234567", ERIKSSON: "ERIKSON", "12 AUG 1974 F": "13 AUG 1974 M", "15 APR 2012": "16 APR 2012" }[line[0]];
+        const text = { "P SWE L898902C3": "P ABC X1234567", ERIKSSON: "ERIKSON", "12 AUG 1974 F": "13 AUG 1974 M", "15 APR 2012": "16 APR 2012" }[line[0]];
         return text ? [text, ...line.slice(1)] : line;
     });
     const result = parseDocument("Passport", responseOf([...wrong, [MRZ_1, 70, 0.8, 0.03], [MRZ_2, 75, 0.88, 0.03]]));
@@ -401,7 +401,7 @@ test("Passport second read: a low name read rises only if AnalyzeID agrees with 
 });
 
 test("Passport second read: an AnalyzeID MRZ that fails its check digits is not trusted", () => {
-    const badLine2 = "L898902C46UTO7408123F1204158ZE184226B<<<<<10";
+    const badLine2 = "L898902C46SWE7408123F1204158ZE184226B<<<<<10";
     const second = idDocument({ MRZ_CODE: [`${MRZ_1}\n${badLine2}`, 75] });
     const result = parseDocument("Passport", responseOf(PRINTED_PAGE), { idDocument: second });
     assert.ok(result.missing.includes("passportNumber"));
@@ -564,7 +564,7 @@ for (const name of [
 }
 
 test("Passport: no MRZ found means every field is missing", () => {
-    const result = parseDocument("Passport", responseOf([["UTOPIA"], ["PASSPORT"]]));
+    const result = parseDocument("Passport", responseOf([["SWEDEN"], ["PASSPORT"]]));
     assert.equal(result.missing.length, 6);
     assert.equal(result.overallConfidence, 0);
 });

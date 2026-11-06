@@ -327,7 +327,7 @@ function confirmFromPrintedPage(fields, printed) {
 }
 
 /**
- * Surname and given names from MRZ line 1 (P<UTOERIKSSON<<ANNA<MARIA<<<...), or from the
+ * Surname and given names from MRZ line 1 (P<SWEERIKSSON<<ANNA<MARIA<<<...), or from the
  * printed page without it. Each part takes the best confidence of the reads that agree.
  * AnalyzeID confirms a part only when:
  * - its whole value matches. FIRST_NAME plus MIDDLE_NAME must give all the given names,
