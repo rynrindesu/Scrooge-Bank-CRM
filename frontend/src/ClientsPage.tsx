@@ -25,7 +25,7 @@ import { RECENT_LOADING, loadRecentTransactions, recentTransactionsView } from '
 import { REFRESH_AFTER, bumpRevisions, initialRevisions } from './workspace-refresh.js'
 import { ClientTransactions } from './ClientTransactions'
 import { useClientRisk, ClientRiskSummary, useRiskLevels, RiskBadge, ChurnTaskCompleteModal } from './ChurnRisk'
-import { isChurnTask, clientsAtRisk, CHURN_TASK_TITLE, churnTaskSummary } from './churn-view.js'
+import { isChurnTask, clientsAtRisk, CHURN_TASK_TITLE, churnTaskSummary, UNSCORED_LABEL, UNSCORED_HINT, PENDING_LABEL, PENDING_HINT } from './churn-view.js'
 
 type Agent = { id: string; name: string; role: string }
 type Props = {
@@ -251,7 +251,7 @@ function ClientList({ api, admin, status, onStatus, agentFilter, onAgentFilter, 
             <option value="">All</option><option value="Active">Active</option><option value="Deactivated">Deactivated</option>
           </Select></Field></div>}
           <div className="w-44"><Field label="Churn risk"><Select name="riskLevel" value={riskFilter} disabled={loading || !risks} onChange={event => onRiskFilter?.(event.target.value)}>
-            <option value="">All</option><option value="High">High</option><option value="Med">Medium</option><option value="Low">Low</option><option value="Unscored">Unscored</option><option value="none">Not scored yet</option>
+            <option value="">All</option><option value="High">High</option><option value="Med">Medium</option><option value="Low">Low</option><option value="Unscored" title={UNSCORED_HINT}>{UNSCORED_LABEL}</option><option value="none" title={PENDING_HINT}>{PENDING_LABEL}</option>
           </Select></Field></div>
         </div>
         {data && !loading && <span className="font-mono text-[10px] text-fg-faint">{matching ? `${matching.length} client${matching.length === 1 ? '' : 's'} at this risk level, highest first` : admin ? `${data.totalItems} ${data.totalItems === 1 ? 'client' : 'clients'}${filteredView ? ' match' : ''}` : `Showing ${filtered.length} of ${clients.length} on this page`}</span>}

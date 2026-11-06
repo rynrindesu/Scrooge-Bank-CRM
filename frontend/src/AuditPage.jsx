@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from './store';
 import { Panel, Button, Field, Input, Select, Badge, Modal, Empty, KeyVal } from './ui';
 import { AUDIT_SERVICES, auditService, listServiceAudit, listAllAudit } from './api/audit-logs.js';
-import { AUDIT_PAGE_SIZE, actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, ingestionTarget, ingestionDetails, transactionReadTarget, onboardingTarget, readDescription } from './api/audit-view.js';
+import { AUDIT_PAGE_SIZE, actorLabel, parsedValue, displayValue, auditSummary, auditOutcome, auditQuery, auditFieldSuggestions, fieldName, ingestionTarget, ingestionDetails, transactionReadTarget, onboardingTarget, readDescription } from './api/audit-view.js';
 
 const blankFilters = { crudAction: '', agentId: '', entityId: '', attributeName: '', from: '', to: '', includeAuditReads: false, includeListReads: false };
 const ALL = '';
@@ -99,7 +99,9 @@ function AuditDirectory() {
                 </Select></Field>
                 <Field label="Actor ID"><Input value={draft.agentId} maxLength={255} onChange={event => change('agentId', event.target.value)} placeholder="Exact actor ID" /></Field>
                 <Field label="Target ID"><Input value={draft.entityId} maxLength={255} onChange={event => change('entityId', event.target.value)} placeholder="Exact target ID" /></Field>
-                <Field label="Changed field"><Input value={draft.attributeName} onChange={event => change('attributeName', event.target.value)} placeholder="Exact field name" /></Field>
+                {/* P15-03: the filter needs the exact field name, so suggest the ones the chosen service records. */}
+                <Field label="Changed field"><Input value={draft.attributeName} list="audit-field-names" autoComplete="off" onChange={event => change('attributeName', event.target.value)} placeholder="Type or pick a field" title="Matches the exact field name. Start typing to see the fields this service records." /></Field>
+                <datalist id="audit-field-names">{auditFieldSuggestions(draftService).map(name => <option key={name} value={name}>{fieldName(name)}</option>)}</datalist>
                 <Field label="From"><Input type="date" value={draft.from} max={draft.to || undefined} onChange={event => change('from', event.target.value)} /></Field>
                 <Field label="Through"><Input type="date" value={draft.to} min={draft.from || undefined} onChange={event => change('to', event.target.value)} /></Field>
                 <Field label="Directory/list reads"><Select value={String(draft.includeListReads)} onChange={event => change('includeListReads', event.target.value === 'true')}>

@@ -9,9 +9,24 @@ export function riskTone(level) {
     return LEVEL_TONE[level] || 'neutral';
 }
 
-/** "Medium" for Med; the other levels read as they are. */
+/**
+ * Labels for the two "no score" states (P11-02). They are easy to mix up, so both are named by
+ * their cause, and every page takes the wording from here.
+ *   Unscored (riskLevel)  scoring ran but had nothing to score: no active accounts, or an account
+ *                         under 30 days old with no transactions (the scoring Lambda's grace period)
+ *   no score row          scoring has not run for this client yet
+ * The API value stays 'Unscored'; only the text shown changes.
+ */
+export const UNSCORED_LABEL = 'No activity';
+export const UNSCORED_HINT = 'No active accounts, or a new account (under 30 days) with no transactions yet.';
+export const PENDING_LABEL = 'Awaiting first score';
+export const PENDING_HINT = 'Not included in a scoring run yet. Scores are calculated nightly, or when an Admin recalculates.';
+
+/** "Medium" for Med, "No activity" for Unscored; High and Low read as they are. */
 export function riskLabel(level) {
-    return level === 'Med' ? 'Medium' : level;
+    if (level === 'Med') return 'Medium';
+    if (level === 'Unscored') return UNSCORED_LABEL;
+    return level;
 }
 
 /** 0.8123 -> "81". Unscored (null) shows a dash. */
@@ -37,8 +52,8 @@ export function formatSgt(iso, { time = true } = {}) {
 
 /** What the risk card says when there is no reasoning to show. */
 export function noReasoningText(score) {
-    if (!score) return 'Not scored yet.';
-    if (score.riskLevel === 'Unscored') return 'Not scored: this client has no active accounts.';
+    if (!score) return `${PENDING_LABEL}.`;
+    if (score.riskLevel === 'Unscored') return `${UNSCORED_LABEL}: ${UNSCORED_HINT.charAt(0).toLowerCase()}${UNSCORED_HINT.slice(1)}`;
     if (score.riskLevel !== 'High') return 'Reasoning is only generated for High risk.';
     return 'No reasoning saved for this score.';
 }

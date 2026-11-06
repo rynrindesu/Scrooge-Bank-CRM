@@ -18,7 +18,7 @@ import { listAllAgents } from './api/users.js'
 import { needsFollowUpTask } from './interaction-rules.js'
 import {
   riskTone, riskLabel, scoreText, basedOnText, formatSgt, noReasoningText, matchedFrom, matchedLabel,
-  actionSummary, coverage, suggestionsFromNotes,
+  actionSummary, coverage, suggestionsFromNotes, UNSCORED_HINT, PENDING_LABEL, PENDING_HINT,
 } from './churn-view.js'
 
 export type RiskLevel = 'Low' | 'Med' | 'High' | 'Unscored'
@@ -69,7 +69,7 @@ export function useClientRisk(clientId: string) {
 /** The "Churn Risk · High (86) · View details →" line in the profile header. */
 export function ClientRiskSummary({ state, onViewDetails }: { state: ClientRiskState; onViewDetails?: () => void }) {
   if (state.phase !== 'ready') {
-    const text = state.phase === 'loading' ? 'Loading…' : state.phase === 'none' ? 'Not scored yet' : 'Unavailable'
+    const text = state.phase === 'loading' ? 'Loading…' : state.phase === 'none' ? PENDING_LABEL : 'Unavailable'
     return <span className="mt-2 font-mono text-[11px] uppercase tracking-[0.12em] text-fg-faint">Churn Risk · {text}</span>
   }
   const { score } = state
@@ -89,7 +89,7 @@ function ScoreDetail({ score }: { score: Score }) {
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-baseline gap-2">
           <span className={`text-3xl font-mono font-bold leading-none tnum ${TEXT[tone]}`}>{scoreText(score.riskScore)}</span>
-          <Badge tone={tone} dot>{score.riskLevel === 'Unscored' ? 'Unscored' : `${riskLabel(score.riskLevel)} Risk`}</Badge>
+          <Badge tone={tone} dot title={score.riskLevel === 'Unscored' ? UNSCORED_HINT : undefined}>{score.riskLevel === 'Unscored' ? riskLabel(score.riskLevel) : `${riskLabel(score.riskLevel)} Risk`}</Badge>
         </div>
         <span className="font-mono text-[10px] text-fg-faint text-right">{basedOnText(score.basedOnAccountCount)}</span>
       </div>
@@ -195,8 +195,8 @@ export function useRiskLevels() {
 
 /** A compact level badge with the score, for tables. */
 export function RiskBadge({ score }: { score?: Score | null }) {
-  if (!score) return <span className="font-mono text-[11px] text-fg-faint" title="Not scored yet">—</span>
-  return <Badge tone={riskTone(score.riskLevel)} dot>{score.riskLevel === 'Unscored' ? 'Unscored' : `${riskLabel(score.riskLevel)} · ${scoreText(score.riskScore)}`}</Badge>
+  if (!score) return <span className="font-mono text-[11px] text-fg-faint" title={`${PENDING_LABEL}. ${PENDING_HINT}`}>—</span>
+  return <Badge tone={riskTone(score.riskLevel)} dot title={score.riskLevel === 'Unscored' ? UNSCORED_HINT : undefined}>{score.riskLevel === 'Unscored' ? riskLabel(score.riskLevel) : `${riskLabel(score.riskLevel)} · ${scoreText(score.riskScore)}`}</Badge>
 }
 
 /* ---------------- Acting on a churn follow-up task (IDT-80) ---------------- */
@@ -215,7 +215,7 @@ export function ChurnTaskRiskDetail({ clientId, onViewChurnRisk }: { clientId: s
       <div className="px-4 py-3">
         {state.phase === 'loading' && <div className="font-mono text-[11px] text-fg-faint">Loading…</div>}
         {state.phase === 'error' && <div className="font-mono text-[11px] text-danger">Churn risk could not be loaded.</div>}
-        {state.phase === 'none' && <div className="font-mono text-[11px] text-fg-faint">Not scored yet.</div>}
+        {state.phase === 'none' && <div className="font-mono text-[11px] text-fg-faint" title={PENDING_HINT}>{PENDING_LABEL}.</div>}
         {state.phase === 'ready' && <ScoreDetail score={state.score} />}
       </div>
     </section>
