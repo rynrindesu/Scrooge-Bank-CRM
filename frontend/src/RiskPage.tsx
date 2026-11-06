@@ -34,7 +34,6 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
   const controller = useRef<ReturnType<typeof createRiskController> | null>(null)
   const [filter, setFilter] = useState<'all' | RiskLevel | 'pending'>('all')
   const [agentFilter, setAgentFilter] = useState(initialAgentId ?? 'all')
-  const [openMenu, setOpenMenu] = useState<string | null>(null)
   const [highlightId, setHighlightId] = useState(focusClientId)
   const admin = canRecalculate(actor)
   // Names for the Agent filter and cards (user-service lets Admins list Agents).
@@ -83,12 +82,12 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
         <Button size="sm" disabled={loading || data?.refreshing || data?.submitting} onClick={() => { void controller.current?.refresh() }}>
           {data?.refreshing && !loading ? 'Refreshing…' : 'Refresh scores'}
         </Button>
-        {admin && <Button size="sm" disabled={busy} onClick={() => { setOpenMenu(null); void controller.current?.queue() }}>
-          {data?.submitting ? 'Submitting…' : '↻ Recalculate Churn Risk'}
+        {admin && <Button size="sm" disabled={busy} onClick={() => { void controller.current?.queue() }}>
+          ↻ Recalculate All Clients
         </Button>}
       </div>
     </div>
-    {admin && <p className="text-[12px] text-fg-dim">Recalculate Churn Risk queues all active clients, regardless of the filters below.</p>}
+    {admin && <p className="text-[12px] text-fg-dim">Recalculate All Clients queues every active client, regardless of the filters below. To recalculate one client, use ↻ Recalculate on its card.</p>}
     {data?.notice && <div role="status" aria-live="polite" className="border border-signal/40 bg-signal-dim/40 px-4 py-3 text-[13px] text-fg">
       {data.notice}
       {data.watch && <p className="mt-1 text-[12px] text-fg-dim">Automatic checks pause in hidden tabs and stop after two minutes. Leaving this page stops checking; return or refresh to load saved results.</p>}
@@ -129,15 +128,11 @@ export function RiskDirectory({ actor, api = scoringApi, clientApi = clientsApi,
         return <div key={client.clientId} id={`risk-card-${client.clientId}`} className={highlightId === client.clientId ? 'ring-1 ring-signal' : ''}>
           <Panel title={client.fullName} right={<div className="flex items-center gap-2">
             {task && <Badge tone={task.tone as any} dot>{task.label}</Badge>}
-            {admin && <div className="relative">
-              <Button size="sm" variant="ghost" aria-label={`Actions for ${client.fullName}`} aria-expanded={openMenu === client.clientId}
-                onClick={() => setOpenMenu(id => id === client.clientId ? null : client.clientId)}>⋯</Button>
-              {openMenu === client.clientId && <div className="absolute right-0 top-8 z-10 w-44 border border-line bg-panel p-1 shadow-2xl">
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
-                  setOpenMenu(null); void controller.current?.queue(client.clientId)
-                }}>Recalculate Risk</Button>
-              </div>}
-            </div>}
+            {admin && <Button size="sm" disabled={busy} aria-label={`Recalculate risk for ${client.fullName}`}
+              title="Recalculate this client's churn risk only"
+              onClick={() => { void controller.current?.queue(client.clientId) }}>
+              {waiting && data?.watch?.clientId === client.clientId ? 'Recalculating…' : '↻ Recalculate'}
+            </Button>}
           </div>}>
             <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-line-soft px-4 py-2 font-mono text-[10px] text-fg-dim">
               <span className="break-all">Client: {client.clientId}</span>
