@@ -13,7 +13,7 @@ async function main() {
   // A fail-fast check. It runs a harmless query against the transaction table.
   // Fail at startup, not on the first request, when the tables have not been created.
   await db.query('SELECT 1 FROM transaction LIMIT 1');
-  const server = createApp().listen(config.port, config.host, () =>
+  const server = db.createServer(createApp()).listen(config.port, config.host, () =>
     db.logger.info('Transaction service started', { port: config.port }));
 
   let stopping = false;

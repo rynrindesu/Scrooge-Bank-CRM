@@ -16,6 +16,7 @@ Shared code for every Scrooge Global Bank CRM service and Lambda. It implements 
 | `idempotency` | `Idempotency-Key` handling | STD-IDEM |
 | `http-client` | Service-to-service calls | STD-S2S |
 | `countries` | The standard country list for nationality and country fields | |
+| `server` | `createServer(app)`: the HTTP or HTTPS server a service listens on | |
 
 ## Install
 
@@ -30,7 +31,7 @@ const express = require('express');
 const {
   cors, requestId, health, authenticate, requireRole, idempotency,
   errorHandler, notFoundHandler, asyncHandler, AppError,
-  withTransaction, writeAudit, isUniqueViolation, logger, getConfig,
+  withTransaction, writeAudit, isUniqueViolation, logger, getConfig, createServer,
 } = require('@crm/shared');
 
 const app = express();
@@ -67,7 +68,8 @@ app.post('/api/users', requireRole('Admin'), asyncHandler(async (req, res) => { 
 app.use(notFoundHandler());      // after all routes
 app.use(errorHandler());         // last
 
-app.listen(getConfig().port, () => logger.info('Service started'));
+// createServer serves HTTPS when LISTEN_PROTOCOL=HTTPS (the ALB target groups in AWS), else HTTP.
+createServer(app).listen(getConfig().port, () => logger.info('Service started'));
 ```
 
 ### Who the caller is
@@ -218,6 +220,7 @@ CREATE TABLE idempotency_key (
 |---|---|---|
 | `SERVICE_NAME` | logging | `client-service` |
 | `PORT` | config | `3000` |
+| `LISTEN_PROTOCOL` | server | `HTTP` (default) or `HTTPS`. In AWS it comes from `crm-compute-TargetProtocol` |
 | `AWS_REGION` | config | `ap-southeast-1` |
 | `LOG_LEVEL` | logging | `info` |
 | `DB_HOST`, `DB_PORT`, `DB_NAME` | db | |

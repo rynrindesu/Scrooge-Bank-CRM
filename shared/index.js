@@ -22,6 +22,7 @@ const modules = {
     idempotency: "./idempotency",
     httpClient: "./http-client",
     countries: "./countries",
+    server: "./server",
 };
 
 const exportsMap = {
@@ -77,6 +78,8 @@ const exportsMap = {
     COUNTRIES: "countries",
     findCountry: "countries",
     toCountryName: "countries",
+    // server
+    createServer: "server",
 };
 
 for (const [name, mod] of Object.entries(exportsMap)) {
