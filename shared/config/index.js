@@ -41,6 +41,7 @@ function getConfig() {
     cachedConfig = Object.freeze({
         serviceName: env.SERVICE_NAME || "unknown-service",
         port: int(env.PORT, 3000),
+        listenProtocol: (env.LISTEN_PROTOCOL || "HTTP").toUpperCase(),
         region: env.AWS_REGION || "ap-southeast-1",
         logLevel: (env.LOG_LEVEL || "info").toLowerCase(),
         db: Object.freeze({

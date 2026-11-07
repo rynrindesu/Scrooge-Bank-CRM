@@ -23,7 +23,7 @@ async function main() {
     cloudtrailEnabled:process.env.CLOUDTRAIL_AUDIT_ENABLED !== 'false'});
   if (process.env.WORKER_ENABLED !== 'false' && maintenanceQueue) maintenanceQueue.requestStartup();
   let stopped=false;
-  const server = app.listen(config.port,config.host,() => db.logger.info('User service started',{port:config.port}));
+  const server = db.createServer(app).listen(config.port,config.host,() => db.logger.info('User service started',{port:config.port}));
   const timer = process.env.WORKER_ENABLED === 'false' ? null : setInterval(worker.tick,5000);
   if (timer) void worker.tick();
   async function shutdown() {

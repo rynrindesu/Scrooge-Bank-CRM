@@ -1,5 +1,5 @@
 'use strict';
-const { getConfig, logger, closePool } = require('@crm/shared');
+const { getConfig, logger, closePool, createServer } = require('@crm/shared');
 const { createApp } = require('./app');
 
 // ECS sends SIGTERM on every deployment; in-flight requests get 30 s (STD-CTR-03).
@@ -7,7 +7,7 @@ const SHUTDOWN_TIMEOUT_MS = 30000;
 
 function main() {
   const { port } = getConfig();
-  const server = createApp().listen(port, () => logger.info('Documents service started', { port }));
+  const server = createServer(createApp()).listen(port, () => logger.info('Documents service started', { port }));
 
   let stopping = false;
   async function shutdown(signal) {

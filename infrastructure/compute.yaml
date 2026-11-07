@@ -42,6 +42,14 @@ Parameters:
     Description: >
       Temporary. One IP (x.x.x.x/32) that skips the WAF, for load tests and direct penetration tests.
       Leave empty, and redeploy with it empty as soon as testing ends.
+  TargetProtocol:
+    Type: String
+    Default: HTTPS
+    AllowedValues: [HTTP, HTTPS]
+    Description: >
+      Protocol from the ALB to the containers. Service stacks import it as LISTEN_PROTOCOL.
+      Changing it replaces the target groups, and the export cannot change while service stacks
+      import it, so change it only between env:down and env:up. A new stack gets HTTPS.
 
 Conditions:
   CreateDnsRecord: !Not [!Equals [!Ref HostedZoneExport, '']]
@@ -436,13 +444,18 @@ Resources:
 
   # ---------------------------------------------------------------- Target groups (one per service)
   # Bridge networking: ECS registers each container's dynamic host port. Port 3000 is a placeholder.
+  # TargetProtocol HTTPS (the default) encrypts the hop from the ALB too. The ALB does not validate
+  # target certificates, so each container makes a self-signed one at startup (createServer in
+  # @crm/shared). Service stacks import the TargetProtocol export, so containers and target groups
+  # cannot disagree.
   UserServiceTargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
     Properties:
       VpcId: !ImportValue crm-network-VpcId
       TargetType: instance
-      Protocol: HTTP
+      Protocol: !Ref TargetProtocol
       Port: 3000
+      HealthCheckProtocol: !Ref TargetProtocol
       HealthCheckPath: /health
       HealthCheckIntervalSeconds: 15
       HealthyThresholdCount: 2
@@ -458,8 +471,9 @@ Resources:
     Properties:
       VpcId: !ImportValue crm-network-VpcId
       TargetType: instance
-      Protocol: HTTP
+      Protocol: !Ref TargetProtocol
       Port: 3000
+      HealthCheckProtocol: !Ref TargetProtocol
       HealthCheckPath: /health
       HealthCheckIntervalSeconds: 15
       HealthyThresholdCount: 2
@@ -475,8 +489,9 @@ Resources:
     Properties:
       VpcId: !ImportValue crm-network-VpcId
       TargetType: instance
-      Protocol: HTTP
+      Protocol: !Ref TargetProtocol
       Port: 3000
+      HealthCheckProtocol: !Ref TargetProtocol
       HealthCheckPath: /health
       HealthCheckIntervalSeconds: 15
       HealthyThresholdCount: 2
@@ -492,8 +507,9 @@ Resources:
     Properties:
       VpcId: !ImportValue crm-network-VpcId
       TargetType: instance
-      Protocol: HTTP
+      Protocol: !Ref TargetProtocol
       Port: 3000
+      HealthCheckProtocol: !Ref TargetProtocol
       HealthCheckPath: /health
       HealthCheckIntervalSeconds: 15
       HealthyThresholdCount: 2
@@ -509,8 +525,9 @@ Resources:
     Properties:
       VpcId: !ImportValue crm-network-VpcId
       TargetType: instance
-      Protocol: HTTP
+      Protocol: !Ref TargetProtocol
       Port: 3000
+      HealthCheckProtocol: !Ref TargetProtocol
       HealthCheckPath: /health
       HealthCheckIntervalSeconds: 15
       HealthyThresholdCount: 2
@@ -526,8 +543,9 @@ Resources:
     Properties:
       VpcId: !ImportValue crm-network-VpcId
       TargetType: instance
-      Protocol: HTTP
+      Protocol: !Ref TargetProtocol
       Port: 3000
+      HealthCheckProtocol: !Ref TargetProtocol
       HealthCheckPath: /health
       HealthCheckIntervalSeconds: 15
       HealthyThresholdCount: 2
@@ -713,6 +731,10 @@ Outputs:
     Description: Base URL for <NAME>_SERVICE_URL variables (STD-S2S-01)
     Value: !Sub 'https://${ApiDomainName}'
     Export: { Name: !Sub '${AWS::StackName}-ApiUrl' }
+  TargetProtocol:
+    Description: Protocol of every target group. Service stacks pass it to their containers as LISTEN_PROTOCOL.
+    Value: !Ref TargetProtocol
+    Export: { Name: !Sub '${AWS::StackName}-TargetProtocol' }
 
   UserServiceTargetGroupArn:
     Value: !Ref UserServiceTargetGroup

@@ -5,7 +5,7 @@ const { createApp } = require('./app');
 
 const config = getConfig();
 const app = createApp({ database: db });
-const server = app.listen(config.port, '0.0.0.0', () => logger.info('Interaction service started', { port: config.port }));
+const server = db.createServer(app).listen(config.port, '0.0.0.0', () => logger.info('Interaction service started', { port: config.port }));
 
 async function shutdown() {
   const deadline = setTimeout(() => process.exit(1), 15000);

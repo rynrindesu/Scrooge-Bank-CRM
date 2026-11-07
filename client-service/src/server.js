@@ -18,8 +18,8 @@ async function main() {
 
   const app = createApp();
   const server = await new Promise((resolve, reject) => {
-    const listener = app.listen(port, process.env.HOST || '0.0.0.0', error => {
-      if (error) return reject(error);
+    // A plain server's listen() callback never gets an error: the 'error' listener below rejects.
+    const listener = shared.createServer(app).listen(port, process.env.HOST || '0.0.0.0', () => {
       shared.logger.info('Client service started', { port });
       resolve(listener);
     });
